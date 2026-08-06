@@ -1,0 +1,153 @@
+from datetime import date
+from io import BytesIO
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError as UrllibHTTPError
+
+import pytest
+
+from models.auction import Address, AuctionSubmission, PropertySubmission
+from scrapers.base.base_scraper import BaseScraper
+from scrapers.base.exceptions import ScrapeError
+from utils.http_client import HttpResponse
+
+
+def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
+    mock_response = MagicMock()
+    mock_response.__enter__ = lambda s: s
+    mock_response.__exit__ = MagicMock(return_value=False)
+    mock_response.status = status
+    mock_response.read.return_value = body
+    return mock_response
+
+
+class DummyScraper(BaseScraper):
+    scraper_name = "bank_a"
+    endpoint = "https://api.bank-a.example"
+
+    def __init__(
+        self,
+        settings,
+        auctions: list[AuctionSubmission] | None = None,
+        *,
+        fail_scrape: bool = False,
+        fail_unexpected: bool = False,
+    ):
+        super().__init__(settings)
+        self._auctions = auctions or []
+        self._fail_scrape = fail_scrape
+        self._fail_unexpected = fail_unexpected
+
+    def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+        if self._fail_scrape:
+            raise ScrapeError("fetch failed")
+        if self._fail_unexpected:
+            raise RuntimeError("unexpected error")
+        return self._auctions
+
+
+def _make_submission() -> AuctionSubmission:
+    return AuctionSubmission(
+        source_name="bank_a",
+        external_id="BANK-A-AUC-0001",
+        bank_name="Bank A",
+        property=PropertySubmission(
+            property_type="RESIDENTIAL_APARTMENT",
+            address=Address(
+                line1="123 Main Road",
+                city="Bengaluru",
+                state="Karnataka",
+            ),
+            title="Test Property",
+        ),
+        reserve_price=100_000.0,
+        auction_start_at=date(2026, 9, 15),
+    )
+
+
+@pytest.fixture
+def sample_auction() -> AuctionSubmission:
+    return _make_submission()
+
+
+@patch("utils.http_client.urlopen")
+def test_run_executes_fetch_and_returns_payload(mock_urlopen, settings, sample_auction):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b'{"ok": true}')
+    scraper = DummyScraper(settings, auctions=[sample_auction])
+
+    auctions = scraper.run()
+
+    mock_urlopen.assert_called_once()
+    assert len(auctions) == 1
+    assert auctions[0].external_id == "BANK-A-AUC-0001"
+    assert auctions[0].bank_name == "Bank A"
+
+
+@patch("utils.http_client.urlopen")
+def test_run_raises_scrape_error_from_parsing(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+    scraper = DummyScraper(settings, fail_scrape=True)
+
+    with pytest.raises(ScrapeError, match="fetch failed"):
+        scraper.run()
+
+
+@patch("utils.http_client.urlopen")
+def test_run_raises_scrape_error_from_http_failure(mock_urlopen, settings):
+    fp = BytesIO(b"internal error")
+    mock_urlopen.side_effect = UrllibHTTPError(
+        url="https://api.bank-a.example",
+        code=500,
+        msg="Internal Server Error",
+        hdrs={},  # type: ignore[arg-type]
+        fp=fp,  # type: ignore[arg-type]
+    )
+    scraper = DummyScraper(settings)
+
+    with pytest.raises(ScrapeError, match="HTTP request failed"):
+        scraper.run()
+
+
+@patch("utils.http_client.urlopen")
+def test_run_wraps_unexpected_errors_as_scrape_error(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+    scraper = DummyScraper(settings, fail_unexpected=True)
+
+    with pytest.raises(ScrapeError, match="Scraper failed: bank_a"):
+        scraper.run()
+
+
+@patch("utils.http_client.urlopen")
+def test_validate_rejects_non_auction_submission_objects(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+
+    class BadScraper(BaseScraper):
+        scraper_name = "bank_a"
+        endpoint = "https://api.bank-a.example"
+
+        def parse_response(self, response):
+            return ["not an AuctionSubmission"]  # type: ignore[list-item]
+
+    scraper = BadScraper(settings)
+
+    with pytest.raises(ScrapeError, match="AuctionSubmission objects"):
+        scraper.run()
+
+
+def test_missing_scraper_name_raises_not_implemented(settings):
+    class NoNameScraper(BaseScraper):
+        endpoint = "https://api.bank-a.example"
+        def parse_response(self, response):
+            return []
+
+    with pytest.raises(NotImplementedError, match="scraper_name"):
+        NoNameScraper(settings)
+
+
+def test_missing_endpoint_raises_not_implemented(settings):
+    class NoEndpointScraper(BaseScraper):
+        scraper_name = "bank_a"
+        def parse_response(self, response):
+            return []
+
+    with pytest.raises(NotImplementedError, match="endpoint"):
+        NoEndpointScraper(settings)
