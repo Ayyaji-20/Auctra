@@ -130,7 +130,6 @@ class HttpClient:
             except (
                 URLError,
                 TimeoutError,
-                json.JSONDecodeError,
             ) as exc:
 
                 if attempt == self.retries:
