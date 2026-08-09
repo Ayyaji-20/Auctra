@@ -37,13 +37,17 @@ Follow these steps to set up the project locally.
    ```bash
    cp .env.example .env
    ```
-   *Edit `.env` to add any necessary setup variables such as individual API keys for the scrapers.*
+   Configure globals (`SCRAPER_REQUESTS_PER_SECOND`) and per-scraper secrets using
+   `{SCRAPER_NAME}_API_KEY` / optional `{SCRAPER_NAME}_REQUESTS_PER_SECOND`
+   (for a child with `scraper_name = "bank_a"`, use `BANK_A_API_KEY`).
 
 ### Architecture
 
 The system uses a common `BaseScraper` class located in `scrapers/base/base_scraper.py` which provides out-of-the-box support for:
-- API endpoint configurations
-- Security API key handling configuration per child scraper
-- Request politeness and rate limiting
-- Detailed error handling and standardized logging
-- Data parsing standardization via abstract methods
+- API endpoint configuration via child `ClassVar`s
+- Per-scraper API key resolution (`.env` and OS/CI env), with optional `requires_api_key`
+- Default Bearer auth (`build_headers` is overridable for other schemes)
+- Separate query params (`build_params`) and POST JSON body (`build_payload`)
+- Politeness / rate limiting (global + optional per-scraper override)
+- Error handling, logging, and `AuctionSubmission` validation
+- Child scrapers implement `parse_response` (and optional hooks above)

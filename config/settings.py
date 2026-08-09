@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import os
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,16 +13,39 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="allow",
+        extra="allow",  # allows per-scraper keys like BANK_A_API_KEY in .env
     )
 
     def get_api_key(self, scraper_name: str) -> str | None:
-        # Gets the API key configured for the specified scraper.
-        # Returns None if no key is configured (e.g. for public scrapers).
-        env_key = f"{scraper_name.lower()}_api_key"
-        val = getattr(self, env_key, None)
+        # Looks up {scraper_name}_api_key (e.g. bank_a -> BANK_A_API_KEY).
+        return self._lookup(f"{scraper_name.lower()}_api_key")
 
-        if not val and self.model_extra:
-            val = self.model_extra.get(env_key) or self.model_extra.get(env_key.upper())
+    def get_requests_per_second(self, scraper_name: str) -> float:
+        # Uses {scraper_name}_requests_per_second if set, else the global default.
+        raw = self._lookup(f"{scraper_name.lower()}_requests_per_second")
+        if raw is None:
+            return self.scraper_requests_per_second
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid rate limit for scraper '{scraper_name}': {raw!r}"
+            ) from exc
+        if value <= 0:
+            raise ValueError(
+                f"Rate limit for scraper '{scraper_name}' must be > 0, got {value}"
+            )
+        return value
 
-        return str(val) if val else None
+    def _lookup(self, key: str) -> str | None:
+        # Check Settings fields / .env extras, then OS env (for CI secrets).
+        value = getattr(self, key, None)
+        if value is None and self.model_extra:
+            value = self.model_extra.get(key)
+
+        if value is None:
+            value = os.environ.get(key.upper()) or os.environ.get(key)
+
+        if value is None or value == "":
+            return None
+        return str(value)

@@ -1,4 +1,4 @@
-# Creates a reusable logger with consistent timestamps, log levels, and messages.
+# Simple shared logger for scrapers.
 import logging
 
 

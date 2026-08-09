@@ -1,43 +1,50 @@
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar
+from typing import ClassVar
 from urllib.parse import urlencode
 
 from config.settings import Settings
 from models.auction import AuctionSubmission
+from scrapers.base.exceptions import ScrapeError
 from utils.http_client import HttpClient, HttpError, HttpResponse
+from utils.json_types import JsonValue, QueryParamValue
 from utils.logger import get_logger
 from utils.rate_limiter import RateLimiter
 
-from scrapers.base.exceptions import ScrapeError
 
-# Base class that provides common functionality for all scrapers.
 class BaseScraper(ABC):
-    
+    # Shared auth, rate limiting, HTTP, logging, and validation for all scrapers.
+    # Children set scraper_name + endpoint and implement parse_response.
+
     scraper_name: ClassVar[str]
     endpoint: ClassVar[str]
+    requires_api_key: ClassVar[bool] = False  # set True if this source needs a key
 
     def __init__(self, settings: Settings):
-        # Initialize shared scraper components.
         self.settings = settings
 
-        if not hasattr(self, "scraper_name") or not self.scraper_name:
+        if not getattr(self, "scraper_name", None):
             raise NotImplementedError(
                 f"Subclass {self.__class__.__name__} must define class attribute 'scraper_name'"
             )
 
-        if not hasattr(self, "endpoint") or not self.endpoint:
+        if not getattr(self, "endpoint", None):
             raise NotImplementedError(
                 f"Subclass {self.__class__.__name__} must define class attribute 'endpoint'"
             )
 
         self.logger = get_logger(self.scraper_name)
 
-        self.api_key = settings.get_api_key(
-            self.scraper_name
-        )
+        self.api_key = settings.get_api_key(self.scraper_name)
+        if self.requires_api_key and not self.api_key:
+            raise ScrapeError(
+                f"API key required for scraper '{self.scraper_name}'. "
+                f"Set {self.scraper_name.upper()}_API_KEY in the environment or .env."
+            )
 
         self.rate_limiter = RateLimiter(
-            settings.scraper_requests_per_second
+            settings.get_requests_per_second(self.scraper_name)
         )
 
         self.http = HttpClient(
@@ -46,50 +53,53 @@ class BaseScraper(ABC):
             retries=settings.http_retries,
         )
 
-    # Build authentication headers.
     def build_headers(self) -> dict[str, str]:
+        # Default: Bearer token. Override for other auth styles.
         if self.api_key:
             return {"Authorization": f"Bearer {self.api_key}"}
         return {}
 
-    # Build default request parameters/payload.
-    def build_payload(self) -> dict[str, Any] | None:
+    def build_params(self) -> dict[str, QueryParamValue] | None:
+        # Default query-string params. Override in children if needed.
         return None
 
-    # Perform an HTTP request helper with rate-limiting and error checking.
+    def build_payload(self) -> JsonValue:
+        # Default POST JSON body. Override in children if needed.
+        return None
+
     def fetch(
         self,
         path: str = "",
         *,
         method: str = "GET",
         headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-        body: Any = None,
+        params: dict[str, QueryParamValue] | None = None,
+        body: JsonValue = None,
     ) -> HttpResponse:
-        # Pacing politeness delay
         self.rate_limiter.wait()
 
-        # Build request headers
         req_headers = self.build_headers()
         if headers:
             req_headers.update(headers)
 
-        # Build query parameters & URL path
-        actual_params = params if params is not None else self.build_payload()
+        actual_params = self.build_params() if params is None else params
         if actual_params:
-            query_string = urlencode(actual_params)
+            query_string = urlencode(
+                {key: str(value) for key, value in actual_params.items()}
+            )
             separator = "&" if "?" in path else "?"
             path = f"{path}{separator}{query_string}"
 
         self.logger.info("Fetching: %s %s/%s", method, self.endpoint, path)
 
         try:
-            if method.upper() == "GET":
+            method_upper = method.upper()
+            if method_upper == "GET":
                 return self.http.get(path, headers=req_headers)
-            elif method.upper() == "POST":
-                return self.http.post(path, body=body, headers=req_headers)
-            else:
-                raise ValueError(f"Unsupported HTTP method: {method}")
+            if method_upper == "POST":
+                actual_body = self.build_payload() if body is None else body
+                return self.http.post(path, body=actual_body, headers=req_headers)
+            raise ValueError(f"Unsupported HTTP method: {method}")
         except HttpError as exc:
             self.logger.error("HTTP fetch failed: %s", exc)
             raise ScrapeError(f"HTTP request failed: {exc}") from exc
@@ -99,25 +109,21 @@ class BaseScraper(ABC):
         self,
         response: HttpResponse,
     ) -> list[AuctionSubmission]:
-        # Child scrapers implement source parsing.
+        # Turn the source response into AuctionSubmission objects.
         raise NotImplementedError
 
     def scrape(self) -> list[AuctionSubmission]:
-        # Run the default scrape workflow: fetch and parse.
         response = self.fetch()
         return self.parse_response(response)
 
     def run(self) -> list[AuctionSubmission]:
-        # Run the common scraping, validation, and payload-building flow.
+        # Full pipeline: scrape -> validate -> return.
         self.logger.info("Starting scraper: %s", self.scraper_name)
 
         try:
             auctions = self.scrape()
             self.logger.info("Scraped %d auctions", len(auctions))
-
-            # Validate the data returned by the child scraper.
             self._validate(auctions)
-
             self.logger.info(
                 "Successfully processed %d auctions",
                 len(auctions),
@@ -135,9 +141,10 @@ class BaseScraper(ABC):
         self,
         auctions: list[AuctionSubmission],
     ) -> None:
-        # Ensure the scraper returns the expected auction objects.
         if not isinstance(auctions, list):
             raise ScrapeError("scrape() must return a list of AuctionSubmission objects")
         for auction in auctions:
             if not isinstance(auction, AuctionSubmission):
-                raise ScrapeError("All scrape() results must be AuctionSubmission objects")
+                raise ScrapeError(
+                    "All scrape() results must be AuctionSubmission objects"
+                )

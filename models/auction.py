@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal
 
-#Different types of properties
+# Shared shape every scraper should return. Auctra API mapping comes later.
+
 PropertyType = Literal[
     "RESIDENTIAL_APARTMENT",
     "RESIDENTIAL_HOUSE",
@@ -15,13 +16,12 @@ PropertyType = Literal[
     "OTHER",
 ]
 
-#Different units to measure area
 AreaUnit = Literal["SQFT", "SQM", "ACRE", "HECTARE"]
 
 
 @dataclass
 class Address:
-#Standard physical address for a property asset
+    # Property address.
     line1: str
     city: str
     state: str
@@ -29,14 +29,16 @@ class Address:
     postal_code: str | None = None
     country: str = "IN"
 
-#An externally hosted property image link.
+
 @dataclass
 class ImageRef:
+    # Link to a property image.
     url: str
 
-#Physical characteristics of the property parsed from the source.
+
 @dataclass
 class PropertySubmission:
+    # Property details from the source.
     property_type: PropertyType
     address: Address
     title: str | None = None
@@ -48,9 +50,10 @@ class PropertySubmission:
     longitude: float | None = None
     images: list[ImageRef] = field(default_factory=list)
 
-#A standardized scraped property auction from a source.
+
 @dataclass
 class AuctionSubmission:
+    # One auction listing, normalized from a source.
     source_name: str
     external_id: str
     bank_name: str

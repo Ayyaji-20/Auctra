@@ -1,5 +1,6 @@
-# Ensures requests are spaced out to avoid hitting the source too quickly.
+# Spaces out requests so we don't hit sources too hard.
 import time
+
 
 class RateLimiter:
 

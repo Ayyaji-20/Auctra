@@ -1,2 +1,3 @@
 class ScrapeError(Exception):
-    """Raised when scraping or parsing fails."""
+    # Raised when a scrape or parse step fails.
+    pass

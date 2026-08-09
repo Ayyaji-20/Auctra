@@ -1,4 +1,4 @@
-# Standard-library HTTP client with retry and exponential backoff.
+# HTTP client with retries and backoff.
 
 from __future__ import annotations
 
@@ -7,20 +7,18 @@ import random
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from utils.json_types import JsonValue
 
-# HTTP errors that are usually safe to retry.
+# Status codes we retry (timeouts, rate limits, server errors).
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
     {408, 425, 429, 500, 502, 503, 504}
 )
 
 
 class HttpError(RuntimeError):
-    # Represents an HTTP request failure.
-
     def __init__(
         self,
         message: str,
@@ -35,14 +33,11 @@ class HttpError(RuntimeError):
 
 @dataclass
 class HttpResponse:
-    # Stores the HTTP status and decoded response body.
     status_code: int
-    body: Any
+    body: JsonValue
 
 
 class HttpClient:
-    # Handles HTTP requests, errors, and automatic retries.
-
     def __init__(
         self,
         base_url: str = "",
@@ -58,7 +53,6 @@ class HttpClient:
         self.retries = retries
         self.retryable_status_codes = retryable_status_codes
 
-    # Send a GET request.
     def get(
         self,
         path: str,
@@ -67,23 +61,21 @@ class HttpClient:
     ) -> HttpResponse:
         return self._request("GET", path, headers=headers)
 
-    # Send a POST request with an optional JSON body.
     def post(
         self,
         path: str,
         *,
-        body: Any = None,
+        body: JsonValue = None,
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         return self._request("POST", path, json_body=body, headers=headers)
 
-    # Send a request and retry temporary failures.
     def _request(
         self,
         method: str,
         path: str,
         *,
-        json_body: Any = None,
+        json_body: JsonValue = None,
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         url = self._build_url(path)
@@ -102,10 +94,11 @@ class HttpClient:
             try:
                 with urlopen(req, timeout=self.timeout) as response:
                     raw = response.read()
+                    parsed: JsonValue = json.loads(raw) if raw else None
 
                     return HttpResponse(
                         status_code=response.status,
-                        body=json.loads(raw) if raw else None,
+                        body=parsed,
                     )
 
             except HTTPError as exc:
@@ -152,8 +145,6 @@ class HttpClient:
 
         raise AssertionError("unreachable")
 
-
-    # Combine the base URL and request path.
     def _build_url(self, path: str) -> str:
         if not path:
             return self.base_url
@@ -162,11 +153,9 @@ class HttpClient:
 
         return f"{self.base_url}{separator}{path}"
 
-
-    # Prepare request headers and JSON body.
     def _build_request_parts(
         self,
-        json_body: Any,
+        json_body: JsonValue,
         extra_headers: dict[str, str] | None,
     ) -> tuple[bytes | None, dict[str, str]]:
 
@@ -185,12 +174,11 @@ class HttpClient:
         return data, headers
 
 
-# Calculate how long to wait before retrying.
 def _backoff_delay(
     attempt: int,
     error: HTTPError | None,
 ) -> float:
-
+    # Prefer Retry-After when present; otherwise exponential backoff + jitter.
     retry_after = (
         getattr(error, "headers", {}).get("Retry-After")
         if error is not None

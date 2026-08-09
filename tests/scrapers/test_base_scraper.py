@@ -5,6 +5,7 @@ from urllib.error import HTTPError as UrllibHTTPError
 
 import pytest
 
+from config.settings import Settings
 from models.auction import Address, AuctionSubmission, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
@@ -151,3 +152,84 @@ def test_missing_endpoint_raises_not_implemented(settings):
 
     with pytest.raises(NotImplementedError, match="endpoint"):
         NoEndpointScraper(settings)
+
+
+def test_requires_api_key_fails_when_missing():
+    class AuthRequiredScraper(BaseScraper):
+        scraper_name = "bank_missing"
+        endpoint = "https://api.bank-missing.example"
+        requires_api_key = True
+
+        def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+            return []
+
+    bare_settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+
+    with pytest.raises(ScrapeError, match="API key required for scraper 'bank_missing'"):
+        AuthRequiredScraper(bare_settings)
+
+
+def test_requires_api_key_accepts_configured_key(settings):
+    class AuthRequiredScraper(BaseScraper):
+        scraper_name = "bank_a"
+        endpoint = "https://api.bank-a.example"
+        requires_api_key = True
+
+        def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+            return []
+
+    scraper = AuthRequiredScraper(settings)
+    assert scraper.api_key == "test-bank-a-key"
+    assert scraper.build_headers() == {"Authorization": "Bearer test-bank-a-key"}
+
+
+@patch("utils.http_client.urlopen")
+def test_fetch_uses_build_params_for_query_string(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+
+    class ParamsScraper(BaseScraper):
+        scraper_name = "bank_a"
+        endpoint = "https://api.bank-a.example"
+
+        def build_params(self):
+            return {"page": 1, "active": True}
+
+        def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+            return []
+
+    ParamsScraper(settings).fetch("/listings")
+
+    request = mock_urlopen.call_args.args[0]
+    assert request.full_url == "https://api.bank-a.example/listings?page=1&active=True"
+
+
+@patch("utils.http_client.urlopen")
+def test_fetch_post_uses_build_payload_for_body(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+
+    class BodyScraper(BaseScraper):
+        scraper_name = "bank_a"
+        endpoint = "https://api.bank-a.example"
+
+        def build_payload(self):
+            return {"query": "auctions"}
+
+        def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+            return []
+
+    BodyScraper(settings).fetch("/search", method="POST")
+
+    request = mock_urlopen.call_args.args[0]
+    assert request.get_header("Content-type") == "application/json"
+    assert b'"query"' in request.data
+
+
+def test_per_scraper_rate_limit_is_applied(settings):
+    tuned = Settings(
+        scraper_requests_per_second=1.0,
+        bank_a_api_key="test-bank-a-key",
+        bank_a_requests_per_second=5.0,
+        _env_file=None,
+    )
+    scraper = DummyScraper(tuned)
+    assert scraper.rate_limiter.delay == pytest.approx(0.2)
