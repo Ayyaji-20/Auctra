@@ -90,7 +90,12 @@ class BaseScraper(ABC):
             separator = "&" if "?" in path else "?"
             path = f"{path}{separator}{query_string}"
 
-        self.logger.info("Fetching: %s %s/%s", method, self.endpoint, path)
+        self.logger.info(
+            "Fetching: %s %s%s",
+            method,
+            self.endpoint,
+            path if path.startswith("/") else f"/{path}",
+        )
 
         try:
             method_upper = method.upper()

@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import ClassVar
+
+from config.settings import Settings
+from models.auction import Address, AuctionSubmission, PropertySubmission
+from scrapers.base.base_scraper import BaseScraper
+from scrapers.base.exceptions import ScrapeError
+from utils.http_client import HttpResponse
+from utils.json_types import JsonValue
+
+# BaankNet listing API (same call the website uses on /property-listing).
+LISTING_PATH = "/detail/property-filter"
+MAX_PROPERTIES = 10
+OUTPUT_FILE = "baank_net_properties.json"
+
+
+class BaankNetScraper(BaseScraper):
+    # Child scraper for baanknet.com — one endpoint, up to 10 properties, one JSON file.
+
+    scraper_name: ClassVar[str] = "baank_net"
+    endpoint: ClassVar[str] = "https://baanknet.com/api/v1/property"
+    requires_api_key: ClassVar[bool] = False
+
+    def __init__(self, settings: Settings):
+        super().__init__(settings)
+        self.output_file = OUTPUT_FILE
+
+    def build_headers(self) -> dict[str, str]:
+        # Browser-like headers so the public API accepts the request.
+        return {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json",
+            "Origin": "https://baanknet.com",
+            "Referer": "https://baanknet.com/property-listing",
+        }
+
+    def build_payload(self) -> JsonValue:
+        # POST body for an unfiltered first page of listings.
+        return {
+            "search": {},
+            "range": {},
+            "sort": {"type": "mostrecent", "postedSince": ""},
+            "page": 1,
+            "limit": MAX_PROPERTIES,
+        }
+
+    def scrape(self) -> list[AuctionSubmission]:
+        # 1) Call listing API  2) Save raw JSON  3) Map to AuctionSubmission
+        response = self.fetch(LISTING_PATH, method="POST")
+        return self.parse_response(response)
+
+    def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+        properties = self._extract_properties(response.body)[:MAX_PROPERTIES]
+        self.save_raw_json(properties)
+        return [self._map_item(item) for item in properties]
+
+    def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
+        # Writes one file: { source, count, properties: [...] }
+        path = Path(self.output_file)
+        payload = {
+            "source": self.scraper_name,
+            "count": len(properties),
+            "properties": properties,
+        }
+        path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False, default=str),
+            encoding="utf-8",
+        )
+        self.logger.info("Wrote %d properties to %s", len(properties), path)
+        return str(path)
+
+    def _extract_properties(self, body: JsonValue) -> list[dict[str, JsonValue]]:
+        # API shape: { data: { data: [ { _source: {...} }, ... ] } }
+        if not isinstance(body, dict):
+            raise ScrapeError("BaankNet response must be a JSON object")
+
+        data = body.get("data")
+        hits = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(hits, list):
+            raise ScrapeError("BaankNet response did not include a property list")
+
+        properties: list[dict[str, JsonValue]] = []
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            source = hit.get("_source")
+            properties.append(source if isinstance(source, dict) else hit)
+        return properties
+
+    def _map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission:
+        # Minimal map so BaseScraper validation passes. Raw details stay in the JSON file.
+        external_id = item.get("propertyDetailId")
+        if external_id is None:
+            raise ScrapeError("BaankNet property is missing propertyDetailId")
+
+        return AuctionSubmission(
+            source_name=self.scraper_name,
+            external_id=str(external_id),
+            bank_name=str(item.get("bankName") or "Unknown"),
+            property=PropertySubmission(
+                property_type="OTHER",
+                address=Address(
+                    line1=str(item.get("locality") or item.get("propertyTitle") or "Unknown"),
+                    city=str(item.get("cityName") or "Unknown"),
+                    state=str(item.get("stateName") or "Unknown"),
+                    postal_code=str(item["pincode"]) if item.get("pincode") else None,
+                ),
+                title=str(item["propertyTitle"]) if item.get("propertyTitle") else None,
+            ),
+            reserve_price=_as_float(item.get("propertyPrice")),
+            source_url=f"https://baanknet.com/property-detail/{external_id}",
+        )
+
+
+def _as_float(value: JsonValue) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None

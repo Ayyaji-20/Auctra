@@ -94,7 +94,14 @@ class HttpClient:
             try:
                 with urlopen(req, timeout=self.timeout) as response:
                     raw = response.read()
-                    parsed: JsonValue = json.loads(raw) if raw else None
+                    try:
+                        parsed: JsonValue = json.loads(raw) if raw else None
+                    except json.JSONDecodeError as exc:
+                        preview = raw[:200].decode("utf-8", errors="replace")
+                        raise HttpError(
+                            f"{method} {url} returned non-JSON body: {preview!r}",
+                            status_code=getattr(response, "status", None),
+                        ) from exc
 
                     return HttpResponse(
                         status_code=response.status,

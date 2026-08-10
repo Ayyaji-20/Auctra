@@ -3,3 +3,5 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+baank_net_properties.json
+baank_net_auctions.json

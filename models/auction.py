@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal
 
-# Shared shape every scraper should return. Auctra API mapping comes later.
+# Shared shape every scraper should.
 
 PropertyType = Literal[
     "RESIDENTIAL_APARTMENT",

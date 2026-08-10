@@ -24,7 +24,7 @@ Follow these steps to set up the project locally.
    python -m venv .venv
    ```
    Activate the virtual environment:
-   - On Windows: `.venv\Scripts\activate`
+   - On Windows (PowerShell): `.\\.venv\\Scripts\\Activate.ps1`
    - On Mac/Linux: `source .venv/bin/activate`
 
 3. **Install dependencies:**
