@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
-import sys
 import time
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from utils.json_types import JsonValue
+from utils.logger import get_logger
 
 # Status codes we retry (timeouts, rate limits, server errors).
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
@@ -46,12 +47,14 @@ class HttpClient:
         timeout: float = 30.0,
         retries: int = 4,
         retryable_status_codes: frozenset[int] = DEFAULT_RETRYABLE_STATUS_CODES,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.default_headers: dict[str, str] = default_headers or {}
         self.timeout = timeout
         self.retries = retries
         self.retryable_status_codes = retryable_status_codes
+        self.logger = logger or get_logger("http_client")
 
     def get(
         self,
@@ -134,11 +137,14 @@ class HttpClient:
                 last_error = exc
                 delay = _backoff_delay(attempt, None)
 
-            print(
-                f"[HttpClient] {method} {url} failed ({last_error}); "
-                f"retrying in {delay:.1f}s "
-                f"(attempt {attempt + 1}/{self.retries})...",
-                file=sys.stderr,
+            self.logger.warning(
+                "%s %s failed (%s); retrying in %.1fs (attempt %d/%d)...",
+                method,
+                url,
+                last_error,
+                delay,
+                attempt + 1,
+                self.retries,
             )
 
             time.sleep(delay)

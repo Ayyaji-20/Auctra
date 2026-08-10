@@ -51,6 +51,7 @@ class BaseScraper(ABC):
             base_url=self.endpoint,
             timeout=settings.http_timeout,
             retries=settings.http_retries,
+            logger=self.logger,
         )
 
     def build_headers(self) -> dict[str, str]:
@@ -63,7 +64,7 @@ class BaseScraper(ABC):
         # Default query-string params. Override in children if needed.
         return None
 
-    def build_payload(self) -> JsonValue:
+    def build_payload(self) -> JsonValue | None:
         # Default POST JSON body. Override in children if needed.
         return None
 
