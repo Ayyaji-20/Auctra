@@ -4,7 +4,7 @@ import sys
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.child.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetScraper
 from utils.logger import get_logger
 
 

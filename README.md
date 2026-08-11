@@ -50,4 +50,4 @@ The system uses a common `BaseScraper` class located in `scrapers/base/base_scra
 - Separate query params (`build_params`) and POST JSON body (`build_payload`)
 - Politeness / rate limiting (global + optional per-scraper override)
 - Error handling, logging, and `AuctionSubmission` validation
-- Child scrapers implement `parse_response` (and optional hooks above)
+- Source scrapers in `scrapers/sources/` implement `parse_response` (and optional hooks above)
