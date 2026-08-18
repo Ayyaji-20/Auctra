@@ -26,7 +26,7 @@ auctra-scrapers/
 | `config/settings.py` | Loads `.env` and resolves `{SCRAPER_NAME}_API_KEY` / rate limits |
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
-| `utils/http_client.py` | Retries, backoff, JSON request/response handling |
+| `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
 
 ## Getting started
@@ -38,56 +38,56 @@ auctra-scrapers/
 
 ### Installation
 
-1. **Clone the repository:**
+**1. Clone the repository**
 
-   ```bash
-   git clone https://gitlab.com/auctra/auctra-scrapers.git
-   cd auctra-scrapers
-   ```
+```bash
+git clone https://gitlab.com/auctra/auctra-scrapers.git
+cd auctra-scrapers
+```
 
-2. **Create and activate a virtual environment:**
+**2. Create and activate a virtual environment**
 
-   Mac/Linux:
+Mac/Linux:
 
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   ```
+```bash
+python -m venv .venv
+source .venv/bin/activate
+```
 
-   Windows (PowerShell) — use the `py` launcher if `python` is not on PATH:
+Windows (PowerShell) — use the `py` launcher if `python` is not on PATH:
 
-   ```powershell
-   py -m venv .venv
-   .venv\Scripts\activate
-   ```
+```powershell
+py -m venv .venv
+.venv\Scripts\activate
+```
 
-3. **Install dependencies:**
+**3. Install dependencies**
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+pip install -r requirements.txt
+```
 
-4. **Environment variables:**
+**4. Environment variables**
 
-   Mac/Linux:
+Mac/Linux:
 
-   ```bash
-   cp .env.example .env
-   ```
+```bash
+cp .env.example .env
+```
 
-   Windows (PowerShell):
+Windows (PowerShell):
 
-   ```powershell
-   Copy-Item .env.example .env
-   ```
+```powershell
+Copy-Item .env.example .env
+```
 
-   Configure globals and per-scraper values in `.env`:
+Configure globals and per-scraper values in `.env`:
 
-   - `SCRAPER_REQUESTS_PER_SECOND` — default rate limit for all scrapers
-   - `{SCRAPER_NAME}_API_KEY` — optional/required per source (see `requires_api_key`)
-   - `{SCRAPER_NAME}_REQUESTS_PER_SECOND` — optional per-scraper rate override
+- `SCRAPER_REQUESTS_PER_SECOND` — default rate limit for all scrapers
+- `{SCRAPER_NAME}_API_KEY` — optional/required per source (see `requires_api_key`)
+- `{SCRAPER_NAME}_REQUESTS_PER_SECOND` — optional per-scraper rate override
 
-   Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUESTS_PER_SECOND`.
+Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUESTS_PER_SECOND`.
 
 ### Running tests
 
@@ -114,4 +114,14 @@ The system uses a common `BaseScraper` class in `scrapers/base/base_scraper.py` 
 - Politeness / rate limiting (global + optional per-scraper override)
 - Error handling, logging, and `AuctionSubmission` validation
 - Child scrapers implement `parse_response` (and optional hooks above)
+
+## Known limitations (#1)
+
+This branch is the reusable `BaseScraper` foundation only. It does **not** yet:
+
+- Dispatch records to the Auctra backend API (no client id/secret handoff)
+- Persist crawl checkpoints, batches, or run recovery state
+- Map `AuctionSubmission` to the v1 `camelCase` wire contract (money/area stay internal Python types)
+
+Those belong to later issues. `{SCRAPER_NAME}_API_KEY` is the **source** credential, not the future Auctra backend credential.
 

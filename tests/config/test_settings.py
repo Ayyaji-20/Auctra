@@ -55,3 +55,17 @@ def test_invalid_per_scraper_rate_limit_raises(monkeypatch: pytest.MonkeyPatch):
 
     with pytest.raises(ValueError, match="Invalid rate limit"):
         settings.get_requests_per_second("bank_a")
+
+
+def test_invalid_http_timeout_raises():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="http_timeout"):
+        Settings(http_timeout=0, _env_file=None)
+
+
+def test_invalid_http_retries_raises():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="http_retries"):
+        Settings(http_retries=-1, _env_file=None)

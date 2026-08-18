@@ -1,4 +1,4 @@
-# HTTP client with retries and backoff.
+# HTTP client with retries and backoff. JSON and text/HTML responses.
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from utils.json_types import JsonValue
-from utils.logger import get_logger
+from utils.logger import get_logger, redact_secrets, redact_url
 
 # Status codes we retry (timeouts, rate limits, server errors).
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
@@ -35,7 +35,8 @@ class HttpError(RuntimeError):
 @dataclass
 class HttpResponse:
     status_code: int
-    body: JsonValue
+    text: str
+    body: JsonValue = None
 
 
 class HttpClient:
@@ -49,6 +50,11 @@ class HttpClient:
         retryable_status_codes: frozenset[int] = DEFAULT_RETRYABLE_STATUS_CODES,
         logger: logging.Logger | None = None,
     ) -> None:
+        if timeout <= 0:
+            raise ValueError("timeout must be greater than 0")
+        if retries < 0:
+            raise ValueError("retries must be >= 0")
+
         self.base_url = base_url.rstrip("/")
         self.default_headers: dict[str, str] = default_headers or {}
         self.timeout = timeout
@@ -82,6 +88,7 @@ class HttpClient:
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         url = self._build_url(path)
+        safe_url = redact_url(url)
         data, request_headers = self._build_request_parts(json_body, headers)
 
         last_error: Exception | None = None
@@ -97,10 +104,20 @@ class HttpClient:
             try:
                 with urlopen(req, timeout=self.timeout) as response:
                     raw = response.read()
-                    parsed: JsonValue = json.loads(raw) if raw else None
+                    text = raw.decode("utf-8", errors="replace") if raw else ""
+                    content_type = _header_value(response.headers, "Content-Type")
+                    try:
+                        parsed = _parse_response_body(text, content_type)
+                    except json.JSONDecodeError as exc:
+                        raise HttpError(
+                            f"{method} {safe_url} returned invalid JSON",
+                            status_code=response.status,
+                            body=text,
+                        ) from exc
 
                     return HttpResponse(
                         status_code=response.status,
+                        text=text,
                         body=parsed,
                     )
 
@@ -115,7 +132,7 @@ class HttpClient:
                     or attempt == self.retries
                 ):
                     raise HttpError(
-                        f"{method} {url} failed with HTTP {exc.code}: {body_text}",
+                        f"{method} {safe_url} failed with HTTP {exc.code}",
                         status_code=exc.code,
                         body=body_text,
                     ) from exc
@@ -127,10 +144,9 @@ class HttpClient:
                 URLError,
                 TimeoutError,
             ) as exc:
-
                 if attempt == self.retries:
                     raise HttpError(
-                        f"{method} {url} failed after "
+                        f"{method} {safe_url} failed after "
                         f"{self.retries + 1} attempt(s): {exc}"
                     ) from exc
 
@@ -140,8 +156,8 @@ class HttpClient:
             self.logger.warning(
                 "%s %s failed (%s); retrying in %.1fs (attempt %d/%d)...",
                 method,
-                url,
-                last_error,
+                safe_url,
+                redact_secrets(str(last_error)),
                 delay,
                 attempt + 1,
                 self.retries,
@@ -166,7 +182,7 @@ class HttpClient:
     ) -> tuple[bytes | None, dict[str, str]]:
 
         headers = {
-            "Accept": "application/json",
+            "Accept": "*/*",
             **self.default_headers,
             **(extra_headers or {}),
         }
@@ -180,18 +196,50 @@ class HttpClient:
         return data, headers
 
 
+def _header_value(headers: object, name: str) -> str:
+    if headers is None:
+        return ""
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return ""
+    value = getter(name)
+    if not isinstance(value, str) or value == "":
+        value = getter(name.lower())
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _is_json_content_type(content_type: str) -> bool:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type == "application/json" or media_type.endswith("+json")
+
+
+def _looks_like_json(text: str) -> bool:
+    stripped = text.lstrip()
+    return stripped.startswith("{") or stripped.startswith("[")
+
+
+def _parse_response_body(text: str, content_type: str) -> JsonValue:
+    if not text:
+        return None
+
+    content_is_json = _is_json_content_type(content_type)
+    if not content_is_json and (content_type or not _looks_like_json(text)):
+        return None
+
+    return json.loads(text)
+
+
 def _backoff_delay(
     attempt: int,
     error: HTTPError | None,
 ) -> float:
     # Prefer Retry-After when present; otherwise exponential backoff + jitter.
-    retry_after = (
-        getattr(error, "headers", {}).get("Retry-After")
-        if error is not None
-        else None
+    retry_after = _header_value(
+        getattr(error, "headers", None),
+        "Retry-After",
     )
 
-    if retry_after and retry_after.isdigit():
+    if retry_after.isdigit():
         return float(retry_after)
 
     return (2 ** attempt) + random.uniform(0.25, 1.0)

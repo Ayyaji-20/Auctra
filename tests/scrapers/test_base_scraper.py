@@ -92,8 +92,9 @@ def test_run_raises_scrape_error_from_parsing(mock_urlopen, settings):
         scraper.run()
 
 
+@patch("utils.http_client.time.sleep")
 @patch("utils.http_client.urlopen")
-def test_run_raises_scrape_error_from_http_failure(mock_urlopen, settings):
+def test_run_raises_scrape_error_from_http_failure(mock_urlopen, mock_sleep, settings):
     fp = BytesIO(b"internal error")
     mock_urlopen.side_effect = UrllibHTTPError(
         url="https://api.bank-a.example",
@@ -106,6 +107,8 @@ def test_run_raises_scrape_error_from_http_failure(mock_urlopen, settings):
 
     with pytest.raises(ScrapeError, match="HTTP request failed"):
         scraper.run()
+
+    assert mock_sleep.called
 
 
 @patch("utils.http_client.urlopen")

@@ -9,7 +9,7 @@ from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
 from utils.http_client import HttpClient, HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
-from utils.logger import get_logger
+from utils.logger import get_logger, redact_url
 from utils.rate_limiter import RateLimiter
 
 
@@ -91,7 +91,8 @@ class BaseScraper(ABC):
             separator = "&" if "?" in path else "?"
             path = f"{path}{separator}{query_string}"
 
-        self.logger.info("Fetching: %s %s/%s", method, self.endpoint, path)
+        logged_url = redact_url(f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint)
+        self.logger.info("Fetching: %s %s", method, logged_url)
 
         try:
             method_upper = method.upper()
