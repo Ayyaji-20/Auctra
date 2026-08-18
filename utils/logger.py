@@ -1,5 +1,24 @@
-# Simple shared logger for scrapers.
+# Shared logger and secret redaction for scrapers.
+from __future__ import annotations
+
 import logging
+import re
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "access_token",
+        "token",
+        "secret",
+        "password",
+        "authorization",
+        "client_secret",
+        "refresh_token",
+    }
+)
+_BEARER_RE = re.compile(r"(?i)(bearer\s+)\S+")
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -18,3 +37,22 @@ def get_logger(name: str) -> logging.Logger:
         logger.setLevel(logging.INFO)
 
     return logger
+
+
+def redact_url(url: str) -> str:
+    parsed = urlparse(url)
+    if not parsed.query:
+        return url
+
+    redacted = []
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+        if key.lower() in _SENSITIVE_QUERY_KEYS:
+            redacted.append((key, "REDACTED"))
+        else:
+            redacted.append((key, value))
+
+    return urlunparse(parsed._replace(query=urlencode(redacted)))
+
+
+def redact_secrets(text: str) -> str:
+    return _BEARER_RE.sub(r"\1REDACTED", text)

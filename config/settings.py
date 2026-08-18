@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,20 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="allow",  # allows per-scraper keys like BANK_A_API_KEY in .env
     )
+
+    @field_validator("http_timeout")
+    @classmethod
+    def http_timeout_must_be_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("http_timeout must be greater than 0")
+        return value
+
+    @field_validator("http_retries")
+    @classmethod
+    def http_retries_must_be_non_negative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("http_retries must be >= 0")
+        return value
 
     def get_api_key(self, scraper_name: str) -> str | None:
         # Looks up {scraper_name}_api_key (e.g. bank_a -> BANK_A_API_KEY).

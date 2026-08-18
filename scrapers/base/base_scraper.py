@@ -9,7 +9,7 @@ from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
 from utils.http_client import HttpClient, HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
-from utils.logger import get_logger
+from utils.logger import get_logger, redact_url
 from utils.rate_limiter import RateLimiter
 
 
@@ -51,6 +51,7 @@ class BaseScraper(ABC):
             base_url=self.endpoint,
             timeout=settings.http_timeout,
             retries=settings.http_retries,
+            logger=self.logger,
         )
 
     def build_headers(self) -> dict[str, str]:
@@ -63,7 +64,7 @@ class BaseScraper(ABC):
         # Default query-string params. Override in children if needed.
         return None
 
-    def build_payload(self) -> JsonValue:
+    def build_payload(self) -> JsonValue | None:
         # Default POST JSON body. Override in children if needed.
         return None
 
@@ -90,12 +91,8 @@ class BaseScraper(ABC):
             separator = "&" if "?" in path else "?"
             path = f"{path}{separator}{query_string}"
 
-        self.logger.info(
-            "Fetching: %s %s%s",
-            method,
-            self.endpoint,
-            path if path.startswith("/") else f"/{path}",
-        )
+        logged_url = redact_url(f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint)
+        self.logger.info("Fetching: %s %s", method, logged_url)
 
         try:
             method_upper = method.upper()

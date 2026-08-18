@@ -2,49 +2,113 @@
 
 Collection of scrapers for extracting auction data, pre-processing, and dispatching to the API.
 
-## Getting Started
+## Project structure
 
-Follow these steps to set up the project locally.
+```
+auctra-scrapers/
+├── config/                 # App settings (.env, per-scraper keys and rate limits)
+│   └── settings.py
+├── models/                 # Shared data shapes returned by every scraper
+│   └── auction.py          # AuctionSubmission, PropertySubmission, Address, ...
+├── scrapers/
+│   ├── base/               # BaseScraper framework (shared by all sources)
+│   │   ├── base_scraper.py
+│   │   └── exceptions.py   # ScrapeError
+│   └── sources/            # Concrete scrapers (e.g. baank_net.py)
+├── utils/                  # HTTP client, rate limiter, logging, JSON types
+├── tests/                  # pytest suite (mirrors config, scrapers, utils)
+├── .env.example            # Template for environment variables
+└── requirements.txt
+```
+
+| Path | Purpose |
+|------|---------|
+| `config/settings.py` | Loads `.env` and resolves `{SCRAPER_NAME}_API_KEY` / rate limits |
+| `models/auction.py` | Normalized output every scraper must produce |
+| `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
+| `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
+| `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
+| `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
+
+## Getting started
 
 ### Prerequisites
 
-- Python 3.9+ 
+- Python 3.9+
 - git
 
 ### Installation
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://gitlab.com/auctra/auctra-scrapers.git
-   cd auctra-scrapers
-   ```
+**1. Clone the repository**
 
-2. **Set up a virtual environment:**
-   ```bash
-   python -m venv .venv
-   ```
-   Activate the virtual environment:
-   - On Windows (PowerShell): `.\\.venv\\Scripts\\Activate.ps1`
-   - On Mac/Linux: `source .venv/bin/activate`
+```bash
+git clone https://gitlab.com/auctra/auctra-scrapers.git
+cd auctra-scrapers
+```
 
-3. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+**2. Create and activate a virtual environment**
 
-4. **Environment Variables:**
-   Copy the example environment file and configure it:
-   ```bash
-   cp .env.example .env
-   ```
-   Configure globals (`SCRAPER_REQUESTS_PER_SECOND`) and per-scraper secrets using
-   `{SCRAPER_NAME}_API_KEY` / optional `{SCRAPER_NAME}_REQUESTS_PER_SECOND`
-   (for a child with `scraper_name = "bank_a"`, use `BANK_A_API_KEY`).
+Mac/Linux:
 
-### Architecture
+```bash
+python -m venv .venv
+source .venv/bin/activate
+```
 
-The system uses a common `BaseScraper` class located in `scrapers/base/base_scraper.py` which provides out-of-the-box support for:
-- API endpoint configuration via child `ClassVar`s
+Windows (PowerShell) — use the `py` launcher if `python` is not on PATH:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\activate
+```
+
+**3. Install dependencies**
+
+```bash
+pip install -r requirements.txt
+```
+
+**4. Environment variables**
+
+Mac/Linux:
+
+```bash
+cp .env.example .env
+```
+
+Windows (PowerShell):
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Configure globals and per-scraper values in `.env`:
+
+- `SCRAPER_REQUESTS_PER_SECOND` — default rate limit for all scrapers
+- `{SCRAPER_NAME}_API_KEY` — optional/required per source (see `requires_api_key`)
+- `{SCRAPER_NAME}_REQUESTS_PER_SECOND` — optional per-scraper rate override
+
+Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUESTS_PER_SECOND`.
+
+### Running tests
+
+With the virtual environment activated, from the project root:
+
+```bash
+pytest
+```
+
+Or:
+
+```bash
+python -m pytest
+```
+
+## Architecture
+
+The system uses a common `BaseScraper` class in `scrapers/base/base_scraper.py` which provides:
+
+- API endpoint configuration via child `ClassVar`s (`scraper_name`, `endpoint`)
 - Per-scraper API key resolution (`.env` and OS/CI env), with optional `requires_api_key`
 - Default Bearer auth (`build_headers` is overridable for other schemes)
 - Separate query params (`build_params`) and POST JSON body (`build_payload`)
