@@ -1,0 +1,189 @@
+import json
+from io import BytesIO
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError as UrllibHTTPError
+
+import pytest
+
+from config.settings import Settings
+from scrapers.base.exceptions import ScrapeError
+from scrapers.sources.baank_net import BaankNetScraper, MAX_PROPERTIES
+from utils.http_client import HttpResponse
+
+
+def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
+    mock_response = MagicMock()
+    mock_response.__enter__ = lambda s: s
+    mock_response.__exit__ = MagicMock(return_value=False)
+    mock_response.status = status
+    mock_response.read.return_value = body
+    mock_response.headers = {"Content-Type": "application/json"}
+    return mock_response
+
+
+def _sample_property(
+    *,
+    property_detail_id: int = 1001,
+    bank_name: str = "Union Bank",
+    city_name: str = "Bengaluru",
+    state_name: str = "Karnataka",
+    locality: str | None = "Indiranagar",
+    property_title: str | None = "Residential Plot",
+    property_price: int = 5_500_000,
+) -> dict:
+    return {
+        "propertyDetailId": property_detail_id,
+        "bankName": bank_name,
+        "cityName": city_name,
+        "stateName": state_name,
+        "locality": locality,
+        "propertyTitle": property_title,
+        "propertyPrice": property_price,
+        "pincode": "560038",
+    }
+
+
+def _listing_response(*properties: dict) -> dict:
+    return {
+        "data": {
+            "data": [{"_source": property_item} for property_item in properties],
+        }
+    }
+
+
+@pytest.fixture
+def baank_settings() -> Settings:
+    return Settings(scraper_requests_per_second=100.0, _env_file=None)
+
+
+def test_extract_properties_parses_source_envelope(baank_settings):
+    scraper = BaankNetScraper(baank_settings)
+    body = _listing_response(_sample_property())
+
+    properties = scraper._extract_properties(body)
+
+    assert len(properties) == 1
+    assert properties[0]["propertyDetailId"] == 1001
+
+
+def test_extract_properties_raises_on_invalid_body(baank_settings):
+    scraper = BaankNetScraper(baank_settings)
+
+    with pytest.raises(ScrapeError, match="JSON object"):
+        scraper._extract_properties([])
+
+    with pytest.raises(ScrapeError, match="property list"):
+        scraper._extract_properties({"data": {"data": "not-a-list"}})
+
+
+def test_try_map_item_maps_required_fields(baank_settings):
+    scraper = BaankNetScraper(baank_settings)
+
+    auction = scraper._try_map_item(_sample_property())
+
+    assert auction is not None
+    assert auction.external_id == "1001"
+    assert auction.bank_name == "Union Bank"
+    assert auction.property.address.city == "Bengaluru"
+    assert auction.property.address.state == "Karnataka"
+    assert auction.property.address.line1 == "Indiranagar"
+    assert auction.reserve_price == 5_500_000.0
+    assert auction.source_url == "https://baanknet.com/property-detail/1001"
+
+
+def test_try_map_item_skips_missing_required_fields(baank_settings):
+    scraper = BaankNetScraper(baank_settings)
+
+    missing_bank = _sample_property(bank_name="")
+    missing_address = _sample_property(locality=None, property_title=None)
+    missing_address["borrowerAddress"] = None
+
+    assert scraper._try_map_item(missing_bank) is None
+    assert scraper._try_map_item(missing_address) is None
+    assert scraper._try_map_item({"propertyDetailId": 999}) is None
+
+
+def test_parse_response_caps_at_max_properties(baank_settings, tmp_path):
+    scraper = BaankNetScraper(baank_settings)
+    scraper.output_file = str(tmp_path / "baank_net_properties.json")
+    properties = [
+        _sample_property(property_detail_id=1000 + index)
+        for index in range(MAX_PROPERTIES + 3)
+    ]
+    response = HttpResponse(
+        status_code=200,
+        text="",
+        body=_listing_response(*properties),
+    )
+
+    auctions = scraper.parse_response(response)
+
+    assert len(auctions) == MAX_PROPERTIES
+
+
+def test_parse_response_skips_malformed_and_keeps_valid(baank_settings, tmp_path):
+    scraper = BaankNetScraper(baank_settings)
+    scraper.output_file = str(tmp_path / "baank_net_properties.json")
+    valid = _sample_property(property_detail_id=2001)
+    invalid = _sample_property(
+        property_detail_id=2002,
+        bank_name="",
+    )
+    response = HttpResponse(
+        status_code=200,
+        text="",
+        body=_listing_response(valid, invalid),
+    )
+
+    auctions = scraper.parse_response(response)
+
+    assert len(auctions) == 1
+    assert auctions[0].external_id == "2001"
+
+
+def test_save_raw_json_includes_limited_run_metadata(baank_settings, tmp_path):
+    scraper = BaankNetScraper(baank_settings)
+    output_path = tmp_path / "baank_net_properties.json"
+    scraper.output_file = str(output_path)
+
+    scraper.save_raw_json([_sample_property()])
+
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["source"] == "baank_net"
+    assert payload["runMode"] == "LIMITED"
+    assert payload["isComplete"] is False
+    assert payload["limit"] == MAX_PROPERTIES
+    assert payload["count"] == 1
+    assert len(payload["properties"]) == 1
+
+
+@patch("utils.http_client.urlopen")
+def test_run_writes_raw_json_and_returns_auctions(mock_urlopen, baank_settings, tmp_path):
+    body = json.dumps(_listing_response(_sample_property())).encode()
+    mock_urlopen.return_value = _mock_urlopen_response(body=body)
+
+    scraper = BaankNetScraper(baank_settings)
+    scraper.output_file = str(tmp_path / "baank_net_properties.json")
+
+    auctions = scraper.run()
+
+    mock_urlopen.assert_called_once()
+    assert len(auctions) == 1
+    assert (tmp_path / "baank_net_properties.json").exists()
+
+
+@patch("utils.http_client.urlopen")
+def test_run_raises_scrape_error_on_http_failure(mock_urlopen, baank_settings):
+    fp = BytesIO(b"internal error")
+    mock_urlopen.side_effect = UrllibHTTPError(
+        url="https://baanknet.com/api/v1/property/detail/property-filter",
+        code=500,
+        msg="Internal Server Error",
+        hdrs={},  # type: ignore[arg-type]
+        fp=fp,  # type: ignore[arg-type]
+    )
+
+    scraper = BaankNetScraper(baank_settings)
+
+    with pytest.raises(ScrapeError, match="HTTP request failed"):
+        scraper.run()

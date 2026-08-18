@@ -104,6 +104,31 @@ Or:
 python -m pytest
 ```
 
+## BaankNet POC (issue #2)
+
+Trial scraper that fetches up to 10 listings from [baanknet.com](https://baanknet.com) and writes the raw JSON response to a local file.
+
+### Run the scraper
+
+With the virtual environment activated, from the project root:
+
+```bash
+py main.py
+```
+
+Or:
+
+```bash
+python main.py
+```
+
+### Output
+
+- Default output file: `baank_net_properties.json` (gitignored)
+- Contains raw source property objects plus limited-run metadata (`runMode: LIMITED`, `isComplete: false`)
+- Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
+
+
 ## Architecture
 
 The system uses a common `BaseScraper` class in `scrapers/base/base_scraper.py` which provides:

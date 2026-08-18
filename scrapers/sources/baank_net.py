@@ -59,13 +59,29 @@ class BaankNetScraper(BaseScraper):
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         properties = self._extract_properties(response.body)[:MAX_PROPERTIES]
         self.save_raw_json(properties)
-        return [self._map_item(item) for item in properties]
+
+        auctions: list[AuctionSubmission] = []
+        for item in properties:
+            mapped = self._try_map_item(item)
+            if mapped is not None:
+                auctions.append(mapped)
+
+        if properties and not auctions:
+            raise ScrapeError(
+                "BaankNet returned properties but none had the required fields"
+            )
+
+        return auctions
 
     def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
-        # Writes one file: { source, count, properties: [...] }
+        # Writes one file with raw source records and limited-run metadata.
         path = Path(self.output_file)
         payload = {
             "source": self.scraper_name,
+            "runMode": "LIMITED",
+            "isComplete": False,
+            "page": 1,
+            "limit": MAX_PROPERTIES,
             "count": len(properties),
             "properties": properties,
         }
@@ -73,7 +89,11 @@ class BaankNetScraper(BaseScraper):
             json.dumps(payload, indent=2, ensure_ascii=False, default=str),
             encoding="utf-8",
         )
-        self.logger.info("Wrote %d properties to %s", len(properties), path)
+        self.logger.info(
+            "Wrote %d properties to %s (limited run, not complete)",
+            len(properties),
+            path,
+        )
         return str(path)
 
     def _extract_properties(self, body: JsonValue) -> list[dict[str, JsonValue]]:
@@ -94,29 +114,109 @@ class BaankNetScraper(BaseScraper):
             properties.append(source if isinstance(source, dict) else hit)
         return properties
 
-    def _map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission:
+    def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
         # Minimal map so BaseScraper validation passes. Raw details stay in the JSON file.
         external_id = item.get("propertyDetailId")
         if external_id is None:
-            raise ScrapeError("BaankNet property is missing propertyDetailId")
+            self.logger.warning("Skipping BaankNet property missing propertyDetailId")
+            return None
+
+        bank_name = _normalize_name(_non_empty_str(item.get("bankName")))
+        city = _normalize_name(_non_empty_str(item.get("cityName")))
+        state = _normalize_name(_non_empty_str(item.get("stateName")))
+        line1 = _normalize_name(_address_line1(item))
+
+        missing = [
+            name
+            for name, value in (
+                ("bankName", bank_name),
+                ("cityName", city),
+                ("stateName", state),
+                ("address line1", line1),
+            )
+            if value is None
+        ]
+        if missing:
+            self.logger.warning(
+                "Skipping BaankNet property %s missing required fields: %s",
+                external_id,
+                ", ".join(missing),
+            )
+            return None
 
         return AuctionSubmission(
-            source_name=self.scraper_name,
+            source_name="BAANKNET",
             external_id=str(external_id),
-            bank_name=str(item.get("bankName") or "Unknown"),
+            bank_name=bank_name,
             property=PropertySubmission(
-                property_type="OTHER",
+                property_type=_map_property_type(item),
                 address=Address(
-                    line1=str(item.get("locality") or item.get("propertyTitle") or "Unknown"),
-                    city=str(item.get("cityName") or "Unknown"),
-                    state=str(item.get("stateName") or "Unknown"),
+                    line1=line1,
+                    city=city,
+                    state=state,
                     postal_code=str(item["pincode"]) if item.get("pincode") else None,
                 ),
-                title=str(item["propertyTitle"]) if item.get("propertyTitle") else None,
+                title=_non_empty_str(item.get("propertyTitle")),
             ),
             reserve_price=_as_float(item.get("propertyPrice")),
             source_url=f"https://baanknet.com/property-detail/{external_id}",
         )
+
+
+def _non_empty_str(value: JsonValue) -> str | None:
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def _normalize_name(value: str | None) -> str | None:
+    """Light normalization only; do not fabricate missing values."""
+    if value is None:
+        return None
+    # Preserve evidence content; just trim and normalize whitespace.
+    return " ".join(value.strip().split())
+
+
+def _map_property_type(item: dict[str, JsonValue]) -> str:
+    """
+    Derive a PropertyType enum from available evidence.
+    If we cannot map confidently, return OTHER.
+    """
+    raw_type = str(item.get("propertyType") or "")
+    raw_subtype = str(item.get("propertySubType") or "")
+    raw = f"{raw_type} {raw_subtype}".strip().lower()
+
+    def has(keyword: str) -> bool:
+        return keyword.lower() in raw
+
+    # Apartment/flat/considered similar residential multi-unit evidence.
+    if has("apartment") or has("flat"):
+        return "RESIDENTIAL_APARTMENT"
+    # Standalone residential units.
+    if has("house") or has("villa") or has("bungalow"):
+        return "RESIDENTIAL_HOUSE"
+    # Land/plots.
+    if has("plot") or has("land"):
+        return "LAND_PLOT"
+    # Commercial.
+    if has("commercial"):
+        return "COMMERCIAL"
+    # Industrial.
+    if has("industrial"):
+        return "INDUSTRIAL"
+    # Agricultural.
+    if has("agricultural") or has("farm"):
+        return "AGRICULTURAL"
+
+    return "OTHER"
+
+
+def _address_line1(item: dict[str, JsonValue]) -> str | None:
+    for key in ("locality", "propertyTitle", "borrowerAddress"):
+        line = _non_empty_str(item.get(key))
+        if line is not None:
+            return line
+    return None
 
 
 def _as_float(value: JsonValue) -> float | None:
