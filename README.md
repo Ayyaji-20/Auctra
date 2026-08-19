@@ -128,6 +128,25 @@ python main.py
 - Contains raw source property objects plus limited-run metadata (`runMode: LIMITED`, `isComplete: false`)
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
 
+### Configuration
+
+Launch scope and the development record cap are read from `Settings` (`.env` or environment):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BAANK_NET_CITY_ID` | `3974` | City filter (Bengaluru) |
+| `BAANK_NET_CITY_NAME` | `Bengaluru` | Label written to raw JSON metadata |
+| `BAANK_NET_BANK_ID` | `11` | Bank filter (Union Bank of India) |
+| `BAANK_NET_BANK_NAME` | `Union Bank of India` | Label written to raw JSON metadata |
+| `BAANK_NET_PAGE` | `1` | Listing API page (POC uses page 1) |
+| `BAANK_NET_LIMIT` | `10` | Max records to fetch and save in a limited run |
+
+Example: fetch 5 records from a different scope for a local trial:
+
+```bash
+BAANK_NET_LIMIT=5 py main.py
+```
+
 
 ## Architecture
 

@@ -7,7 +7,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net import BaankNetScraper, MAX_PROPERTIES
+from scrapers.sources.baank_net import BaankNetScraper
 from utils.http_client import HttpResponse
 
 
@@ -24,7 +24,7 @@ def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
 def _sample_property(
     *,
     property_detail_id: int = 1001,
-    bank_name: str = "Union Bank",
+    bank_name: str = "Union Bank of India",
     city_name: str = "Bengaluru",
     state_name: str = "Karnataka",
     locality: str | None = "Indiranagar",
@@ -83,7 +83,7 @@ def test_try_map_item_maps_required_fields(baank_settings):
 
     assert auction is not None
     assert auction.external_id == "1001"
-    assert auction.bank_name == "Union Bank"
+    assert auction.bank_name == "Union Bank of India"
     assert auction.property.address.city == "Bengaluru"
     assert auction.property.address.state == "Karnataka"
     assert auction.property.address.line1 == "Indiranagar"
@@ -106,9 +106,10 @@ def test_try_map_item_skips_missing_required_fields(baank_settings):
 def test_parse_response_caps_at_max_properties(baank_settings, tmp_path):
     scraper = BaankNetScraper(baank_settings)
     scraper.output_file = str(tmp_path / "baank_net_properties.json")
+    limit = baank_settings.baank_net_limit
     properties = [
         _sample_property(property_detail_id=1000 + index)
-        for index in range(MAX_PROPERTIES + 3)
+        for index in range(limit + 3)
     ]
     response = HttpResponse(
         status_code=200,
@@ -118,7 +119,7 @@ def test_parse_response_caps_at_max_properties(baank_settings, tmp_path):
 
     auctions = scraper.parse_response(response)
 
-    assert len(auctions) == MAX_PROPERTIES
+    assert len(auctions) == limit
 
 
 def test_parse_response_skips_malformed_and_keeps_valid(baank_settings, tmp_path):
@@ -141,6 +142,37 @@ def test_parse_response_skips_malformed_and_keeps_valid(baank_settings, tmp_path
     assert auctions[0].external_id == "2001"
 
 
+def test_build_payload_includes_launch_scope_filters(baank_settings):
+    scraper = BaankNetScraper(baank_settings)
+
+    payload = scraper.build_payload()
+
+    assert payload["search"] == {
+        "cityId": baank_settings.baank_net_city_id,
+        "bankId": baank_settings.baank_net_bank_id,
+    }
+    assert payload["page"] == baank_settings.baank_net_page
+    assert payload["limit"] == baank_settings.baank_net_limit
+
+
+def test_build_payload_uses_settings_overrides():
+    settings = Settings(
+        scraper_requests_per_second=100.0,
+        baank_net_city_id=9999,
+        baank_net_bank_id=22,
+        baank_net_page=2,
+        baank_net_limit=5,
+        _env_file=None,
+    )
+    scraper = BaankNetScraper(settings)
+
+    payload = scraper.build_payload()
+
+    assert payload["search"] == {"cityId": 9999, "bankId": 22}
+    assert payload["page"] == 2
+    assert payload["limit"] == 5
+
+
 def test_save_raw_json_includes_limited_run_metadata(baank_settings, tmp_path):
     scraper = BaankNetScraper(baank_settings)
     output_path = tmp_path / "baank_net_properties.json"
@@ -152,7 +184,9 @@ def test_save_raw_json_includes_limited_run_metadata(baank_settings, tmp_path):
     assert payload["source"] == "baank_net"
     assert payload["runMode"] == "LIMITED"
     assert payload["isComplete"] is False
-    assert payload["limit"] == MAX_PROPERTIES
+    assert payload["limit"] == baank_settings.baank_net_limit
+    assert payload["filters"]["cityName"] == baank_settings.baank_net_city_name
+    assert payload["filters"]["bankName"] == baank_settings.baank_net_bank_name
     assert payload["count"] == 1
     assert len(payload["properties"]) == 1
 

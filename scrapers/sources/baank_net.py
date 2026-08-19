@@ -13,12 +13,11 @@ from utils.json_types import JsonValue
 
 # BaankNet listing API (same call the website uses on /property-listing).
 LISTING_PATH = "/detail/property-filter"
-MAX_PROPERTIES = 10
 OUTPUT_FILE = "baank_net_properties.json"
 
 
 class BaankNetScraper(BaseScraper):
-    # Child scraper for baanknet.com — one endpoint, up to 10 properties, one JSON file.
+    # Child scraper for baanknet.com — one endpoint, configurable limit, one JSON file.
 
     scraper_name: ClassVar[str] = "baank_net"
     endpoint: ClassVar[str] = "https://baanknet.com/api/v1/property"
@@ -27,6 +26,12 @@ class BaankNetScraper(BaseScraper):
     def __init__(self, settings: Settings):
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
+        self.city_id = settings.baank_net_city_id
+        self.city_name = settings.baank_net_city_name
+        self.bank_id = settings.baank_net_bank_id
+        self.bank_name = settings.baank_net_bank_name
+        self.page = settings.baank_net_page
+        self.limit = settings.baank_net_limit
 
     def build_headers(self) -> dict[str, str]:
         # Browser-like headers so the public API accepts the request.
@@ -42,13 +47,19 @@ class BaankNetScraper(BaseScraper):
         }
 
     def build_payload(self) -> JsonValue:
-        # POST body for an unfiltered first page of listings.
+        # POST body for the configured launch scope and development limit.
         return {
-            "search": {},
+            "search": self._launch_scope_filters(),
             "range": {},
             "sort": {"type": "mostrecent", "postedSince": ""},
-            "page": 1,
-            "limit": MAX_PROPERTIES,
+            "page": self.page,
+            "limit": self.limit,
+        }
+
+    def _launch_scope_filters(self) -> dict[str, JsonValue]:
+        return {
+            "cityId": self.city_id,
+            "bankId": self.bank_id,
         }
 
     def scrape(self) -> list[AuctionSubmission]:
@@ -57,7 +68,7 @@ class BaankNetScraper(BaseScraper):
         return self.parse_response(response)
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
-        properties = self._extract_properties(response.body)[:MAX_PROPERTIES]
+        properties = self._extract_properties(response.body)[: self.limit]
         self.save_raw_json(properties)
 
         auctions: list[AuctionSubmission] = []
@@ -80,8 +91,14 @@ class BaankNetScraper(BaseScraper):
             "source": self.scraper_name,
             "runMode": "LIMITED",
             "isComplete": False,
-            "page": 1,
-            "limit": MAX_PROPERTIES,
+            "page": self.page,
+            "limit": self.limit,
+            "filters": {
+                "cityId": self.city_id,
+                "cityName": self.city_name,
+                "bankId": self.bank_id,
+                "bankName": self.bank_name,
+            },
             "count": len(properties),
             "properties": properties,
         }

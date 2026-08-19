@@ -11,6 +11,14 @@ class Settings(BaseSettings):
     http_timeout: float = 30.0
     http_retries: int = 4
 
+    # BaankNet development settings.
+    baank_net_city_id: int = 3974
+    baank_net_city_name: str = "Bengaluru"
+    baank_net_bank_id: int = 11
+    baank_net_bank_name: str = "Union Bank of India"
+    baank_net_page: int = 1
+    baank_net_limit: int = 10
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -29,6 +37,20 @@ class Settings(BaseSettings):
     def http_retries_must_be_non_negative(cls, value: int) -> int:
         if value < 0:
             raise ValueError("http_retries must be >= 0")
+        return value
+
+    @field_validator("baank_net_city_id", "baank_net_bank_id")
+    @classmethod
+    def baank_net_ids_must_be_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("baank_net city and bank ids must be greater than 0")
+        return value
+
+    @field_validator("baank_net_page", "baank_net_limit")
+    @classmethod
+    def baank_net_pagination_must_be_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("baank_net_page and baank_net_limit must be greater than 0")
         return value
 
     def get_api_key(self, scraper_name: str) -> str | None:
