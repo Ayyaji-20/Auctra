@@ -1,0 +1,52 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "289007",
+        "_source": {
+          "propertyDetailId": 289007,
+          "propertyUniqueId": "UBINBLRBLN4900",
+          "propertyType": "Residential",
+          "propertySubType": "Individual House",
+          "propertyTitle": "All that piece and parcel of Residential House Property bearing Eastern portion of Municipal No. 44/5/1, formed in Sy No. 44/5, BBMP Katha No. 5710/44/5/1, Dubasi Palya, Valagerahalli Village, Kengeri Hobli, Bengaluru South Taluk, Bengaluru measuring East to West : 13 Feet and North to South: 42 Feet, totally measuring 546 Sq. Ft., and bounded on:\r\nEast by\t\t: 5 ft Common Passage\r\nWest by\t: Private Property\r\nNorth by\t: Private Property\r\nSouth by\t:Road",
+          "propertyHeading": "Individual House for sale in Bengaluru",
+          "locality": null,
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560056",
+          "propertyPrice": 4109750,
+          "auctionPrice": null,
+          "area": 0,
+          "builtUpArea": 0,
+          "measurementAbb": null,
+          "measurementName": null,
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null,
+          "auctionStartTime": null,
+          "auctionEndTime": null,
+          "emdStartTime": null,
+          "emdEndTime": null,
+          "inspectionStart": null,
+          "departmentName": "RAJAJINAGAR IIND STAGE-549771",
+          "propertyPossessionType": "Symbolic",
+          "ownerName": null,
+          "borrowerName": null,
+          "borrowerAddress": null,
+          "inspectionMobileNo": null,
+          "inspectionName": null,
+          "customerId": null,
+          "guarantorName": null,
+          "guarantorAddress": null,
+          "bankAddress": null,
+          "photos": [],
+          "displayImage": null
+        }
+      }
+    ],
+    "total": 194,
+    "currentPage": 1,
+    "totalPages": 20
+  }
+}

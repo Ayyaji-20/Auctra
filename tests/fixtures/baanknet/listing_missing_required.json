@@ -1,0 +1,52 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "None",
+        "_source": {
+          "propertyDetailId": null,
+          "propertyUniqueId": "UBINBLRBLS3654",
+          "propertyType": "Residential",
+          "propertySubType": "Plot",
+          "propertyTitle": "All that piece and parcel of the residential property bearing Site NO.39, Ward no.160 old assessment no.52  New no.138/2, PID 160-W0523-6 ,First main road, Kariyappa layout, Hosakerehalli village,Uttarahalli Hobli, Bangalore south taluk, Bangalore now within BBMP limit, Bangalore, Measuring East to West 40 feet and North to South 25 feet Totally measuring 1000 sq ft and ad bounded \r\nOn the North by - Site no.40\r\nOn the South by - Site no.38\r\nOn the East by - Road\r\nOn the West by - Site no.52",
+          "propertyHeading": "1000 sq feet Plot for sale in UTTARAHALLI Bengaluru",
+          "locality": "UTTARAHALLI",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560098",
+          "propertyPrice": 6300000,
+          "auctionPrice": "6300000.00000",
+          "area": 1000,
+          "builtUpArea": 0,
+          "measurementAbb": "sq feet",
+          "measurementName": "square feet",
+          "isAuctionAvailable": true,
+          "auctionId": 339016,
+          "auctionStatus": 1,
+          "auctionStartTime": "2026-09-10T06:30:00.000Z",
+          "auctionEndTime": "2026-09-10T11:30:00.000Z",
+          "emdStartTime": "2026-08-03T06:31:51.000Z",
+          "emdEndTime": "2026-09-10T06:30:00.000Z",
+          "inspectionStart": null,
+          "departmentName": "CHAMRAJPET - BANGALORE-569216",
+          "propertyPossessionType": "Symbolic",
+          "ownerName": null,
+          "borrowerName": null,
+          "borrowerAddress": null,
+          "inspectionMobileNo": null,
+          "inspectionName": null,
+          "customerId": null,
+          "guarantorName": null,
+          "guarantorAddress": null,
+          "bankAddress": null,
+          "photos": [],
+          "displayImage": null
+        }
+      }
+    ],
+    "total": 194,
+    "currentPage": 1,
+    "totalPages": 20
+  }
+}

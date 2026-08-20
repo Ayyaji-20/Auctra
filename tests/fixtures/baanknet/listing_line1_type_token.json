@@ -1,0 +1,52 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "293890",
+        "_source": {
+          "propertyDetailId": 293890,
+          "propertyUniqueId": "UBINBLRBLE5660",
+          "propertyType": "Residential",
+          "propertySubType": "Plot",
+          "propertyTitle": "All that piece and parcel of the immovable property bearing the Site No.9, Assessment No.67/2, Property No. 67/2, situated at Dasarahalli Village, Krishnarajapura Hobli, Bangalore East Taluk, Bangalore and bounded on the\r\nEast by          : Site No.10\r\nWest by         : Site No.8\r\nNorth by        : Private Property\r\nSouth by        : Road",
+          "propertyHeading": "Plot for sale in RESIDENTIAL Bengaluru",
+          "locality": "RESIDENTIAL",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560036",
+          "propertyPrice": 25800000,
+          "auctionPrice": null,
+          "area": 0,
+          "builtUpArea": 0,
+          "measurementAbb": null,
+          "measurementName": null,
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null,
+          "auctionStartTime": null,
+          "auctionEndTime": null,
+          "emdStartTime": null,
+          "emdEndTime": null,
+          "inspectionStart": null,
+          "departmentName": "CLUB ROAD KORAMANGALA-906204",
+          "propertyPossessionType": "Symbolic",
+          "ownerName": null,
+          "borrowerName": null,
+          "borrowerAddress": null,
+          "inspectionMobileNo": null,
+          "inspectionName": null,
+          "customerId": null,
+          "guarantorName": null,
+          "guarantorAddress": null,
+          "bankAddress": null,
+          "photos": [],
+          "displayImage": null
+        }
+      }
+    ],
+    "total": 194,
+    "currentPage": 1,
+    "totalPages": 20
+  }
+}

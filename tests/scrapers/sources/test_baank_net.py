@@ -142,6 +142,22 @@ def test_parse_response_skips_malformed_and_keeps_valid(baank_settings, tmp_path
     assert auctions[0].external_id == "2001"
 
 
+def test_parse_response_skips_duplicate_listing_id(baank_settings, tmp_path):
+    scraper = BaankNetScraper(baank_settings)
+    scraper.output_file = str(tmp_path / "baank_net_properties.json")
+    duplicate = _sample_property(property_detail_id=3001)
+    response = HttpResponse(
+        status_code=200,
+        text="",
+        body=_listing_response(duplicate, duplicate),
+    )
+
+    auctions = scraper.parse_response(response)
+
+    assert len(auctions) == 1
+    assert auctions[0].external_id == "3001"
+
+
 def test_build_payload_includes_launch_scope_filters(baank_settings):
     scraper = BaankNetScraper(baank_settings)
 

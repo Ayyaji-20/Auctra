@@ -17,6 +17,7 @@ auctra-scrapers/
 │   └── sources/            # Concrete scrapers (e.g. baank_net.py)
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
 ├── tests/                  # pytest suite (mirrors config, scrapers, utils)
+│   └── fixtures/baanknet/  # Redacted BAANKNET listing fixtures (issue #4)
 ├── docs/                   # Repository documentation (source contracts, runbooks)
 ├── .env.example            # Template for environment variables
 └── requirements.txt
@@ -30,6 +31,7 @@ auctra-scrapers/
 | `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
+| `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures and provenance (issue #4) |
 | `docs/` | Source contracts and repository documentation (see [docs/README.md](docs/README.md)) |
 
 ## Getting started

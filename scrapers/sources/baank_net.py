@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -14,6 +15,24 @@ from utils.json_types import JsonValue
 # BaankNet listing API (same call the website uses on /property-listing).
 LISTING_PATH = "/detail/property-filter"
 OUTPUT_FILE = "baank_net_properties.json"
+
+_TYPE_TOKEN_LOCALITIES = frozenset(
+    {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
+)
+_AREA_UNIT_MAP = {
+    "sq feet": "SQFT",
+    "square feet": "SQFT",
+    "sq ft": "SQFT",
+    "sqft": "SQFT",
+    "sq.m": "SQM",
+    "sq m": "SQM",
+    "square meter": "SQM",
+    "square metres": "SQM",
+    "acre": "ACRE",
+    "acres": "ACRE",
+    "hectare": "HECTARE",
+    "hectares": "HECTARE",
+}
 
 
 class BaankNetScraper(BaseScraper):
@@ -72,10 +91,18 @@ class BaankNetScraper(BaseScraper):
         self.save_raw_json(properties)
 
         auctions: list[AuctionSubmission] = []
+        seen_ids: set[str] = set()
         for item in properties:
             mapped = self._try_map_item(item)
-            if mapped is not None:
-                auctions.append(mapped)
+            if mapped is None:
+                continue
+            if mapped.external_id in seen_ids:
+                self.logger.warning(
+                    "Skipping duplicate BaankNet property %s", mapped.external_id
+                )
+                continue
+            seen_ids.add(mapped.external_id)
+            auctions.append(mapped)
 
         if properties and not auctions:
             raise ScrapeError(
@@ -161,9 +188,12 @@ class BaankNetScraper(BaseScraper):
             )
             return None
 
+        area_value, area_unit = _map_area(item)
+
         return AuctionSubmission(
             source_name="BAANKNET",
             external_id=str(external_id),
+            external_property_id=_non_empty_str(item.get("propertyUniqueId")),
             bank_name=bank_name,
             property=PropertySubmission(
                 property_type=_map_property_type(item),
@@ -173,10 +203,16 @@ class BaankNetScraper(BaseScraper):
                     state=state,
                     postal_code=str(item["pincode"]) if item.get("pincode") else None,
                 ),
-                title=_non_empty_str(item.get("propertyTitle")),
+                title=_non_empty_str(item.get("propertyHeading")),
+                description=_non_empty_str(item.get("propertyTitle")),
+                area_value=area_value,
+                area_unit=area_unit,
             ),
             reserve_price=_as_float(item.get("propertyPrice")),
             source_url=f"https://baanknet.com/property-detail/{external_id}",
+            auction_start_at=_parse_datetime(item.get("auctionStartTime")),
+            auction_end_at=_parse_datetime(item.get("auctionEndTime")),
+            emd_deadline_at=_parse_datetime(item.get("emdEndTime")),
         )
 
 
@@ -229,11 +265,34 @@ def _map_property_type(item: dict[str, JsonValue]) -> str:
 
 
 def _address_line1(item: dict[str, JsonValue]) -> str | None:
-    for key in ("locality", "propertyTitle", "borrowerAddress"):
-        line = _non_empty_str(item.get(key))
-        if line is not None:
-            return line
-    return None
+    locality = _non_empty_str(item.get("locality"))
+    if locality is not None and locality.strip().upper() not in _TYPE_TOKEN_LOCALITIES:
+        return locality
+    return _non_empty_str(item.get("propertyTitle"))
+
+
+def _map_area(item: dict[str, JsonValue]) -> tuple[float | None, str | None]:
+    raw_area = item.get("area")
+    if not isinstance(raw_area, (int, float)) or raw_area <= 0:
+        return None, None
+
+    unit_key = str(item.get("measurementAbb") or item.get("measurementName") or "")
+    unit = _AREA_UNIT_MAP.get(unit_key.strip().lower())
+    if unit is None:
+        return None, None
+    return float(raw_area), unit
+
+
+def _parse_datetime(value: JsonValue) -> datetime | date | None:
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def _as_float(value: JsonValue) -> float | None:
