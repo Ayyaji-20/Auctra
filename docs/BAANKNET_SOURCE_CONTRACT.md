@@ -147,8 +147,6 @@ Detail request headers:
 
 `npaAmount` is NPA outstanding, not reserve or EMD. Do not map it to `reserve_price` or `emd_amount`.
 
-Issue #7 / #8 owns implementing optional detail fetch. This contract only defines the flow.
-
 ---
 
 ## 3. Launch crawl scope
@@ -180,7 +178,7 @@ Default target unless configuration overrides it:
 | Settings placement   | POC env vars in this repo: `BAANK_NET_CITY_ID`, `BAANK_NET_CITY_NAME`, `BAANK_NET_BANK_ID`, `BAANK_NET_BANK_NAME`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT` (see `config/settings.py`)                                                                 |
 
 
-Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank (~194 listings on 2026-08-18). Crawling every city and bank on baanknet.com is section 3.1 “Full BAANKNET site” and is outside launch scope.
+Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank.
 
 ### In scope
 
@@ -236,8 +234,6 @@ repeat:
     stop  -> run state = complete
   page += 1
 ```
-
-Observed on 2026-08-18: **194 listings**, **20 pages** at `limit=10`. That count will change and is evidence only.
 
 ---
 
@@ -386,8 +382,6 @@ Do **not** skip for missing auction, EMD amount, area, photos, contact, or `auct
 
 If `propertyDetailId` is missing, the record is rejected because `external_id` is required for the BAANKNET adapter.
 
-**Issue #5 does not use a fallback identity when** `propertyDetailId` **is missing.** Fallback identity matching is deferred to a later issue if the source is proven to return usable listings without `propertyDetailId`.
-
 A missing selector / unexpected listing envelope fails the fetch with a source-specific diagnostic. Do not replace it with an empty success.
 
 ---
@@ -419,9 +413,6 @@ The following distinctions must be preserved:
 - **Listing identity:** `BAANKNET:{propertyDetailId}`
 - **Source property identifier:** `propertyUniqueId`, when present
 - **Auction identity:** `auctionId`, when present
-- **Canonical Auctra property identity:** determined by the backend, not by the scraper
-
-`propertyUniqueId` is a source-provided property identifier. Issue #5 does not establish that it is the canonical identity of the Auctra property or that it is guaranteed immutable across all future source observations.
 
 ### Chosen keys
 
@@ -449,30 +440,7 @@ Maintain a run-scoped **seen set** keyed by that identity.
 | **Next run** sees a listing again                                        | Seen set was reset; emit again so updates can be detected |
 
 
-The seen set is run-scoped. It resets on the next run so previously seen listings are revisited and change detection works.
-
-Crash/resume re-fetching an already-processed page is handled in later checkpoint issues (#10–#13). Until then, treat an interrupted run as `partial` and dedupe again within the resumed run using the same key.
-
-### Fallback identity
-
-A fallback identity is **not part of issue #5**.
-
-If a future issue establishes that `propertyDetailId` can legitimately be missing, the fallback identity strategy must be separately specified, versioned, tested, and approved before implementation.
-
-The previously considered fingerprint inputs were:
-
-
-| Item                 | Proposed future contract                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------- |
-| `identity.strategy`  | `FALLBACK`                                                                                        |
-| `fingerprintVersion` | `1`                                                                                               |
-| Ordered inputs       | normalized `line1`, `propertyType`+`propertySubType`, `area_value`+`area_unit`, city, postal code |
-| Exclude              | reserve price, auction dates, status, photos, page, `_score`, `sort`                              |
-| Ambiguous match      | send for downstream review; do not auto-merge                                                     |
-| Evidence             | keep the raw fields used to build the fingerprint                                                 |
-
-
-These values are retained as a design note only and are **not active issue #5 behavior**.
+The seen set is run-scoped. It resets on the next run so previously seen listings are revisited and change detection works..
 
 ---
 
@@ -647,8 +615,6 @@ BAANKNET does not provide a currency field in the observed listing payload.
 
 Operationally, all observed prices are INR and issue #12 currently proposes serializing `INR`. This must remain an Auctra serialization decision, not be represented as if BAANKNET supplied the currency.
 
-Final confirmation is tracked in question #9.
-
 ### Auction status
 
 
@@ -657,8 +623,6 @@ Final confirmation is tracked in question #9.
 | `isAuctionAvailable=false` | `auctionId`, times, `auctionStatus` all null (9 of 10)                 |
 | `isAuctionAvailable=true`  | `auctionId` set, `auctionStatus=1`, start/end/EMD window set (1 of 10) |
 
-
-Do not map `1` to v1 `SCHEDULED` until product confirms (Q2). Preserve the raw code.
 
 If `isAuctionAvailable=true` but `auctionId` is missing:
 
@@ -674,7 +638,7 @@ If `auctionId` is present while `isAuctionAvailable=false`:
 
 ### Source documents (#5 scope only)
 
-Issue #5 only **identifies** document sources and stable image ids. Download, OCR, size limits, and document lifecycle are **#19**, not this contract.
+Issue #5 only **identifies** document sources and stable image ids. 
 
 
 | What #5 requires    | Source                          | Contract for now                                                                        |
@@ -682,8 +646,6 @@ Issue #5 only **identifies** document sources and stable image ids. Download, OC
 | Listing images      | `photos[]` in listing `_source` | Record absolute URL; image id `{propertyDetailId}:{fileId}`; optional `images` on model |
 | Legal / notice docs | detail API `propertyDocuments`  | **Unobserved** — not in listing payload; no mapping or stable id in #5                  |
 
-
-Do not download files or run OCR in #5.
 
 ---
 
@@ -703,7 +665,7 @@ Do not download files or run OCR in #5.
 | Legal documents    | Not in listing payload; `propertyDocuments` on detail API unobserved — open question 10.                                                                                                          |
 | `bankName` filter  | Unreliable. Scope must use IDs.                                                                                                                                                                   |
 | Personal data      | `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo` appear in source. Do not map owner/borrower names; redact personal data before committing fixtures or writing ordinary logs. |
-| Current POC mapper | Uses `locality` first for `line1`, so three launch records currently map `line1=RESIDENTIAL`. Later parser issues must follow the line1 rule in section 9.                                        |
+| Current parser | Skips type-token `locality` (e.g. `RESIDENTIAL`) and uses `propertyTitle` for `line1`. `borrowerAddress` is not used pending Q11. |
 
 
 `ownerName` and `borrowerName` are not mapped into `AuctionSubmission` by issue #5.
@@ -737,47 +699,12 @@ Raw `propertyTitle` text for the three `RESIDENTIAL` / null locality rows must b
 
 ---
 
-## 12. Fixtures to capture (issue #4 — do after #5)
-
-Do not treat live-only observation as the contract. **Issue order:** finish this contract (#5), then implement #4.
-
-#4 must commit redacted fixtures under the scraper repo (for example `tests/fixtures/baanknet/`) before parsers or CI depend on these shapes. Live `baank_net_properties.json` is evidence only and must not be the sole contract source.
-
-
-| Fixture                                                                    | Why                                  |
-| -------------------------------------------------------------------------- | ------------------------------------ |
-| Launch-scope listing envelope, page 1, `limit=10`, capture date 2026-08-18 | normal path                          |
-| The 10 `_source` records above                                             | field mapping                        |
-| Last short page (`page=20`, 4 hits)                                        | pagination edge                      |
-| Empty past-the-end page (`page=21`)                                        | termination                          |
-| Record with `isAuctionAvailable=true` (293156)                             | auction/optional dates               |
-| Record with `area=0` and no unit (293890, 289007)                          | missing optional area                |
-| Record with `locality=RESIDENTIAL` (293890)                                | line1 transform                      |
-| Duplicate `propertyDetailId` in one page                                   | same-run dedupe                      |
-| Listing missing `bankName` or `propertyDetailId`                           | reject rules                         |
-| Malformed pagination envelope                                              | pagination validation / failure path |
-
-
-Redact:
-
-- `ownerName`
-- `borrowerName`
-- `borrowerAddress`
-- `inspectionMobileNo`
-- cookies
-- tokens
-- any other authentication/session secrets or personal data encountered in fixture captures
-
-Record source URL pattern and capture date in the fixture notes.
-
----
-
-## 13. Questions for Auctra backend / product team
+## 13. Questions for backend / product team
 
 These are **cross-team contract decisions**. BAANKNET-specific raw values (for example `auctionStatus=1`) are not Auctra enums. The API only knows what the scraper sends on the v1 wire (`auction.status`: `SCHEDULED` / `OPEN` / `CLOSED` / `CANCELLED`) or what the backend derives later. **Do not guess in scraper code until answered.**
 
 
-| #   | Question for backend / product                                                                                                                                                                                                                                                                                                                          | Why the scraper team needs an answer                                                                                        | BAANKNET evidence today                                                               |
+| #   | Question for backend / product                                                                                                                                                                                                                                                                                                                          | Why the scraper design needs an answer                                                                                      | BAANKNET evidence today                                                               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | 1   | Is v1 ingestion acceptable **without EMD amount** when listing `_source` has no `emdAmount` (only `emdStartTime` / `emdEndTime`)?                                                                                                                                                                                                                       | Scraper cannot fabricate `emd_amount`.                                                                                      | EMD amount absent in listing payload                                                  |
 | 2   | `auctionStatus` **mapping:** BAANKNET sends numeric `auctionStatus` (e.g. `1`) plus `isAuctionAvailable` and auction timestamps. What does `1` mean on BAANKNET? Should the **scraper** map to v1 `auction.status`, or should the scraper send raw source status + timestamps and let the **API derive** `SCHEDULED` / `OPEN` / `CLOSED` / `CANCELLED`? | Auctra v1 uses canonical enums; BAANKNET uses its own codes. Mapping `1` → `SCHEDULED` without a decision would be a guess. | 1 of 10 sample records has `auctionStatus=1`; BAANKNET does not publish code meanings |
