@@ -16,8 +16,11 @@ auctra-scrapers/
 │   │   └── exceptions.py   # ScrapeError
 │   └── sources/            # Concrete scrapers (e.g. baank_net.py)
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
+├── ingestion/v1/           # Wire serializer for API ingestion contract (#12)
+├── contracts/ingestion/v1/ # Pinned manifest checksum (#12)
 ├── tests/                  # pytest suite (mirrors config, scrapers, utils)
-│   └── fixtures/baanknet/  # Redacted BAANKNET listing fixtures (issue #4)
+│   ├── fixtures/baanknet/  # Redacted BAANKNET listing fixtures (issue #4)
+│   └── ingestion/v1/       # Offline wire contract tests (#12)
 ├── docs/                   # Repository documentation (source contracts, runbooks)
 ├── .env.example            # Template for environment variables
 └── requirements.txt
@@ -32,7 +35,10 @@ auctra-scrapers/
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
 | `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures and provenance (issue #4) |
-| `docs/` | Source contracts and repository documentation (see [docs/README.md](docs/README.md)) |
+| `docs/` | Source + ingestion contracts (see [docs/README.md](docs/README.md)) |
+| `docs/INGESTION_CONTRACT_V1.md` | Scraper↔API ingestion v1 freeze (issue #12) |
+| `ingestion/v1/` | Python → camelCase wire serializer |
+| `contracts/ingestion/v1/manifest.pin.json` | Pinned API manifest checksum |
 
 ## Getting started
 
@@ -107,6 +113,20 @@ Or:
 ```bash
 python -m pytest
 ```
+
+Ingestion contract v1 tests (issue #12) need the API contract package on disk:
+
+- Default: sibling checkout `../auctra-api/contracts/ingestion/v1`
+- Or set `AUCTRA_API_CONTRACTS` to that folder
+
+```bash
+pytest tests/ingestion/v1 -q
+```
+
+Pinned checksum: see [`contracts/ingestion/v1/manifest.pin.json`](contracts/ingestion/v1/manifest.pin.json).  
+Full contract rules: [docs/INGESTION_CONTRACT_V1.md](docs/INGESTION_CONTRACT_V1.md).
+
+**CI note:** clone/cache `auctra-api` at the commit that matches the pin, set `AUCTRA_API_CONTRACTS`, then run `pytest`. Do not start HTTP client work until API owner review of the #12 freeze.
 
 ## BaankNet POC (issue #2)
 
