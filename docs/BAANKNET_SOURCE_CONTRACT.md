@@ -440,7 +440,7 @@ Maintain a run-scoped **seen set** keyed by that identity.
 | **Next run** sees a listing again                                        | Seen set was reset; emit again so updates can be detected |
 
 
-The seen set is run-scoped. It resets on the next run so previously seen listings are revisited and change detection works..
+The seen set is run-scoped. It resets on the next run so previously seen listings are revisited and change detection works.
 
 ---
 
@@ -665,7 +665,7 @@ Issue #5 only **identifies** document sources and stable image ids.
 | Legal documents    | Not in listing payload; `propertyDocuments` on detail API unobserved — open question 10.                                                                                                          |
 | `bankName` filter  | Unreliable. Scope must use IDs.                                                                                                                                                                   |
 | Personal data      | `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo` appear in source. Do not map owner/borrower names; redact personal data before committing fixtures or writing ordinary logs. |
-| Current parser | Skips type-token `locality` (e.g. `RESIDENTIAL`) and uses `propertyTitle` for `line1`. `borrowerAddress` is not used pending Q11. |
+| Address `line1` rule | **Contract rule (implement in #4):** skip type-token `locality` (e.g. `RESIDENTIAL`) and prefer a usable `propertyTitle` for `line1`. Do not use `borrowerAddress` pending Q11. The issue #2 POC mapper may still prefer `locality` first until #4 updates it. |
 
 
 `ownerName` and `borrowerName` are not mapped into `AuctionSubmission` by issue #5.
