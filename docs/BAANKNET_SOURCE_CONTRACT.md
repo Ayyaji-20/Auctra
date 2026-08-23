@@ -135,8 +135,8 @@ For issue #5, the adapter must **not depend on the detail API for successful lis
 
 | Method | URL                                                   | Use when                      | Observed extra evidence                                                  |
 | ------ | ----------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------ |
-| `GET`  | `/api/v1/property/detail/{propertyDetailId}`          | later address/branch work     | `propertyAddress`, `branch`, `bankPropertyId`                            |
-| `GET`  | `/api/v1/property/detail/property/{propertyDetailId}` | optional; not required for #5 | `propertyDocuments` (schema unobserved), `npaAmount`, `propertyUniqueId` |
+| `GET`  | `/api/v1/property/detail/{propertyDetailId}`          | later address/branch work     | `propertyAddress`, `branch`, `bankPropertyId` (listing `_source` already has `propertyUniqueId`) |
+| `GET`  | `/api/v1/property/detail/property/{propertyDetailId}` | optional; not required for #5 | `propertyDocuments` (schema unobserved), `npaAmount`                                              |
 
 
 Detail request headers:
@@ -178,15 +178,17 @@ Default target unless configuration overrides it:
 | Settings placement   | POC env vars in this repo: `BAANK_NET_CITY_ID`, `BAANK_NET_CITY_NAME`, `BAANK_NET_BANK_ID`, `BAANK_NET_BANK_NAME`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT` (see `config/settings.py`)                                                                 |
 
 
-Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank.
+Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank (~194 listings observed on 2026-08-18; count changes over time).
 
 ### In scope
+
+Contract requirements for the BAANKNET launch adapter (documented here; some behaviors are implemented in later issues such as #4):
 
 1. Listings returned by the filter API for the configured `cityId` + `bankId`.
 2. Records with or without a live auction (`isAuctionAvailable` true or false).
 3. Required-field mapping from listing `_source`.
-4. Same-run deduplication by `propertyDetailId`.
-5. Source identity and change-hash generation as defined in sections 7 and 8.
+4. Same-run deduplication by `propertyDetailId` (adapter must implement; not part of the #2 POC file dump alone).
+5. Source identity and change-hash rules as defined in sections 7 and 8 (hash computation may land with later identity/ingestion issues).
 6. Recording rejected records and the reason they were rejected.
 
 ### Out of scope / exclusion boundaries
@@ -252,7 +254,7 @@ Page-based pagination.
 | Response `data.data`        | hit array                                      |
 
 
-Observed envelope (`limit = 10`, launch scope):
+Observed envelope (`limit = 10`, launch scope; capture evidence dated **2026-08-18** — `total` / page contents change over time):
 
 ```json
 {
@@ -343,7 +345,7 @@ The scraper never deletes or unpublishes a property. Only a `complete` run of th
 
 ---
 
-## HTTP failure handling
+## 5.1 HTTP failure handling
 
 HTTP behavior is part of the adapter's discovery reliability but the exact retry counts remain owned by common scraper infrastructure.
 
@@ -534,7 +536,7 @@ The Python model is the internal normalization model, not the HTTP wire contract
 | `bank_name`                    | `bankName`                                                    | Yes                         | trim/collapse whitespace only                                                                           |
 | `bank_branch`                  | `departmentName`                                              | No                          | branch/department label                                                                                 |
 | `property.property_type`       | `propertyType` + `propertySubType`                            | Yes                         | see type table; `OTHER` if insufficient                                                                 |
-| `property.address.line1`       | `propertyTitle`, then `locality`, then `borrowerAddress`      | Yes                         | use first usable value; do not prefer `locality` when it is a type token such as `RESIDENTIAL` or empty |
+| `property.address.line1`       | `locality` (if usable), else `propertyTitle`, else `borrowerAddress` (pending Q11) | Yes                         | see **Address `line1` rule** below                                                                      |
 | `property.address.city`        | `cityName`                                                    | Yes                         | trim/collapse whitespace                                                                                |
 | `property.address.state`       | `stateName`                                                   | Yes                         | trim/collapse whitespace                                                                                |
 | `property.address.postal_code` | `pincode`                                                     | No                          | string                                                                                                  |
@@ -557,6 +559,16 @@ The Python model is the internal normalization model, not the HTTP wire contract
 | images                         | `photos[]`                                                    | No                          | capture URL + `{propertyDetailId}:{fileId}`; not listing identity                                       |
 
 
+### Address `line1` rule
+
+Choose the first usable value in this order (implement in #4; #2 POC may still differ):
+
+1. `locality` — only if non-empty after trim **and** not a case-insensitive type token such as `residential`, `commercial`, `industrial`, or `agricultural` (observed forms include `RESIDENTIAL` and `Residential`).
+2. `propertyTitle` — long legal description; use when locality is missing or is a type token.
+3. `borrowerAddress` — **not used** until Q11 approves it under the privacy contract.
+
+Examples that match section 11: `locality=UTTARAHALLI` → `UTTARAHALLI`; `locality=RESIDENTIAL` → `propertyTitle`; `locality=null` → `propertyTitle`.
+
 ### Address/privacy rule
 
 `borrowerAddress` is a source field that may contain personal information. Its use as a production fallback for `property.address.line1` must follow the approved Auctra data/privacy contract.
@@ -568,7 +580,7 @@ Regardless of whether it is used for production mapping:
 - Do not expose it in diagnostics unless explicitly required and approved.
 - Redact it from fixture captures.
 
-When a transform is non-trivial (`area=0` → missing, `locality=RESIDENTIAL` → `propertyTitle`, subtype → enum), keep the raw source value in fixtures or diagnostics, subject to the privacy/redaction rules above.
+When a transform is non-trivial (`area=0` → missing, type-token `locality` → `propertyTitle`, subtype → enum), keep the raw source value in fixtures or diagnostics, subject to the privacy/redaction rules above.
 
 Collection ordering within a page must be deterministic before hashing or batch emission (sort by `propertyDetailId` ascending unless the source defines a stronger stable order).
 
@@ -657,15 +669,15 @@ Issue #5 only **identifies** document sources and stable image ids.
 | EMD amount         | Not present in listing `_source`. Only EMD start/end times when an auction exists.                                                                                                                |
 | Currency code      | Not present. Operational default is INR at serialization time, subject to Q9 confirmation.                                                                                                        |
 | Coordinates        | Not present.                                                                                                                                                                                      |
-| `locality`         | Unstable as address: `RESIDENTIAL` in 3/10, null in 1/10. Prefer a usable `propertyTitle` before using a type-token locality.                                                                     |
-| `area=0`           | Sent as zero when unknown (6/10). Treat as missing.                                                                                                                                               |
+| `locality`         | Unstable as address: type tokens such as `RESIDENTIAL` / `Residential` in the sample, and nulls. Use usable locality first; otherwise `propertyTitle` (see Address `line1` rule). |
+| `area=0`           | Sent as zero when unknown (6/10 in the 2026-08-18 sample). Treat as missing.                                                                                                                                               |
 | `builtUpArea`      | Used by flats when `area=0` (4/10). Publishable-area decision is Q4.                                                                                                                              |
 | Auction fields     | Absent unless `isAuctionAvailable=true`. A listing without `auctionId` is still a valid source listing.                                                                                           |
 | `photos[]`         | CDN URLs in listing `_source`. Capture URL + `{propertyDetailId}:{fileId}` only (#5).                                                                                                             |
 | Legal documents    | Not in listing payload; `propertyDocuments` on detail API unobserved — open question 10.                                                                                                          |
 | `bankName` filter  | Unreliable. Scope must use IDs.                                                                                                                                                                   |
 | Personal data      | `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo` appear in source. Do not map owner/borrower names; redact personal data before committing fixtures or writing ordinary logs. |
-| Address `line1` rule | **Contract rule (implement in #4):** skip type-token `locality` (e.g. `RESIDENTIAL`) and prefer a usable `propertyTitle` for `line1`. Do not use `borrowerAddress` pending Q11. The issue #2 POC mapper may still prefer `locality` first until #4 updates it. |
+| Address `line1` rule | **Contract rule (implement in #4):** usable `locality` first (case-insensitive type-token check); else `propertyTitle`; do not use `borrowerAddress` pending Q11. The issue #2 POC mapper may still prefer raw `locality` first until #4 updates it. |
 
 
 `ownerName` and `borrowerName` are not mapped into `AuctionSubmission` by issue #5.
@@ -674,9 +686,11 @@ Issue #5 only **identifies** document sources and stable image ids.
 
 ## 11. Validation against 10 launch-scope records
 
-Filters: `cityId=3974` (Bengaluru), `bankId=11` (Union Bank of India). All 10 matched both filters. Required identity/bank/city/state/line1 evidence was present on all 10. `emd_amount` is `None` on all 10. `currency` is not in source. `source_name` is `BAANKNET`. `source_url` is derived as `https://baanknet.com/property-detail/{propertyDetailId}`.
+**Capture provenance:** launch-scope listing filter, `cityId=3974`, `bankId=11`, `page=1`, `limit=10`, observed **2026-08-18**. Page-1 membership changes over time; this table is a fixed validation sample for the contract, not a live inventory.
 
-Mapped `AuctionSubmission` (contract rules, not current POC `locality`-first mapper):
+All 10 matched both filters. Required identity/bank/city/state/line1 evidence was present on all 10. `emd_amount` is `None` on all 10. `currency` is not in source. `source_name` is `BAANKNET`. `source_url` is derived as `https://baanknet.com/property-detail/{propertyDetailId}`.
+
+Mapped `AuctionSubmission` (contract Address `line1` rule, not the #2 POC `locality`-first mapper):
 
 
 | `external_id` | `external_property_id` | `property_type`         | mapped `line1`                                     | city / state / pin             | `reserve_price` | area                                     | auction                                                                                   | `emd_amount` |
@@ -693,9 +707,31 @@ Mapped `AuctionSubmission` (contract rules, not current POC `locality`-first map
 | `289007`      | `UBINBLRBLN4900`       | `RESIDENTIAL_HOUSE`     | `propertyTitle` (locality null)                    | Bengaluru / Karnataka / 560056 | 4109750         | missing                                  | none                                                                                      | `None`       |
 
 
-Coverage: 4 flats, 4 houses, 2 plots; 1 scheduled auction and 9 listings without auction; 5 usable plot/house areas, 4 built-up-only flats, 2 with no area; 3 weak `locality` values.
+Coverage: 4 flats, 4 houses, 2 plots; 1 scheduled auction and 9 listings without auction; **4** usable plot/house areas (`area>0`), **4** built-up-only flats, **2** with no area; **4** weak localities (3× `RESIDENTIAL` + 1× null) that fall back to `propertyTitle`.
 
-Raw `propertyTitle` text for the three `RESIDENTIAL` / null locality rows must be preserved in fixtures; do not shorten it in parser tests.
+Raw `propertyTitle` text for those four weak-locality rows must be preserved in fixtures; do not shorten it in parser tests.
+
+---
+
+## 12. Fixtures to capture (issue #4 — after #5)
+
+Do not treat live-only observation as the contract. Issue #4 must commit redacted fixtures under the scraper repo (for example `tests/fixtures/baanknet/`) before parsers or CI depend on these shapes. Live `baank_net_properties.json` is evidence only.
+
+
+| Fixture                                                                    | Why                    |
+| -------------------------------------------------------------------------- | ---------------------- |
+| Launch-scope listing envelope, page 1, `limit=10`, capture date 2026-08-18 | normal path            |
+| The 10 `_source` records in section 11                                     | field mapping          |
+| Last short page (`page=20`, 4 hits)                                        | pagination edge        |
+| Empty past-the-end page (`page=21`)                                        | termination            |
+| Record with `isAuctionAvailable=true` (293156)                             | auction/optional dates |
+| Record with `area=0` and no unit (293890, 289007)                          | missing optional area  |
+| Record with type-token `locality` (293890)                                 | line1 transform        |
+| Duplicate `propertyDetailId` in one page                                   | same-run dedupe        |
+| Listing missing `bankName` or `propertyDetailId`                           | reject rules           |
+
+
+Redact `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo`, cookies, and tokens. Record source URL pattern and capture date in the fixture notes.
 
 ---
 
@@ -712,7 +748,7 @@ These are **cross-team contract decisions**. BAANKNET-specific raw values (for e
 | 4   | When `area=0` but `builtUpArea>0`, is built-up area the publishable area for v1?                                                                                                                                                                                                                                                                        | Flats often have `area=0`, `builtUpArea=1245`.                                                                              | 4 of 10 records                                                                       |
 | 5   | How should `sq yard` be handled when it is not in the v1 area enum? New enum, documented conversion, or omit normalized area?                                                                                                                                                                                                                           | `measurementAbb` can include unmappable units.                                                                              | Not in current 10-record set                                                          |
 | 6   | Confirm v1 wire mapping: internal `SQFT` → wire `SQ_FT` (and other area units).                                                                                                                                                                                                                                                                         | Serializer contract (#12).                                                                                                  | `sq feet` in sample                                                                   |
-| 7   | Confirm required address `line1`: prefer `propertyTitle` over type-token `locality` (e.g. `RESIDENTIAL`)?                                                                                                                                                                                                                                               | 3 of 10 records have weak `locality`.                                                                                       | Observed in sample                                                                    |
+| 7   | Confirm required address `line1`: usable `locality` first (reject case-insensitive type tokens such as `RESIDENTIAL`), else `propertyTitle`, and whether `borrowerAddress` may be a last fallback (see also Q11)?                                                                                                                                        | 4 of 10 sample records have weak locality.                                                                                  | Observed in sample                                                                    |
 | 8   | Should detail-API `bankPropertyId` be stored as another property identifier, or ignored?                                                                                                                                                                                                                                                                | Seen on `GET /detail/{id}`; not in listing `_source`.                                                                       | Not in listing payload                                                                |
 | 9   | May the scraper attach `currency: INR` at serialization when BAANKNET sends no currency code?                                                                                                                                                                                                                                                           | All observed prices are INR; source has no currency field.                                                                  | No `currency` in payload                                                              |
 | 10  | For legal documents on detail API `propertyDocuments`: which field is the stable document identifier?                                                                                                                                                                                                                                                   | Listing payload has no legal docs; schema unobserved.                                                                       | Deferred to #4 fixture                                                                |
