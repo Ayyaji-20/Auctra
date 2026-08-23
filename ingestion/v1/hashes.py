@@ -3,23 +3,22 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 
 from models.auction import AuctionSubmission
 
 from ingestion.v1.constants import HASH_VERSION
+from ingestion.v1.formats import decimal_string, to_utc_z_seconds
 
 
 def _norm(value: Any) -> str:
     if value is None:
         return ""
     if isinstance(value, float):
-        return format(Decimal(str(value)).quantize(Decimal("0.01")), "f")
-    if isinstance(value, (datetime, date)):
-        if isinstance(value, datetime):
-            utc = value.astimezone().replace(tzinfo=None) if value.tzinfo else value
-            return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return decimal_string(value)
+    if isinstance(value, datetime):
+        return to_utc_z_seconds(value)
+    if isinstance(value, date):
         return value.isoformat()
     return str(value)
 

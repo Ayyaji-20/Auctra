@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from ingestion.v1.constants import CONTRACT_VERSION
-from ingestion.v1.serializer import _to_utc_z
+from ingestion.v1.formats import to_utc_z
 
 
 def build_run_start_request(
@@ -20,7 +20,7 @@ def build_run_start_request(
         "clientRunId": client_run_id,
         "mode": mode,
         "scope": scope,
-        "startedAt": _to_utc_z(started_at),
+        "startedAt": to_utc_z(started_at),
         "scraperVersion": scraper_version,
     }
 
@@ -50,7 +50,7 @@ def build_complete_request(
 ) -> dict[str, Any]:
     return {
         "contractVersion": CONTRACT_VERSION,
-        "endedAt": _to_utc_z(ended_at),
+        "endedAt": to_utc_z(ended_at),
         "lastSequence": last_sequence,
         "discoveredCount": discovered_count,
         "submittedRecordCount": submitted_record_count,
@@ -70,7 +70,7 @@ def build_fail_request(
 ) -> dict[str, Any]:
     return {
         "contractVersion": CONTRACT_VERSION,
-        "endedAt": _to_utc_z(ended_at),
+        "endedAt": to_utc_z(ended_at),
         "lastAttemptedSequence": last_attempted_sequence,
         "lastAcknowledgedSequence": last_acknowledged_sequence,
         "error": {

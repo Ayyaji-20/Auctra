@@ -79,6 +79,24 @@ API status is returned by the server. Progress is expressed by which endpoint is
 
 
 
+### Change-hash normalization (`hashVersion` `1`)
+
+`listingHash` and `auctionHash` are SHA-256 over a canonical JSON projection (sorted keys, no
+whitespace). Values are normalized before hashing so that the same listing produces the same digest
+on any machine:
+
+| Type      | Rule                                                                       |
+| --------- | -------------------------------------------------------------------------- |
+| Absent    | Empty string, so `null` and a missing field are the same                    |
+| Timestamp | Converted to UTC, then `YYYY-MM-DDTHH:MM:SSZ`; sub-second jitter is ignored |
+| Date      | `YYYY-MM-DD`                                                                |
+| Money     | Two decimal places, half-up — identical to the wire `amount`                |
+| Images    | Sorted identifiers, so ordering changes are not changes                     |
+
+Timestamps must never be normalized through the local timezone, and money must never round
+differently from the payload, or a digest would describe values the API never received. `#14` owns
+the full change-detection implementation and must keep these rules or bump `hashVersion`.
+
 ### Idempotent replay
 
 - Same body + same `Idempotency-Key` → safe exact replay; same semantic result
