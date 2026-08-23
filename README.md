@@ -34,7 +34,7 @@ auctra-scrapers/
 | `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
-| `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures and provenance (issue #4) |
+| `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures; see [tests/fixtures/baanknet/README.md](tests/fixtures/baanknet/README.md) |
 | `docs/` | Source + ingestion contracts (see [docs/README.md](docs/README.md)) |
 | `docs/INGESTION_CONTRACT_V1.md` | Scraper↔API ingestion v1 freeze (issue #12) |
 | `ingestion/v1/` | Python → camelCase wire serializer |
