@@ -178,11 +178,9 @@ Default target unless configuration overrides it:
 | Settings placement   | POC env vars in this repo: `BAANK_NET_CITY_ID`, `BAANK_NET_CITY_NAME`, `BAANK_NET_BANK_ID`, `BAANK_NET_BANK_NAME`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT` (see `config/settings.py`)                                                                 |
 
 
-Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank (~194 listings observed on 2026-08-18; count changes over time).
+Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank.
 
 ### In scope
-
-Contract requirements for the BAANKNET launch adapter (documented here; some behaviors are implemented in later issues such as #4):
 
 1. Listings returned by the filter API for the configured `cityId` + `bankId`.
 2. Records with or without a live auction (`isAuctionAvailable` true or false).
@@ -254,7 +252,7 @@ Page-based pagination.
 | Response `data.data`        | hit array                                      |
 
 
-Observed envelope (`limit = 10`, launch scope; capture evidence dated **2026-08-18** — `total` / page contents change over time):
+Observed envelope (`limit = 10`, launch scope);
 
 ```json
 {
@@ -561,8 +559,6 @@ The Python model is the internal normalization model, not the HTTP wire contract
 
 ### Address `line1` rule
 
-Choose the first usable value in this order (implement in #4; #2 POC may still differ):
-
 1. `locality` — only if non-empty after trim **and** not a case-insensitive type token such as `residential`, `commercial`, `industrial`, or `agricultural` (observed forms include `RESIDENTIAL` and `Residential`).
 2. `propertyTitle` — long legal description; use when locality is missing or is a type token.
 3. `borrowerAddress` — **not used** until Q11 approves it under the privacy contract.
@@ -670,7 +666,7 @@ Issue #5 only **identifies** document sources and stable image ids.
 | Currency code      | Not present. Operational default is INR at serialization time, subject to Q9 confirmation.                                                                                                        |
 | Coordinates        | Not present.                                                                                                                                                                                      |
 | `locality`         | Unstable as address: type tokens such as `RESIDENTIAL` / `Residential` in the sample, and nulls. Use usable locality first; otherwise `propertyTitle` (see Address `line1` rule). |
-| `area=0`           | Sent as zero when unknown (6/10 in the 2026-08-18 sample). Treat as missing.                                                                                                                                               |
+| `area=0`           | Sent as zero when unknown. Treat as missing.                                                                                                                                               |
 | `builtUpArea`      | Used by flats when `area=0` (4/10). Publishable-area decision is Q4.                                                                                                                              |
 | Auction fields     | Absent unless `isAuctionAvailable=true`. A listing without `auctionId` is still a valid source listing.                                                                                           |
 | `photos[]`         | CDN URLs in listing `_source`. Capture URL + `{propertyDetailId}:{fileId}` only (#5).                                                                                                             |
@@ -715,7 +711,7 @@ Raw `propertyTitle` text for those four weak-locality rows must be preserved in 
 
 ## 12. Fixtures to capture (issue #4 — after #5)
 
-Do not treat live-only observation as the contract. Issue #4 must commit redacted fixtures under the scraper repo (for example `tests/fixtures/baanknet/`) before parsers or CI depend on these shapes. Live `baank_net_properties.json` is evidence only.
+Do not treat live-only observation as the contract. Redacted fixtures live under `tests/fixtures/baanknet/`. Provenance, redaction, and refresh steps: [tests/fixtures/baanknet/README.md](../tests/fixtures/baanknet/README.md). Live `baank_net_properties.json` is evidence only.
 
 
 | Fixture                                                                    | Why                    |
