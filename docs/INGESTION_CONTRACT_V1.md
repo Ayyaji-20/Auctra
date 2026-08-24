@@ -5,7 +5,14 @@
 - **Manifest pin:** [contracts/ingestion/v1/manifest.pin.json](../contracts/ingestion/v1/manifest.pin.json) (checksum from API #7)
 - **Wiki:** [Backend Ingestion Contract](https://gitlab.com/auctra/auctra-scrapers/-/wikis/Backend-Ingestion-Contract), [Crawl Runs, Batches, Checkpoints and Recovery](https://gitlab.com/auctra/auctra-scrapers/-/wikis/Crawl-Runs-Batches-Checkpoints-and-Recovery)
 
-This document freezes the scraper↔API contract before durable HTTP submission. If it disagrees with the API contract, stop and resolve the discrepancy before merge. 
+This document freezes the scraper↔API contract before durable HTTP submission. If it disagrees with the API contract, stop and resolve the discrepancy before merge.
+
+### Frozen vs proposed
+
+Two kinds of content appear below. They carry different weight in review:
+
+- **Frozen** — payload shapes, field names, types, enums, and limits. Validated offline against the API-owned JSON Schemas pinned in [manifest.pin.json](../contracts/ingestion/v1/manifest.pin.json) by `tests/ingestion/v1/`. Changing them breaks the pin.
+- **Proposed** *(marked inline)* — endpoint paths, run status values other than `STARTED`, and scraper-owned `/fail` error codes. Ingestion HTTP routes are not implemented in `auctra-api` yet; API #7 froze schemas and fixtures only. These are what this document asks the API owner to confirm.
 
 ---
 
@@ -27,7 +34,11 @@ Local process labels only. They are **not** sent in batch/record payloads.
 
 A page-limited development run is not a full inventory success; its summary must say it was limited (`isComplete: false`).
 
-### Local ↔ API mapping
+Local `FAILED` is a process lifecycle state. It is **not** the same as the `failed` run *result* in
+[BAANKNET_SOURCE_CONTRACT.md](BAANKNET_SOURCE_CONTRACT.md) §5, which describes discovery
+completeness. A run can be locally `SUCCEEDED` and still report a non-`complete` discovery result.
+
+### Local ↔ API mapping *(API column proposed)*
 
 
 | Local                            | API                          | Rule                                |
@@ -42,6 +53,25 @@ A page-limited development run is not a full inventory success; its summary must
 
 
 API status is returned by the server. Progress is expressed by which endpoint is called, not by stuffing local state into JSON bodies.
+
+Only `STARTED` is frozen today — `run-start.response.json` pins `status` to that constant. `RECEIVING`, `COMPLETED`, and `FAILED` are proposed and need the API owner's confirmation.
+
+### Run mode (`mode`) — frozen
+
+`mode` is a **required** field on run start. It tells the API what kind of crawl this run is
+**before** any records are submitted — so a capped POC run can never be mistaken for a full inventory.
+
+It is frozen to exactly three values in `run-start.request.json`:
+
+| Wire `mode` | Meaning | BAANKNET equivalent ([source contract](BAANKNET_SOURCE_CONTRACT.md) §3.1) | Typical `scope` | Expected outcome on success |
+| ----------- | ------- | --------------------------------------------------------------------------- | --------------- | --------------------------- |
+| `DEVELOPMENT` | Local proof / capped run | Development / POC (`page=1`, `limit=10`) | `{ "city": "…", "bank": "…", "pageLimit": 10 }` | `POST .../complete` with `isComplete: false` |
+| `TARGETED` | Exhaust the configured launch filters | Complete launch crawl (Bengaluru + Union Bank, paginate all pages) | `{ "city": "…", "bank": "…" }` — no page cap | `POST .../complete` with `isComplete: true` |
+| `INVENTORY` | Full source inventory | Full BAANKNET site (no city/bank filter) | Product-defined; not in launch scope | Needs a separate product decision |
+
+**How to choose:** send `DEVELOPMENT` for issue #2-style limited runs; send `TARGETED` when paginating until source termination under the launch filters; do **not** send `INVENTORY` until full-site discovery is approved.
+
+`mode` declares **intent** at run start. `isComplete` on `/complete` reports **outcome** at run end. They are independent — a `TARGETED` run that stops early still sends `isComplete: false`.
 
 ---
 
@@ -90,7 +120,7 @@ on any machine:
 | Absent    | Empty string, so `null` and a missing field are the same                    |
 | Timestamp | Converted to UTC, then `YYYY-MM-DDTHH:MM:SSZ`; sub-second jitter is ignored |
 | Date      | `YYYY-MM-DD`                                                                |
-| Money     | Two decimal places, half-up — identical to the wire `amount`                |
+| Number    | Two decimal places, half-up — money and area, identical to the wire value   |
 | Images    | Sorted identifiers, so ordering changes are not changes                     |
 
 Timestamps must never be normalized through the local timezone, and money must never round
@@ -162,14 +192,20 @@ On restart, reprocess the page; batch idempotency prevents duplicate ingestion.
 
 ## 5. Complete-run, failed-run, and partial-run reporting
 
+Issue #12 uses three outcome classes. The table below maps each to the scraper action.
 
-| Case                                    | Action                                                       |
-| --------------------------------------- | ------------------------------------------------------------ |
-| Limited / targeted / development end    | `POST .../complete` with `isComplete: false`                 |
-| Full inventory exhausted, no page limit | `POST .../complete` with `isComplete: true`                  |
-| Resumable stop                          | Keep checkpoint; leave API run open; **do not** call `/fail` |
-| Permanent abandon                       | `POST .../fail` (e.g. `SCRAPER_ABORTED`)                     |
 
+| Outcome class | When | Action |
+| ------------- | ---- | ------ |
+| **Complete-run** — limited / targeted / development end | Run finished under a cap or before full inventory | `POST .../complete` with `isComplete: false` |
+| **Complete-run** — full inventory exhausted | All pages processed under launch filters, no cap | `POST .../complete` with `isComplete: true` |
+| **Partial-run** | Some pages/batches accepted, then interrupt or abort with resume planned | Keep checkpoint; leave API run open; **do not** call `/fail` |
+| **Failed-run** | Permanent error, retries exhausted, or abandoned with no resume | `POST .../fail` (e.g. `SCRAPER_ABORTED`) |
+
+**Partial-run** means discovery or submission stopped before the run reached its declared end, but the
+scraper intends to resume from the checkpoint. Do not call `/fail` — that marks the API run
+terminal. **Failed-run** means the run is done and will not resume without starting a new
+`clientRunId`.
 
 ---
 
@@ -177,14 +213,19 @@ On restart, reprocess the page; batch idempotency prevents duplicate ingestion.
 
 ## 6. Backend endpoints and example payloads
 
+The endpoint table is **proposed** — these routes are not implemented in `auctra-api` yet, and the
+status endpoint has no response schema in the pinned manifest. Confirm paths with the API owner
+before writing the HTTP client. Request and response **bodies** below are frozen and validate
+against the pinned schemas.
 
-| Step           | Endpoint                                           |
-| -------------- | -------------------------------------------------- |
-| Start / resume | `POST /api/v1/ingestion/runs`                      |
-| Status         | `GET /api/v1/ingestion/runs/:crawlRunId`           |
-| Batch          | `POST /api/v1/ingestion/runs/:crawlRunId/batches`  |
-| Complete       | `POST /api/v1/ingestion/runs/:crawlRunId/complete` |
-| Fail           | `POST /api/v1/ingestion/runs/:crawlRunId/fail`     |
+
+| Step           | Endpoint *(proposed)*                              | Pinned schema      |
+| -------------- | -------------------------------------------------- | ------------------ |
+| Start / resume | `POST /api/v1/ingestion/runs`                      | `runStart.*`       |
+| Status         | `GET /api/v1/ingestion/runs/:crawlRunId`           | none — needs one   |
+| Batch          | `POST /api/v1/ingestion/runs/:crawlRunId/batches`  | `batch.*`          |
+| Complete       | `POST /api/v1/ingestion/runs/:crawlRunId/complete` | `complete.request` |
+| Fail           | `POST /api/v1/ingestion/runs/:crawlRunId/fail`     | `fail.request`     |
 
 
 Headers on every POST:
@@ -350,11 +391,42 @@ Limits (default v1): max 100 records/batch, max 1 MiB body. Prefer the lower of 
 }
 ```
 
+`error.code` on `/fail` is **scraper-defined** *(proposed)* — the schema accepts any string of
+1–120 characters. `SOURCE_RETRY_EXHAUSTED` and `SCRAPER_ABORTED` are scraper vocabulary, not API
+envelope codes. Ask the API owner whether to enumerate these on their side. `message` must stay a
+safe summary: no credentials, tokens, or source payloads.
+
+### Validation error codes — frozen (API #7)
+
+The API owns these codes in `auctra-api/contracts/ingestion/v1/error-codes.json`. The scraper must
+handle them when parsing batch responses and envelope failures. They are **not** the same as
+scraper `/fail` codes above.
+
+
+| Layer | Code | Typical cause |
+| ----- | ---- | ------------- |
+| Envelope | `UNSUPPORTED_CONTRACT_VERSION` | `contractVersion` ≠ `1.0` |
+| Envelope | `MALFORMED_ENVELOPE` | Missing required field or wrong shape |
+| Envelope | `PAYLOAD_TOO_LARGE` | Body or batch exceeds limits (100 records / 1 MiB) |
+| Envelope | `DUPLICATE_RECORD_KEY` | Same `recordKey` twice in one batch *(JSON schema passes; API rejects at parse time — prevent client-side)* |
+| Record | `MISSING_REQUIRED_FIELD` | Required record field absent |
+| Record | `INVALID_FIELD_TYPE` | Wrong JSON type |
+| Record | `INVALID_ENUM_VALUE` | Value not in allowed enum |
+| Record | `INVALID_MONEY_FORMAT` | `amount` not a two-decimal string |
+| Record | `INVALID_TIMESTAMP` | Timestamp not `…Z` |
+| Record | `INVALID_URL` | `sourceUrl` not a valid URL |
+| Record | `INVALID_HASH_FORMAT` | Hash not 64-char hex |
+
+Record-level codes appear inside batch `results[].errors[]` when `status` is `INVALID`. Envelope
+codes reject the whole request before a batch is stored.
+
 ---
 
 
 
 ## 7. Temporary, permanent, and validation failures
+
+See also **Validation error codes** in §6 for the frozen API code list.
 
 
 | Kind                | Examples                          | Scraper action                               | Checkpoint                    |
