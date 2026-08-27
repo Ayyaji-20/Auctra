@@ -1,0 +1,56 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "2001",
+        "_source": {
+          "propertyDetailId": 2001,
+          "propertyUniqueId": "TEST-2001",
+          "propertyType": "Residential",
+          "propertySubType": "House",
+          "propertyTitle": "Sample house on last short page",
+          "propertyHeading": "House for sale in Bengaluru",
+          "locality": "Whitefield",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560066",
+          "propertyPrice": 8000000,
+          "area": 1500,
+          "measurementAbb": "sq feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null
+        }
+      },
+      {
+        "_id": "2002",
+        "_source": {
+          "propertyDetailId": 2002,
+          "propertyUniqueId": "TEST-2002",
+          "propertyType": "Residential",
+          "propertySubType": "Plot",
+          "propertyTitle": "Second listing on last short page",
+          "propertyHeading": "Plot for sale in Bengaluru",
+          "locality": "Hebbal",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560024",
+          "propertyPrice": 4000000,
+          "area": 900,
+          "measurementAbb": "sq feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null
+        }
+      }
+    ],
+    "total": 12,
+    "currentPage": 2,
+    "totalPages": 2,
+    "success": true
+  },
+  "message": "Okay",
+  "status": 200
+}

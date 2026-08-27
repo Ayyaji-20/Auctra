@@ -11,13 +11,16 @@ class Settings(BaseSettings):
     http_timeout: float = 30.0
     http_retries: int = 4
 
-    # BaankNet development settings.
+    # BaankNet launch-scope settings.
     baank_net_city_id: int = 3974
     baank_net_city_name: str = "Bengaluru"
     baank_net_bank_id: int = 11
     baank_net_bank_name: str = "Union Bank of India"
-    baank_net_page: int = 1
-    baank_net_limit: int = 10
+    baank_net_page: int = 1  # start page (1-based)
+    baank_net_limit: int = 10  # page size per listing API request
+    # Max pages to visit. None / unset = crawl until source termination (prod).
+    # Set for local/dev limited runs (e.g. 1 or 2).
+    baank_net_page_limit: int | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -51,6 +54,20 @@ class Settings(BaseSettings):
     def baank_net_pagination_must_be_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("baank_net_page and baank_net_limit must be greater than 0")
+        return value
+
+    @field_validator("baank_net_page_limit", mode="before")
+    @classmethod
+    def baank_net_page_limit_empty_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
+
+    @field_validator("baank_net_page_limit")
+    @classmethod
+    def baank_net_page_limit_positive_when_set(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("baank_net_page_limit must be greater than 0 when set")
         return value
 
     def get_api_key(self, scraper_name: str) -> str | None:

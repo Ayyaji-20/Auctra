@@ -1,0 +1,56 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "1001",
+        "_source": {
+          "propertyDetailId": 1001,
+          "propertyUniqueId": "TEST-1001",
+          "propertyType": "Residential",
+          "propertySubType": "Plot",
+          "propertyTitle": "Sample plot on page 1",
+          "propertyHeading": "Plot for sale in Bengaluru",
+          "locality": "Indiranagar",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560038",
+          "propertyPrice": 5500000,
+          "area": 1000,
+          "measurementAbb": "sq feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null
+        }
+      },
+      {
+        "_id": "1002",
+        "_source": {
+          "propertyDetailId": 1002,
+          "propertyUniqueId": "TEST-1002",
+          "propertyType": "Residential",
+          "propertySubType": "Flat",
+          "propertyTitle": "Sample flat on page 1",
+          "propertyHeading": "Flat for sale in Bengaluru",
+          "locality": "Jayanagar",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560041",
+          "propertyPrice": 6500000,
+          "area": 1200,
+          "measurementAbb": "sq feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null
+        }
+      }
+    ],
+    "total": 12,
+    "currentPage": 1,
+    "totalPages": 2,
+    "success": true
+  },
+  "message": "Okay",
+  "status": 200
+}

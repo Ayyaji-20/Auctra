@@ -128,9 +128,9 @@ Full contract rules: [docs/INGESTION_CONTRACT_V1.md](docs/INGESTION_CONTRACT_V1.
 
 **CI note:** clone/cache `auctra-api` at the commit that matches the pin, set `AUCTRA_API_CONTRACTS`, then run `pytest`. Do not start HTTP client work until API owner review of the #12 freeze.
 
-## BaankNet POC (issue #2)
+## BaankNet discovery (issues #2 / #8)
 
-Trial scraper that fetches up to 10 listings from [baanknet.com](https://baanknet.com) and writes the raw JSON response to a local file.
+Scraper that walks [baanknet.com](https://baanknet.com) listing pages for the launch scope (Bengaluru + Union Bank) and writes a discovery summary JSON locally.
 
 ### Run the scraper
 
@@ -149,12 +149,14 @@ python main.py
 ### Output
 
 - Default output file: `baank_net_properties.json` (gitignored)
-- Contains raw source property objects plus limited-run metadata (`runMode: LIMITED`, `isComplete: false`)
+- Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`)
+- Local/dev with `BAANK_NET_PAGE_LIMIT` set → `LIMITED` / `isComplete: false`
+- Full crawl (page limit unset) until source termination → `COMPLETE` / `isComplete: true`
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
 
 ### Configuration
 
-Launch scope and the development record cap are read from `Settings` (`.env` or environment):
+Launch scope and pagination are read from `Settings` (`.env` or environment):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -162,13 +164,15 @@ Launch scope and the development record cap are read from `Settings` (`.env` or 
 | `BAANK_NET_CITY_NAME` | `Bengaluru` | Label written to raw JSON metadata |
 | `BAANK_NET_BANK_ID` | `11` | Bank filter (Union Bank of India) |
 | `BAANK_NET_BANK_NAME` | `Union Bank of India` | Label written to raw JSON metadata |
-| `BAANK_NET_PAGE` | `1` | Listing API page (POC uses page 1) |
-| `BAANK_NET_LIMIT` | `10` | Max records to fetch and save in a limited run |
+| `BAANK_NET_PAGE` | `1` | Start page (1-based) |
+| `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
+| `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
+| `BAANK_NET_REQUESTS_PER_SECOND` | unset (uses global `1.0`) | BaankNet politeness; `0.5` ≈ 2s between requests |
 
-Example: fetch 5 records from a different scope for a local trial:
+Example: local trial of one page of 5 listings:
 
 ```bash
-BAANK_NET_LIMIT=5 py main.py
+BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py main.py
 ```
 
 

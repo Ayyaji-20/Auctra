@@ -31,6 +31,9 @@ Issue #5: listing `_source` already contains the required POC fields. A valid `A
 | `listing_line1_type_token.json` | `293890` — `locality=RESIDENTIAL` → map `line1` from `propertyTitle` |
 | `listing_missing_required.json` | `propertyDetailId` missing — required-field reject |
 | `listing_malformed_envelope.json` | `data.data` is not a list — envelope failure |
+| `listing_page1_envelope.json` | Synthetic page 1 of 2 (2 hits, page size 2) — discovery continues |
+| `listing_last_short_page.json` | Synthetic last page — `currentPage >= totalPages` stop |
+| `listing_empty_past_end.json` | Empty `data.data` — empty-page stop (not a transport error) |
 
 PII is redacted (`ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo`, `guarantor*`, `bankAddress`, `photos`, `displayImage`). Do not commit cookies, tokens, or unredacted personal data.
 
@@ -41,6 +44,6 @@ PII is redacted (`ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobi
 3. Redact personal and transient fields listed above.
 4. Preserve raw values needed to prove a transform (`propertyTitle` when locality is a type token, `area=0`, auction timestamps).
 5. In the merge request, say what changed on BAANKNET and why the fixture was added or updated.
-6. Re-run: `pytest tests/scrapers/sources/test_baank_net_parser_contract.py -q`
+6. Re-run: `pytest tests/scrapers/sources/test_baank_net_parser_contract.py tests/scrapers/sources/test_baank_net_discovery.py -q`
 
 Do not treat live `baank_net_properties.json` as the contract source.

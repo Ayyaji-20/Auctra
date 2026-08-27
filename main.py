@@ -14,11 +14,23 @@ def main() -> None:
 
     try:
         auctions = scraper.run()
-        logger.info(
-            "Done: %d properties saved to %s",
-            len(auctions),
-            scraper.output_file,
-        )
+        discovery = scraper.last_discovery
+        if discovery is not None:
+            logger.info(
+                "Done: %d auctions from %d pages (%s, isComplete=%s, %.3fs) -> %s",
+                len(auctions),
+                discovery.pages_visited,
+                discovery.run_state,
+                discovery.is_complete,
+                discovery.duration_seconds,
+                scraper.output_file,
+            )
+        else:
+            logger.info(
+                "Done: %d properties saved to %s",
+                len(auctions),
+                scraper.output_file,
+            )
     except ScrapeError:
         logger.exception("BaankNet scrape failed")
         sys.exit(1)

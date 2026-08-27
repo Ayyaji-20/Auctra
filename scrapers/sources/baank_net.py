@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import time
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from config.settings import Settings
 from models.auction import Address, AuctionSubmission, PropertySubmission
@@ -15,6 +17,7 @@ from utils.json_types import JsonValue
 # BaankNet listing API (same call the website uses on /property-listing).
 LISTING_PATH = "/detail/property-filter"
 OUTPUT_FILE = "baank_net_properties.json"
+SOURCE_DETAIL_URL = "https://baanknet.com/property-detail/{property_detail_id}"
 
 _TYPE_TOKEN_LOCALITIES = frozenset(
     {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
@@ -34,9 +37,49 @@ _AREA_UNIT_MAP = {
     "hectares": "HECTARE",
 }
 
+RunState = Literal["complete", "limited", "failed"]
+
+
+@dataclass
+class BaankNetListingRef:
+    """One discovered listing reference. Page position is never identity."""
+
+    property_detail_id: str
+    source_url: str
+    discovered_on_page: int
+    auction_id: str | None = None
+    raw_source: dict[str, JsonValue] = field(default_factory=dict)
+
+
+@dataclass
+class DiscoveryPageResult:
+    requested_page: int
+    current_page: int
+    total_pages: int
+    total: int
+    hit_count: int
+    listing_refs: list[BaankNetListingRef]
+    continuation_exhausted: bool
+
+
+@dataclass
+class DiscoveryRunResult:
+    filters: dict[str, JsonValue]
+    page_size: int
+    page_limit: int | None
+    start_page: int
+    pages_visited: int
+    listing_refs: list[BaankNetListingRef]
+    run_state: RunState
+    is_complete: bool
+    stop_reason: str
+    raw_properties: list[dict[str, JsonValue]] = field(default_factory=list)
+    duration_seconds: float = 0.0
+    error: str | None = None
+
 
 class BaankNetScraper(BaseScraper):
-    # Child scraper for baanknet.com — one endpoint, configurable limit, one JSON file.
+    # Child scraper for baanknet.com — page-based discovery for launch scope.
 
     scraper_name: ClassVar[str] = "baank_net"
     endpoint: ClassVar[str] = "https://baanknet.com/api/v1/property"
@@ -51,6 +94,8 @@ class BaankNetScraper(BaseScraper):
         self.bank_name = settings.baank_net_bank_name
         self.page = settings.baank_net_page
         self.limit = settings.baank_net_limit
+        self.page_limit = settings.baank_net_page_limit
+        self.last_discovery: DiscoveryRunResult | None = None
 
     def build_headers(self) -> dict[str, str]:
         # Browser-like headers so the public API accepts the request.
@@ -65,13 +110,13 @@ class BaankNetScraper(BaseScraper):
             "Referer": "https://baanknet.com/property-listing",
         }
 
-    def build_payload(self) -> JsonValue:
-        # POST body for the configured launch scope and development limit.
+    def build_payload(self, page: int | None = None) -> JsonValue:
+        # POST body for the configured launch scope and page size.
         return {
             "search": self._launch_scope_filters(),
             "range": {},
             "sort": {"type": "mostrecent", "postedSince": ""},
-            "page": self.page,
+            "page": self.page if page is None else page,
             "limit": self.limit,
         }
 
@@ -81,67 +126,355 @@ class BaankNetScraper(BaseScraper):
             "bankId": self.bank_id,
         }
 
+    def discover(self) -> DiscoveryRunResult:
+        """Walk listing pages one at a time and emit listing references."""
+        started = time.monotonic()
+        current_page = self.page
+        pages_visited = 0
+        visited_requested_pages: set[int] = set()
+        seen_ids: set[str] = set()
+        all_refs: list[BaankNetListingRef] = []
+        raw_properties: list[dict[str, JsonValue]] = []
+        stop_reason = "source_termination"
+        run_state: RunState = "complete"
+        is_complete = True
+
+        try:
+            while True:
+                _guard_unseen_discovery_page(visited_requested_pages, current_page)
+                visited_requested_pages.add(current_page)
+
+                self.logger.info(
+                    "Discovering BaankNet page %s (page_size=%s, page_limit=%s)",
+                    current_page,
+                    self.limit,
+                    self.page_limit,
+                )
+                response = self.fetch(
+                    LISTING_PATH,
+                    method="POST",
+                    body=self.build_payload(page=current_page),
+                )
+                page_result = self._parse_discovery_page(response.body, current_page)
+                pages_visited += 1
+                for ref in page_result.listing_refs:
+                    if ref.property_detail_id in seen_ids:
+                        self.logger.warning(
+                            "Skipping duplicate BaankNet property %s from page %s",
+                            ref.property_detail_id,
+                            ref.discovered_on_page,
+                        )
+                        continue
+                    seen_ids.add(ref.property_detail_id)
+                    all_refs.append(ref)
+                    if ref.raw_source:
+                        raw_properties.append(ref.raw_source)
+
+                if page_result.continuation_exhausted:
+                    stop_reason = "source_termination"
+                    run_state = "complete"
+                    is_complete = True
+                    break
+
+                if self.page_limit is not None and pages_visited >= self.page_limit:
+                    stop_reason = "page_limit"
+                    run_state = "limited"
+                    is_complete = False
+                    break
+
+                current_page = _next_discovery_page(
+                    current_page, visited_requested_pages
+                )
+
+            result = self._build_discovery_result(
+                pages_visited=pages_visited,
+                listing_refs=all_refs,
+                raw_properties=raw_properties,
+                run_state=run_state,
+                is_complete=is_complete,
+                stop_reason=stop_reason,
+                duration_seconds=_elapsed_seconds(started),
+            )
+            self.last_discovery = result
+            self.logger.info(
+                "Discovery finished: state=%s pages=%s refs=%s reason=%s duration=%.3fs",
+                result.run_state,
+                result.pages_visited,
+                len(result.listing_refs),
+                result.stop_reason,
+                result.duration_seconds,
+            )
+            return result
+        except ScrapeError as exc:
+            failed = self._build_discovery_result(
+                pages_visited=pages_visited,
+                listing_refs=all_refs,
+                raw_properties=raw_properties,
+                run_state="failed",
+                is_complete=False,
+                stop_reason=_stop_reason_for_error(exc),
+                duration_seconds=_elapsed_seconds(started),
+                error=str(exc),
+            )
+            self.last_discovery = failed
+            self.save_discovery_summary(failed)
+            raise
+
     def scrape(self) -> list[AuctionSubmission]:
-        # 1) Call listing API  2) Save raw JSON  3) Map to AuctionSubmission
-        response = self.fetch(LISTING_PATH, method="POST")
-        return self.parse_response(response)
+        started = time.monotonic()
+        auctions: list[AuctionSubmission] = []
+        try:
+            discovery = self.discover()
+            auctions = self._map_listing_refs(discovery.listing_refs)
+            return auctions
+        finally:
+            if self.last_discovery is not None:
+                self.last_discovery.duration_seconds = _elapsed_seconds(started)
+                self.save_discovery_summary(self.last_discovery)
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
-        properties = self._extract_properties(response.body)[: self.limit]
-        self.save_raw_json(properties)
-
-        auctions: list[AuctionSubmission] = []
-        seen_ids: set[str] = set()
-        for item in properties:
-            mapped = self._try_map_item(item)
-            if mapped is None:
-                continue
-            if mapped.external_id in seen_ids:
-                self.logger.warning(
-                    "Skipping duplicate BaankNet property %s", mapped.external_id
-                )
-                continue
-            seen_ids.add(mapped.external_id)
-            auctions.append(mapped)
-
-        if properties and not auctions:
+        # Single-page path used by fixture/parser tests.
+        started = time.monotonic()
+        page = self._parse_discovery_page(response.body, self.page)
+        result = self._build_discovery_result(
+            pages_visited=1,
+            listing_refs=page.listing_refs,
+            raw_properties=[
+                ref.raw_source for ref in page.listing_refs if ref.raw_source
+            ],
+            run_state="limited" if self.page_limit is not None else "complete",
+            is_complete=self.page_limit is None and page.continuation_exhausted,
+            stop_reason=(
+                "page_limit" if self.page_limit is not None else "source_termination"
+            ),
+            duration_seconds=_elapsed_seconds(started),
+        )
+        self.last_discovery = result
+        self.save_discovery_summary(result)
+        auctions = self._map_listing_refs(page.listing_refs)
+        if page.hit_count > 0 and not auctions:
             raise ScrapeError(
                 "BaankNet returned properties but none had the required fields"
             )
-
         return auctions
 
-    def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
-        # Writes one file with raw source records and limited-run metadata.
-        path = Path(self.output_file)
-        payload = {
-            "source": self.scraper_name,
-            "runMode": "LIMITED",
-            "isComplete": False,
-            "page": self.page,
-            "limit": self.limit,
-            "filters": {
+    def _map_listing_refs(
+        self,
+        listing_refs: list[BaankNetListingRef],
+    ) -> list[AuctionSubmission]:
+        auctions: list[AuctionSubmission] = []
+        seen_ids: set[str] = set()
+        for ref in listing_refs:
+            if ref.property_detail_id in seen_ids:
+                self.logger.warning(
+                    "Skipping duplicate BaankNet property %s",
+                    ref.property_detail_id,
+                )
+                continue
+            mapped = self._try_map_item(ref.raw_source)
+            if mapped is None:
+                continue
+            seen_ids.add(ref.property_detail_id)
+            auctions.append(mapped)
+
+        if listing_refs and not auctions:
+            raise ScrapeError(
+                "BaankNet returned properties but none had the required fields"
+            )
+        return auctions
+
+    def _build_discovery_result(
+        self,
+        *,
+        pages_visited: int,
+        listing_refs: list[BaankNetListingRef],
+        raw_properties: list[dict[str, JsonValue]],
+        run_state: RunState,
+        is_complete: bool,
+        stop_reason: str,
+        duration_seconds: float,
+        error: str | None = None,
+    ) -> DiscoveryRunResult:
+        return DiscoveryRunResult(
+            filters={
                 "cityId": self.city_id,
                 "cityName": self.city_name,
                 "bankId": self.bank_id,
                 "bankName": self.bank_name,
             },
-            "count": len(properties),
-            "properties": properties,
+            page_size=self.limit,
+            page_limit=self.page_limit,
+            start_page=self.page,
+            pages_visited=pages_visited,
+            listing_refs=listing_refs,
+            run_state=run_state,
+            is_complete=is_complete,
+            stop_reason=stop_reason,
+            raw_properties=raw_properties,
+            duration_seconds=duration_seconds,
+            error=error,
+        )
+
+    def save_discovery_summary(self, discovery: DiscoveryRunResult) -> str:
+        path = Path(self.output_file)
+        if discovery.run_state == "failed":
+            run_mode = "FAILED"
+        elif discovery.is_complete:
+            run_mode = "COMPLETE"
+        else:
+            run_mode = "LIMITED"
+        payload = {
+            "source": self.scraper_name,
+            "runMode": run_mode,
+            "runState": discovery.run_state,
+            "isComplete": discovery.is_complete,
+            "stopReason": discovery.stop_reason,
+            "durationSeconds": discovery.duration_seconds,
+            "startPage": discovery.start_page,
+            "pageSize": discovery.page_size,
+            "pageLimit": discovery.page_limit,
+            "pagesVisited": discovery.pages_visited,
+            "filters": discovery.filters,
+            "count": len(discovery.listing_refs),
+            "error": discovery.error,
+            "listingRefs": [
+                {
+                    "propertyDetailId": ref.property_detail_id,
+                    "sourceUrl": ref.source_url,
+                    "discoveredOnPage": ref.discovered_on_page,
+                    "auctionId": ref.auction_id,
+                }
+                for ref in discovery.listing_refs
+            ],
+            "properties": discovery.raw_properties,
         }
         path.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False, default=str),
             encoding="utf-8",
         )
         self.logger.info(
-            "Wrote %d properties to %s (limited run, not complete)",
-            len(properties),
+            "Wrote %d listing refs to %s (runState=%s, isComplete=%s)",
+            len(discovery.listing_refs),
             path,
+            discovery.run_state,
+            discovery.is_complete,
         )
         return str(path)
 
+    def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
+        # Backward-compatible helper for older tests; prefer save_discovery_summary.
+        refs = [
+            BaankNetListingRef(
+                property_detail_id=str(item.get("propertyDetailId")),
+                source_url=SOURCE_DETAIL_URL.format(
+                    property_detail_id=item.get("propertyDetailId")
+                ),
+                discovered_on_page=self.page,
+                auction_id=_optional_id(item.get("auctionId")),
+                raw_source=item,
+            )
+            for item in properties
+            if item.get("propertyDetailId") is not None
+        ]
+        return self.save_discovery_summary(
+            self._build_discovery_result(
+                pages_visited=1,
+                listing_refs=refs,
+                raw_properties=properties,
+                run_state="limited",
+                is_complete=False,
+                stop_reason="page_limit" if self.page_limit is not None else "manual",
+                duration_seconds=0.0,
+            )
+        )
+
+    def _parse_discovery_page(
+        self,
+        body: JsonValue,
+        requested_page: int,
+    ) -> DiscoveryPageResult:
+        hits, current_page, total_pages, total = self._parse_listing_envelope(body)
+        if current_page != requested_page:
+            raise ScrapeError(
+                "BaankNet pagination envelope mismatch: "
+                f"requested page={requested_page}, response currentPage={current_page}"
+            )
+
+        listing_refs: list[BaankNetListingRef] = []
+        seen_on_page: set[str] = set()
+        for item in hits:
+            external_id = item.get("propertyDetailId")
+            if external_id is None:
+                self.logger.warning(
+                    "Skipping BaankNet discovery hit missing propertyDetailId"
+                )
+                continue
+            property_detail_id = str(external_id)
+            if property_detail_id in seen_on_page:
+                self.logger.warning(
+                    "Skipping duplicate BaankNet property %s on page %s",
+                    property_detail_id,
+                    requested_page,
+                )
+                continue
+            seen_on_page.add(property_detail_id)
+            listing_refs.append(
+                BaankNetListingRef(
+                    property_detail_id=property_detail_id,
+                    source_url=SOURCE_DETAIL_URL.format(
+                        property_detail_id=property_detail_id
+                    ),
+                    discovered_on_page=requested_page,
+                    auction_id=_optional_id(item.get("auctionId")),
+                    raw_source=item,
+                )
+            )
+
+        continuation_exhausted = _source_continuation_exhausted(
+            current_page=current_page,
+            total_pages=total_pages,
+            hit_count=len(hits),
+            page_size=self.limit,
+        )
+        return DiscoveryPageResult(
+            requested_page=requested_page,
+            current_page=current_page,
+            total_pages=total_pages,
+            total=total,
+            hit_count=len(hits),
+            listing_refs=listing_refs,
+            continuation_exhausted=continuation_exhausted,
+        )
+
+    def _parse_listing_envelope(
+        self,
+        body: JsonValue,
+    ) -> tuple[list[dict[str, JsonValue]], int, int, int]:
+        if not isinstance(body, dict):
+            raise ScrapeError("BaankNet response must be a JSON object")
+
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise ScrapeError("BaankNet response missing data object")
+
+        hits_raw = data.get("data")
+        if not isinstance(hits_raw, list):
+            raise ScrapeError("BaankNet response did not include a property list")
+
+        current_page = _require_positive_int(data.get("currentPage"), "currentPage")
+        total_pages = _require_positive_int(data.get("totalPages"), "totalPages")
+        total = _require_non_negative_int(data.get("total"), "total")
+
+        properties: list[dict[str, JsonValue]] = []
+        for hit in hits_raw:
+            if not isinstance(hit, dict):
+                continue
+            source = hit.get("_source")
+            properties.append(source if isinstance(source, dict) else hit)
+        return properties, current_page, total_pages, total
+
     def _extract_properties(self, body: JsonValue) -> list[dict[str, JsonValue]]:
-        # API shape: { data: { data: [ { _source: {...} }, ... ] } }
+        # Kept for existing unit tests; discovery uses _parse_listing_envelope.
         if not isinstance(body, dict):
             raise ScrapeError("BaankNet response must be a JSON object")
 
@@ -159,7 +492,7 @@ class BaankNetScraper(BaseScraper):
         return properties
 
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
-        # Minimal map so BaseScraper validation passes. Raw details stay in the JSON file.
+        # Minimal map so BaseScraper validation passes. Fuller mapping is issue #7.
         external_id = item.get("propertyDetailId")
         if external_id is None:
             self.logger.warning("Skipping BaankNet property missing propertyDetailId")
@@ -209,11 +542,76 @@ class BaankNetScraper(BaseScraper):
                 area_unit=area_unit,
             ),
             reserve_price=_as_float(item.get("propertyPrice")),
-            source_url=f"https://baanknet.com/property-detail/{external_id}",
+            source_url=SOURCE_DETAIL_URL.format(property_detail_id=external_id),
             auction_start_at=_parse_datetime(item.get("auctionStartTime")),
             auction_end_at=_parse_datetime(item.get("auctionEndTime")),
             emd_deadline_at=_parse_datetime(item.get("emdEndTime")),
         )
+
+
+def _elapsed_seconds(started: float) -> float:
+    return round(time.monotonic() - started, 3)
+
+
+def _guard_unseen_discovery_page(visited: set[int], page: int) -> None:
+    if page in visited:
+        raise ScrapeError(
+            "BaankNet pagination loop: repeated discovery state "
+            f"page={page} without continuation progress"
+        )
+
+
+def _next_discovery_page(current_page: int, visited: set[int]) -> int:
+    next_page = current_page + 1
+    _guard_unseen_discovery_page(visited, next_page)
+    return next_page
+
+
+def _stop_reason_for_error(exc: ScrapeError) -> str:
+    message = str(exc).lower()
+    if "http request failed" in message:
+        return "transport_error"
+    if "pagination loop" in message:
+        return "pagination_loop"
+    return "source_error"
+
+
+def _source_continuation_exhausted(
+    *,
+    current_page: int,
+    total_pages: int,
+    hit_count: int,
+    page_size: int,
+) -> bool:
+    if current_page >= total_pages:
+        return True
+    if hit_count == 0:
+        return True
+    if hit_count < page_size:
+        return True
+    return False
+
+
+def _require_positive_int(value: JsonValue, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ScrapeError(
+            f"BaankNet response has invalid or missing {field_name}: {value!r}"
+        )
+    return value
+
+
+def _require_non_negative_int(value: JsonValue, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ScrapeError(
+            f"BaankNet response has invalid or missing {field_name}: {value!r}"
+        )
+    return value
+
+
+def _optional_id(value: JsonValue) -> str | None:
+    if value is None or value == "":
+        return None
+    return str(value)
 
 
 def _non_empty_str(value: JsonValue) -> str | None:

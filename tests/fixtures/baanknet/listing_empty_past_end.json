@@ -1,0 +1,11 @@
+{
+  "data": {
+    "data": [],
+    "total": 12,
+    "currentPage": 3,
+    "totalPages": 2,
+    "success": true
+  },
+  "message": "Okay",
+  "status": 200
+}
