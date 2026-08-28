@@ -12,6 +12,7 @@ from config.settings import Settings
 from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
+from scrapers.crawl.run_state import CrawlRunState
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
 
@@ -20,6 +21,7 @@ LISTING_PATH = "/detail/property-filter"
 DETAIL_PATH = "/detail/{property_detail_id}"
 OUTPUT_FILE = "baank_net_properties.json"
 SOURCE_DETAIL_URL = "https://baanknet.com/property-detail/{property_detail_id}"
+SOURCE_LISTING_PREFIX = "BAANKNET"
 
 _TYPE_TOKEN_LOCALITIES = frozenset(
     {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
@@ -82,6 +84,9 @@ class DiscoveryRunResult:
     raw_properties: list[dict[str, JsonValue]] = field(default_factory=list)
     duration_seconds: float = 0.0
     error: str | None = None
+    duplicates_skipped: int = 0
+    visited_discovery_states: list[int] = field(default_factory=list)
+    pagination_loop_detected: bool = False
 
 
 class BaankNetScraper(BaseScraper):
@@ -104,9 +109,30 @@ class BaankNetScraper(BaseScraper):
         self.detail_enrichment_enabled = settings.baank_net_fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
+        self.crawl_run: CrawlRunState | None = None
+
+    def _begin_crawl_run(self) -> CrawlRunState:
+        self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
+        return self.crawl_run
+
+    def _admit_listing_refs(
+        self,
+        crawl_run: CrawlRunState,
+        listing_refs: list[BaankNetListingRef],
+    ) -> list[BaankNetListingRef]:
+        admitted: list[BaankNetListingRef] = []
+        for ref in listing_refs:
+            if crawl_run.try_admit_listing(ref.property_detail_id):
+                admitted.append(ref)
+                continue
+            self.logger.warning(
+                "Skipping duplicate BaankNet property %s from page %s",
+                ref.property_detail_id,
+                ref.discovered_on_page,
+            )
+        return admitted
 
     def build_headers(self) -> dict[str, str]:
-        # Browser-like headers so the public API accepts the request.
         return {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -136,11 +162,10 @@ class BaankNetScraper(BaseScraper):
 
     def discover(self) -> DiscoveryRunResult:
         """Walk listing pages one at a time and emit listing references."""
+        crawl_run = self.crawl_run or self._begin_crawl_run()
         started = time.monotonic()
         current_page = self.page
         pages_visited = 0
-        visited_requested_pages: set[int] = set()
-        seen_ids: set[str] = set()
         all_refs: list[BaankNetListingRef] = []
         raw_properties: list[dict[str, JsonValue]] = []
         stop_reason = "source_termination"
@@ -149,8 +174,7 @@ class BaankNetScraper(BaseScraper):
 
         try:
             while True:
-                _guard_unseen_discovery_page(visited_requested_pages, current_page)
-                visited_requested_pages.add(current_page)
+                crawl_run.begin_discovery_state(current_page)
 
                 self.logger.info(
                     "Discovering BaankNet page %s (page_size=%s, page_limit=%s)",
@@ -165,18 +189,11 @@ class BaankNetScraper(BaseScraper):
                 )
                 page_result = self._parse_discovery_page(response.body, current_page)
                 pages_visited += 1
-                for ref in page_result.listing_refs:
-                    if ref.property_detail_id in seen_ids:
-                        self.logger.warning(
-                            "Skipping duplicate BaankNet property %s from page %s",
-                            ref.property_detail_id,
-                            ref.discovered_on_page,
-                        )
-                        continue
-                    seen_ids.add(ref.property_detail_id)
-                    all_refs.append(ref)
-                    if ref.raw_source:
-                        raw_properties.append(ref.raw_source)
+                admitted = self._admit_listing_refs(crawl_run, page_result.listing_refs)
+                all_refs.extend(admitted)
+                raw_properties.extend(
+                    ref.raw_source for ref in admitted if ref.raw_source
+                )
 
                 if page_result.continuation_exhausted:
                     stop_reason = "source_termination"
@@ -190,9 +207,7 @@ class BaankNetScraper(BaseScraper):
                     is_complete = False
                     break
 
-                current_page = _next_discovery_page(
-                    current_page, visited_requested_pages
-                )
+                current_page = crawl_run.next_discovery_page(current_page)
 
             result = self._build_discovery_result(
                 pages_visited=pages_visited,
@@ -202,6 +217,7 @@ class BaankNetScraper(BaseScraper):
                 is_complete=is_complete,
                 stop_reason=stop_reason,
                 duration_seconds=_elapsed_seconds(started),
+                crawl_run=crawl_run,
             )
             self.last_discovery = result
             self.logger.info(
@@ -223,6 +239,7 @@ class BaankNetScraper(BaseScraper):
                 stop_reason=_stop_reason_for_error(exc),
                 duration_seconds=_elapsed_seconds(started),
                 error=str(exc),
+                crawl_run=crawl_run,
             )
             self.last_discovery = failed
             self.save_discovery_summary(failed)
@@ -231,6 +248,7 @@ class BaankNetScraper(BaseScraper):
     def scrape(self) -> list[AuctionSubmission]:
         started = time.monotonic()
         auctions: list[AuctionSubmission] = []
+        self._begin_crawl_run()
         try:
             discovery = self.discover()
             auctions = self._map_listing_refs(discovery.listing_refs)
@@ -242,13 +260,16 @@ class BaankNetScraper(BaseScraper):
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         # Single-page path used by fixture/parser tests.
+        crawl_run = self._begin_crawl_run()
         started = time.monotonic()
+        crawl_run.begin_discovery_state(self.page)
         page = self._parse_discovery_page(response.body, self.page)
+        admitted_refs = self._admit_listing_refs(crawl_run, page.listing_refs)
         result = self._build_discovery_result(
             pages_visited=1,
-            listing_refs=page.listing_refs,
+            listing_refs=admitted_refs,
             raw_properties=[
-                ref.raw_source for ref in page.listing_refs if ref.raw_source
+                ref.raw_source for ref in admitted_refs if ref.raw_source
             ],
             run_state="limited" if self.page_limit is not None else "complete",
             is_complete=self.page_limit is None and page.continuation_exhausted,
@@ -256,9 +277,10 @@ class BaankNetScraper(BaseScraper):
                 "page_limit" if self.page_limit is not None else "source_termination"
             ),
             duration_seconds=_elapsed_seconds(started),
+            crawl_run=crawl_run,
         )
         self.last_discovery = result
-        auctions = self._map_listing_refs(page.listing_refs)
+        auctions = self._map_listing_refs(admitted_refs)
         if page.hit_count > 0 and not auctions:
             raise ScrapeError(
                 "BaankNet returned properties but none had the required fields"
@@ -272,21 +294,13 @@ class BaankNetScraper(BaseScraper):
         listing_refs: list[BaankNetListingRef],
     ) -> list[AuctionSubmission]:
         auctions: list[AuctionSubmission] = []
-        seen_ids: set[str] = set()
         self.mapping_errors = []
         for ref in listing_refs:
-            if ref.property_detail_id in seen_ids:
-                self.logger.warning(
-                    "Skipping duplicate BaankNet property %s",
-                    ref.property_detail_id,
-                )
-                continue
             mapped = self._try_map_item(ref.raw_source)
             if mapped is None:
                 continue
             if self.detail_enrichment_enabled:
                 mapped = self._enrich_from_detail(mapped, ref.property_detail_id)
-            seen_ids.add(ref.property_detail_id)
             auctions.append(mapped)
 
         if listing_refs and not auctions:
@@ -306,7 +320,9 @@ class BaankNetScraper(BaseScraper):
         stop_reason: str,
         duration_seconds: float,
         error: str | None = None,
+        crawl_run: CrawlRunState | None = None,
     ) -> DiscoveryRunResult:
+        run = crawl_run or self.crawl_run
         return DiscoveryRunResult(
             filters={
                 "cityId": self.city_id,
@@ -325,6 +341,13 @@ class BaankNetScraper(BaseScraper):
             raw_properties=raw_properties,
             duration_seconds=duration_seconds,
             error=error,
+            duplicates_skipped=run.duplicates_skipped if run is not None else 0,
+            visited_discovery_states=(
+                run.visited_discovery_states if run is not None else []
+            ),
+            pagination_loop_detected=(
+                run.pagination_loop_detected if run is not None else False
+            ),
         )
 
     def save_discovery_summary(self, discovery: DiscoveryRunResult) -> str:
@@ -349,6 +372,9 @@ class BaankNetScraper(BaseScraper):
             "filters": discovery.filters,
             "count": len(discovery.listing_refs),
             "error": discovery.error,
+            "duplicatesSkipped": discovery.duplicates_skipped,
+            "visitedDiscoveryStates": discovery.visited_discovery_states,
+            "paginationLoopDetected": discovery.pagination_loop_detected,
             "mappingErrors": self.mapping_errors,
             "listingRefs": [
                 {
@@ -389,15 +415,19 @@ class BaankNetScraper(BaseScraper):
             for item in properties
             if item.get("propertyDetailId") is not None
         ]
+        crawl_run = self._begin_crawl_run()
+        crawl_run.begin_discovery_state(self.page)
+        admitted_refs = self._admit_listing_refs(crawl_run, refs)
         return self.save_discovery_summary(
             self._build_discovery_result(
                 pages_visited=1,
-                listing_refs=refs,
+                listing_refs=admitted_refs,
                 raw_properties=properties,
                 run_state="limited",
                 is_complete=False,
                 stop_reason="page_limit" if self.page_limit is not None else "manual",
                 duration_seconds=0.0,
+                crawl_run=crawl_run,
             )
         )
 
@@ -414,7 +444,6 @@ class BaankNetScraper(BaseScraper):
             )
 
         listing_refs: list[BaankNetListingRef] = []
-        seen_on_page: set[str] = set()
         for item in hits:
             external_id = item.get("propertyDetailId")
             if external_id is None:
@@ -423,14 +452,6 @@ class BaankNetScraper(BaseScraper):
                 )
                 continue
             property_detail_id = str(external_id)
-            if property_detail_id in seen_on_page:
-                self.logger.warning(
-                    "Skipping duplicate BaankNet property %s on page %s",
-                    property_detail_id,
-                    requested_page,
-                )
-                continue
-            seen_on_page.add(property_detail_id)
             listing_refs.append(
                 BaankNetListingRef(
                     property_detail_id=property_detail_id,
@@ -696,20 +717,6 @@ def _detail_enrichment_needed(auction: AuctionSubmission) -> bool:
 
 def _elapsed_seconds(started: float) -> float:
     return round(time.monotonic() - started, 3)
-
-
-def _guard_unseen_discovery_page(visited: set[int], page: int) -> None:
-    if page in visited:
-        raise ScrapeError(
-            "BaankNet pagination loop: repeated discovery state "
-            f"page={page} without continuation progress"
-        )
-
-
-def _next_discovery_page(current_page: int, visited: set[int]) -> int:
-    next_page = current_page + 1
-    _guard_unseen_discovery_page(visited, next_page)
-    return next_page
 
 
 def _stop_reason_for_error(exc: ScrapeError) -> str:

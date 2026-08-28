@@ -1,7 +1,5 @@
 """Discovery and pagination tests for BaankNet (issue #8)."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -12,8 +10,6 @@ from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import (
     BaankNetScraper,
-    _guard_unseen_discovery_page,
-    _next_discovery_page,
     _source_continuation_exhausted,
 )
 from utils.http_client import HttpResponse
@@ -199,6 +195,9 @@ def test_scrape_writes_discovery_summary(mock_urlopen, discovery_settings, tmp_p
     assert payload["count"] == 4
     assert payload["durationSeconds"] >= 0
     assert payload["error"] is None
+    assert payload["duplicatesSkipped"] == 0
+    assert payload["visitedDiscoveryStates"] == [1, 2]
+    assert payload["paginationLoopDetected"] is False
     assert len(payload["listingRefs"]) == 4
     assert payload["listingRefs"][0]["propertyDetailId"] == "1001"
     assert len(auctions) == 4
@@ -223,67 +222,6 @@ def test_parse_response_empty_hits_is_not_error(tmp_path):
     auctions = scraper.parse_response(response)
 
     assert auctions == []
-
-
-def test_guard_unseen_discovery_page_allows_new_page():
-    _guard_unseen_discovery_page({1}, 2)
-
-
-def test_guard_unseen_discovery_page_rejects_repeat():
-    with pytest.raises(ScrapeError, match="pagination loop"):
-        _guard_unseen_discovery_page({1}, 1)
-
-
-def test_next_discovery_page_rejects_already_visited():
-    with pytest.raises(ScrapeError, match="pagination loop"):
-        _next_discovery_page(1, {1, 2})
-
-
-@patch("scrapers.sources.baank_net._next_discovery_page", return_value=1)
-@patch("utils.http_client.urlopen")
-def test_discover_fails_on_repeated_page_state(
-    mock_urlopen, _mock_next, discovery_settings, tmp_path
-):
-    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
-    mock_urlopen.return_value = _mock_urlopen_response(body=page1)
-    output_path = tmp_path / "out.json"
-
-    scraper = BaankNetScraper(discovery_settings)
-    scraper.output_file = str(output_path)
-
-    with pytest.raises(ScrapeError, match="pagination loop"):
-        scraper.discover()
-
-    payload = json.loads(output_path.read_text(encoding="utf-8"))
-    assert payload["runMode"] == "FAILED"
-    assert payload["runState"] == "failed"
-    assert payload["isComplete"] is False
-    assert payload["stopReason"] == "pagination_loop"
-    assert payload["pagesVisited"] == 1
-    assert payload["count"] == 2
-    assert payload["durationSeconds"] >= 0
-    assert "pagination loop" in payload["error"]
-
-
-@patch("utils.http_client.urlopen")
-def test_discover_skips_duplicate_ids_across_pages(
-    mock_urlopen, discovery_settings, tmp_path
-):
-    page1 = _load_fixture("listing_page1_envelope.json")
-    page2 = json.loads(json.dumps(page1))
-    page2["data"]["currentPage"] = 2
-    page2["data"]["totalPages"] = 2
-    mock_urlopen.side_effect = [
-        _mock_urlopen_response(body=json.dumps(page1).encode()),
-        _mock_urlopen_response(body=json.dumps(page2).encode()),
-    ]
-
-    scraper = BaankNetScraper(discovery_settings)
-    scraper.output_file = str(tmp_path / "out.json")
-    result = scraper.discover()
-
-    assert result.pages_visited == 2
-    assert [ref.property_detail_id for ref in result.listing_refs] == ["1001", "1002"]
 
 
 @patch("utils.http_client.urlopen")

@@ -31,6 +31,7 @@ Issue #5: listing `_source` already contains the required POC fields. A valid `A
 | `listing_line1_type_token.json` | `293890` — `locality=RESIDENTIAL` → map `line1` from `propertyTitle` |
 | `listing_missing_required.json` | `propertyDetailId` missing — required-field reject |
 | `listing_malformed_envelope.json` | `data.data` is not a list — envelope failure |
+| `listing_page1_duplicate_hit.json` | Same page repeats `propertyDetailId` 1001 — same-run dedupe (#9) |
 | `listing_page1_envelope.json` | Synthetic page 1 of 2 (2 hits, page size 2) — discovery continues |
 | `listing_last_short_page.json` | Synthetic last page — `currentPage >= totalPages` stop |
 | `listing_empty_past_end.json` | Empty `data.data` — empty-page stop (not a transport error) |

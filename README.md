@@ -149,7 +149,8 @@ python main.py
 ### Output
 
 - Default output file: `baank_net_properties.json` (gitignored)
-- Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`)
+- Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
+- Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
 - Local/dev with `BAANK_NET_PAGE_LIMIT` set → `LIMITED` / `isComplete: false`
 - Full crawl (page limit unset) until source termination → `COMPLETE` / `isComplete: true`
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
