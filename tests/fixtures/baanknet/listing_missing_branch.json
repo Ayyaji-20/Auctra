@@ -1,0 +1,40 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "295100",
+        "_source": {
+          "propertyDetailId": 295100,
+          "propertyUniqueId": null,
+          "propertyType": "Residential",
+          "propertySubType": "House",
+          "propertyTitle": "Residential house for sale in Indiranagar Bengaluru",
+          "propertyHeading": "House for sale in Indiranagar Bengaluru",
+          "locality": "Indiranagar",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560038",
+          "propertyPrice": 9000000,
+          "area": 1500,
+          "builtUpArea": 0,
+          "measurementAbb": "sq feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null,
+          "departmentName": null,
+          "propertyPossessionType": null,
+          "inspectionName": null,
+          "inspectionMobileNo": null,
+          "photos": [],
+          "ownerName": null,
+          "borrowerName": null,
+          "borrowerAddress": null
+        }
+      }
+    ],
+    "total": 1,
+    "currentPage": 1,
+    "totalPages": 1
+  }
+}

@@ -33,7 +33,9 @@ def _sample_property(
 ) -> dict:
     return {
         "propertyDetailId": property_detail_id,
+        "propertyUniqueId": f"UBINTEST{property_detail_id}",
         "bankName": bank_name,
+        "departmentName": "TEST BRANCH",
         "cityName": city_name,
         "stateName": state_name,
         "locality": locality,

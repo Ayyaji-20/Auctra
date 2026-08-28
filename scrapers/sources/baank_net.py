@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from config.settings import Settings
-from models.auction import Address, AuctionSubmission, PropertySubmission
+from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
 from utils.http_client import HttpResponse
@@ -16,6 +17,7 @@ from utils.json_types import JsonValue
 
 # BaankNet listing API (same call the website uses on /property-listing).
 LISTING_PATH = "/detail/property-filter"
+DETAIL_PATH = "/detail/{property_detail_id}"
 OUTPUT_FILE = "baank_net_properties.json"
 SOURCE_DETAIL_URL = "https://baanknet.com/property-detail/{property_detail_id}"
 
@@ -36,6 +38,10 @@ _AREA_UNIT_MAP = {
     "hectare": "HECTARE",
     "hectares": "HECTARE",
 }
+_PHOTO_FILE_ID_RE = re.compile(
+    r"/Property/Images/.+/(\d+)/(\d+)\.[A-Za-z0-9]+(?:\?.*)?$",
+    re.IGNORECASE,
+)
 
 RunState = Literal["complete", "limited", "failed"]
 
@@ -95,7 +101,9 @@ class BaankNetScraper(BaseScraper):
         self.page = settings.baank_net_page
         self.limit = settings.baank_net_limit
         self.page_limit = settings.baank_net_page_limit
+        self.detail_enrichment_enabled = settings.baank_net_fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
+        self.mapping_errors: list[dict[str, JsonValue]] = []
 
     def build_headers(self) -> dict[str, str]:
         # Browser-like headers so the public API accepts the request.
@@ -250,12 +258,13 @@ class BaankNetScraper(BaseScraper):
             duration_seconds=_elapsed_seconds(started),
         )
         self.last_discovery = result
-        self.save_discovery_summary(result)
         auctions = self._map_listing_refs(page.listing_refs)
         if page.hit_count > 0 and not auctions:
             raise ScrapeError(
                 "BaankNet returned properties but none had the required fields"
             )
+        result.duration_seconds = _elapsed_seconds(started)
+        self.save_discovery_summary(result)
         return auctions
 
     def _map_listing_refs(
@@ -264,6 +273,7 @@ class BaankNetScraper(BaseScraper):
     ) -> list[AuctionSubmission]:
         auctions: list[AuctionSubmission] = []
         seen_ids: set[str] = set()
+        self.mapping_errors = []
         for ref in listing_refs:
             if ref.property_detail_id in seen_ids:
                 self.logger.warning(
@@ -274,6 +284,8 @@ class BaankNetScraper(BaseScraper):
             mapped = self._try_map_item(ref.raw_source)
             if mapped is None:
                 continue
+            if self.detail_enrichment_enabled:
+                mapped = self._enrich_from_detail(mapped, ref.property_detail_id)
             seen_ids.add(ref.property_detail_id)
             auctions.append(mapped)
 
@@ -337,6 +349,7 @@ class BaankNetScraper(BaseScraper):
             "filters": discovery.filters,
             "count": len(discovery.listing_refs),
             "error": discovery.error,
+            "mappingErrors": self.mapping_errors,
             "listingRefs": [
                 {
                     "propertyDetailId": ref.property_detail_id,
@@ -492,12 +505,17 @@ class BaankNetScraper(BaseScraper):
         return properties
 
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
-        # Minimal map so BaseScraper validation passes. Fuller mapping is issue #7.
+        """Map listing `_source` into AuctionSubmission. Detail enrichment is separate."""
         external_id = item.get("propertyDetailId")
         if external_id is None:
-            self.logger.warning("Skipping BaankNet property missing propertyDetailId")
+            self._record_mapping_error(
+                property_detail_id=None,
+                reason="missing propertyDetailId",
+                fields=["propertyDetailId"],
+            )
             return None
 
+        property_detail_id = str(external_id)
         bank_name = _normalize_name(_non_empty_str(item.get("bankName")))
         city = _normalize_name(_non_empty_str(item.get("cityName")))
         state = _normalize_name(_non_empty_str(item.get("stateName")))
@@ -514,39 +532,166 @@ class BaankNetScraper(BaseScraper):
             if value is None
         ]
         if missing:
-            self.logger.warning(
-                "Skipping BaankNet property %s missing required fields: %s",
-                external_id,
-                ", ".join(missing),
+            self._record_mapping_error(
+                property_detail_id=property_detail_id,
+                reason="missing required fields",
+                fields=missing,
             )
             return None
 
+        # Listing / property attributes (identity + static property evidence).
         area_value, area_unit = _map_area(item)
+        possession = _normalize_name(_non_empty_str(item.get("propertyPossessionType")))
+        images = _map_images(item, property_detail_id)
+
+        # Auction-event attributes (may be absent when no auction is scheduled).
+        reserve_price = _reserve_price(item)
+        auction_start = _parse_datetime(item.get("auctionStartTime"))
+        auction_end = _parse_datetime(item.get("auctionEndTime"))
+        emd_deadline = _parse_datetime(item.get("emdEndTime"))
+        inspection_at = _parse_datetime(item.get("inspectionStart"))
+
+        if item.get("isAuctionAvailable") is True and item.get("auctionId") is None:
+            self.logger.warning(
+                "BaankNet property %s has isAuctionAvailable=true but no auctionId",
+                property_detail_id,
+            )
+        if item.get("auctionId") is not None and item.get("isAuctionAvailable") is False:
+            self.logger.warning(
+                "BaankNet property %s has auctionId while isAuctionAvailable=false",
+                property_detail_id,
+            )
 
         return AuctionSubmission(
             source_name="BAANKNET",
-            external_id=str(external_id),
+            external_id=property_detail_id,
             external_property_id=_non_empty_str(item.get("propertyUniqueId")),
             bank_name=bank_name,
+            bank_branch=_normalize_name(_non_empty_str(item.get("departmentName"))),
             property=PropertySubmission(
                 property_type=_map_property_type(item),
                 address=Address(
                     line1=line1,
                     city=city,
                     state=state,
-                    postal_code=str(item["pincode"]) if item.get("pincode") else None,
+                    postal_code=(
+                        str(item["pincode"]) if item.get("pincode") is not None else None
+                    ),
                 ),
                 title=_non_empty_str(item.get("propertyHeading")),
                 description=_non_empty_str(item.get("propertyTitle")),
+                occupancy_status=possession,
                 area_value=area_value,
                 area_unit=area_unit,
+                images=images,
             ),
-            reserve_price=_as_float(item.get("propertyPrice")),
-            source_url=SOURCE_DETAIL_URL.format(property_detail_id=external_id),
-            auction_start_at=_parse_datetime(item.get("auctionStartTime")),
-            auction_end_at=_parse_datetime(item.get("auctionEndTime")),
-            emd_deadline_at=_parse_datetime(item.get("emdEndTime")),
+            # Money is INR numeric amounts; model currency documents the unit.
+            reserve_price=reserve_price,
+            emd_amount=None,  # not present on listing `_source`
+            currency="INR",
+            source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
+            auction_start_at=auction_start,
+            auction_end_at=auction_end,
+            emd_deadline_at=emd_deadline,
+            inspection_at=inspection_at,
+            possession_status=possession,
+            contact_name=_normalize_name(_non_empty_str(item.get("inspectionName"))),
+            contact_phone=_non_empty_str(item.get("inspectionMobileNo")),
         )
+
+    def _enrich_from_detail(
+        self,
+        auction: AuctionSubmission,
+        property_detail_id: str,
+    ) -> AuctionSubmission:
+        """Fill empty optionals from detail API when listing evidence is incomplete."""
+        if not _detail_enrichment_needed(auction):
+            return auction
+
+        self.logger.info(
+            "BaankNet listing %s missing optional fields; fetching detail",
+            property_detail_id,
+        )
+        detail = self._fetch_detail(property_detail_id)
+        if detail is None:
+            return auction
+
+        if auction.bank_branch is None:
+            auction.bank_branch = _normalize_name(_non_empty_str(detail.get("branch")))
+
+        if auction.external_property_id is None:
+            auction.external_property_id = _non_empty_str(detail.get("bankPropertyId"))
+
+        # Do not invent required address fields from detail; listing already validated.
+        if auction.property.description is None:
+            auction.property.description = _non_empty_str(detail.get("propertyAddress"))
+
+        return auction
+
+    def _fetch_detail(self, property_detail_id: str) -> dict[str, JsonValue] | None:
+        path = DETAIL_PATH.format(property_detail_id=property_detail_id)
+        referer = SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id)
+        try:
+            response = self.fetch(
+                path,
+                method="GET",
+                headers={
+                    "Accept": "application/json",
+                    "Origin": "https://baanknet.com",
+                    "Referer": referer,
+                },
+            )
+        except ScrapeError as exc:
+            self.logger.warning(
+                "Optional BaankNet detail fetch failed for %s: %s",
+                property_detail_id,
+                exc,
+            )
+            return None
+
+        body = response.body
+        if not isinstance(body, dict):
+            self.logger.warning(
+                "Optional BaankNet detail for %s returned non-object body",
+                property_detail_id,
+            )
+            return None
+        data = body.get("data")
+        if not isinstance(data, dict):
+            self.logger.warning(
+                "Optional BaankNet detail for %s missing data object",
+                property_detail_id,
+            )
+            return None
+        return data
+
+    def _record_mapping_error(
+        self,
+        *,
+        property_detail_id: str | None,
+        reason: str,
+        fields: list[str],
+    ) -> None:
+        entry: dict[str, JsonValue] = {
+            "propertyDetailId": property_detail_id,
+            "reason": reason,
+            "fields": fields,
+        }
+        self.mapping_errors.append(entry)
+        self.logger.warning(
+            "Skipping BaankNet property %s: %s (%s)",
+            property_detail_id or "unknown",
+            reason,
+            ", ".join(fields),
+        )
+
+
+def _detail_enrichment_needed(auction: AuctionSubmission) -> bool:
+    return (
+        auction.bank_branch is None
+        or auction.external_property_id is None
+        or auction.property.description is None
+    )
 
 
 def _elapsed_seconds(started: float) -> float:
@@ -670,15 +815,80 @@ def _address_line1(item: dict[str, JsonValue]) -> str | None:
 
 
 def _map_area(item: dict[str, JsonValue]) -> tuple[float | None, str | None]:
+    # Prefer carpet/plot `area` when > 0; else built-up when > 0 (Q4 still open).
     raw_area = item.get("area")
-    if not isinstance(raw_area, (int, float)) or raw_area <= 0:
-        return None, None
+    if isinstance(raw_area, (int, float)) and not isinstance(raw_area, bool) and raw_area > 0:
+        value = float(raw_area)
+    else:
+        raw_built = item.get("builtUpArea")
+        if (
+            isinstance(raw_built, (int, float))
+            and not isinstance(raw_built, bool)
+            and raw_built > 0
+        ):
+            value = float(raw_built)
+        else:
+            return None, None
 
     unit_key = str(item.get("measurementAbb") or item.get("measurementName") or "")
     unit = _AREA_UNIT_MAP.get(unit_key.strip().lower())
     if unit is None:
         return None, None
-    return float(raw_area), unit
+    return value, unit
+
+
+def _reserve_price(item: dict[str, JsonValue]) -> float | None:
+    primary = _as_float(item.get("propertyPrice"))
+    corroborating = _as_float(item.get("auctionPrice"))
+    if primary is not None:
+        if corroborating is not None and abs(primary - corroborating) > 0.01:
+            # Keep propertyPrice; log inconsistency for diagnostics.
+            return primary
+        return primary
+    return corroborating
+
+
+def _map_images(
+    item: dict[str, JsonValue],
+    property_detail_id: str,
+) -> list[ImageRef]:
+    photos = item.get("photos")
+    if not isinstance(photos, list):
+        return []
+
+    images: list[ImageRef] = []
+    seen_ids: set[str] = set()
+    for photo in photos:
+        url: str | None = None
+        if isinstance(photo, str):
+            url = photo
+        elif isinstance(photo, dict):
+            for key in ("url", "imageUrl", "fileUrl", "path"):
+                candidate = photo.get(key)
+                if isinstance(candidate, str) and candidate:
+                    url = candidate
+                    break
+        if not url:
+            continue
+        doc_id = _image_document_id(url, property_detail_id)
+        if doc_id is not None and doc_id in seen_ids:
+            continue
+        if doc_id is not None:
+            seen_ids.add(doc_id)
+        images.append(ImageRef(url=url, source_document_id=doc_id))
+
+    images.sort(key=lambda image: image.source_document_id or image.url)
+    return images
+
+
+def _image_document_id(url: str, property_detail_id: str) -> str | None:
+    match = _PHOTO_FILE_ID_RE.search(url.replace("\\", "/"))
+    if match is None:
+        return None
+    listed_id, file_id = match.group(1), match.group(2)
+    if listed_id != property_detail_id:
+        return f"{property_detail_id}:{file_id}"
+    return f"{listed_id}:{file_id}"
 
 
 def _parse_datetime(value: JsonValue) -> datetime | date | None:

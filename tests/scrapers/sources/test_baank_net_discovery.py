@@ -44,6 +44,7 @@ def discovery_settings() -> Settings:
         scraper_requests_per_second=100.0,
         baank_net_limit=2,
         baank_net_page_limit=None,
+        baank_net_fetch_detail=False,  # discovery tests isolate pagination (#8)
         _env_file=None,
     )
 

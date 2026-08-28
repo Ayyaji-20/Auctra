@@ -13,6 +13,8 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
         if upper.endswith("_API_KEY") or upper.endswith("_REQUESTS_PER_SECOND"):
             if upper != "SCRAPER_REQUESTS_PER_SECOND":
                 monkeypatch.delenv(key, raising=False)
+        if upper.startswith("BAANK_NET_"):
+            monkeypatch.delenv(key, raising=False)
 
 
 def test_get_api_key_from_constructor_kwargs():
@@ -80,6 +82,7 @@ def test_baank_net_defaults():
     assert settings.baank_net_page == 1
     assert settings.baank_net_limit == 10
     assert settings.baank_net_page_limit is None
+    assert settings.baank_net_fetch_detail is True
 
 
 def test_baank_net_settings_from_env(monkeypatch: pytest.MonkeyPatch):

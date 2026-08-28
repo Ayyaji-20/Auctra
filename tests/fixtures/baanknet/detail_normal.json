@@ -1,0 +1,21 @@
+{
+  "data": {
+    "departmentId": 86103,
+    "propertyDetailId": 295100,
+    "bankPropertyId": "UBINBLRTEST295100",
+    "branch": "INDIRANAGAR - BANGALORE-560038",
+    "propertyType": "Residential",
+    "propertySubType": "House",
+    "propertyTitle": "House for sale in Indiranagar",
+    "borrowerAddress": null,
+    "borrowerName": null,
+    "propertyAddress": "Residential house for sale in Indiranagar Bengaluru",
+    "guarantorName": null,
+    "guarantorAddress": null,
+    "builtUpArea": null,
+    "carpetArea": "1500.00 sq feet",
+    "bankName": "Union Bank of India - ZO BENGALURU - INDIRANAGAR"
+  },
+  "message": "Okay",
+  "status": 200
+}

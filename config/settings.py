@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # Max pages to visit. None / unset = crawl until source termination (prod).
     # Set for local/dev limited runs (e.g. 1 or 2).
     baank_net_page_limit: int | None = None
+    # On-demand GET /detail/{id} when listing omits optional fields (branch, bank
+    # property id, description). Listing values always win. Set false to disable.
+    baank_net_fetch_detail: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

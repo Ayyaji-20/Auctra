@@ -1,0 +1,50 @@
+{
+  "data": {
+    "data": [
+      {
+        "_id": "291832",
+        "_source": {
+          "propertyDetailId": 291832,
+          "propertyUniqueId": "UBINBLRARB08234",
+          "propertyType": "Residential",
+          "propertySubType": "Flat",
+          "propertyTitle": "Flat at BM Mangolia Park Hagadur Village Whitefield",
+          "propertyHeading": "1245 sq feet Flat for sale in Whitefield Bengaluru",
+          "locality": "BM Mangolia Park Hagadur Village Whitefield",
+          "bankName": "Union Bank of India",
+          "cityName": "Bengaluru",
+          "stateName": "Karnataka",
+          "pincode": "560037",
+          "propertyPrice": 6879000,
+          "auctionPrice": null,
+          "area": 0,
+          "builtUpArea": 1245,
+          "measurementAbb": "sq feet",
+          "measurementName": "square feet",
+          "isAuctionAvailable": false,
+          "auctionId": null,
+          "auctionStatus": null,
+          "auctionStartTime": null,
+          "auctionEndTime": null,
+          "emdStartTime": null,
+          "emdEndTime": null,
+          "inspectionStart": null,
+          "departmentName": "WHITEFIELD - BANGALORE",
+          "propertyPossessionType": "Symbolic",
+          "ownerName": null,
+          "borrowerName": null,
+          "borrowerAddress": null,
+          "inspectionMobileNo": null,
+          "inspectionName": null,
+          "photos": [
+            "https://cdn.baanknet.com/Production/Application-Documents/Generic-Instance/Property/Images/2024/07/03/291832/621079.jpg"
+          ],
+          "displayImage": null
+        }
+      }
+    ],
+    "total": 1,
+    "currentPage": 1,
+    "totalPages": 1
+  }
+}

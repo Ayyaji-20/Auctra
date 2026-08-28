@@ -34,6 +34,10 @@ Issue #5: listing `_source` already contains the required POC fields. A valid `A
 | `listing_page1_envelope.json` | Synthetic page 1 of 2 (2 hits, page size 2) — discovery continues |
 | `listing_last_short_page.json` | Synthetic last page — `currentPage >= totalPages` stop |
 | `listing_empty_past_end.json` | Empty `data.data` — empty-page stop (not a transport error) |
+| `listing_builtup_area.json` | `area=0`, `builtUpArea=1245`, photo URL with file id |
+| `listing_missing_branch.json` | No `departmentName` / `propertyUniqueId` — detail fill case |
+| `detail_normal.json` | Redacted `GET /detail/{id}` — branch + bankPropertyId |
+| `detail_malformed.json` | Detail `data` is not an object — enrichment skipped |
 
 PII is redacted (`ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo`, `guarantor*`, `bankAddress`, `photos`, `displayImage`). Do not commit cookies, tokens, or unredacted personal data.
 

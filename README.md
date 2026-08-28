@@ -167,6 +167,7 @@ Launch scope and pagination are read from `Settings` (`.env` or environment):
 | `BAANK_NET_PAGE` | `1` | Start page (1-based) |
 | `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
 | `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
+| `BAANK_NET_FETCH_DETAIL` | `true` | On-demand detail GET when listing omits branch, bank property id, or description; set `false` to disable |
 | `BAANK_NET_REQUESTS_PER_SECOND` | unset (uses global `1.0`) | BaankNet politeness; `0.5` ≈ 2s between requests |
 
 Example: local trial of one page of 5 listings:

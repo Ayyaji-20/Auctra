@@ -34,6 +34,8 @@ class Address:
 class ImageRef:
     # Link to a property image.
     url: str
+    # Stable source image id when known (e.g. BAANKNET "{propertyDetailId}:{fileId}").
+    source_document_id: str | None = None
 
 
 @dataclass
@@ -76,3 +78,11 @@ class AuctionSubmission:
     contact_email: str | None = None
     key_risks: str | None = None
     due_diligence_summary: str | None = None
+
+    def image_document_ids(self) -> list[str]:
+        """Stable BAANKNET image ids for listing-hash input (sorted)."""
+        return sorted(
+            image.source_document_id
+            for image in self.property.images
+            if image.source_document_id
+        )

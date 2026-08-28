@@ -14,7 +14,11 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
 
 @pytest.fixture
 def baank_settings() -> Settings:
-    return Settings(scraper_requests_per_second=100.0, _env_file=None)
+    return Settings(
+        scraper_requests_per_second=100.0,
+        baank_net_fetch_detail=False,  # contract tests use complete listing fixtures
+        _env_file=None,
+    )
 
 
 def _load_fixture(name: str) -> dict:
@@ -58,6 +62,9 @@ def test_listing_normal_maps_ids_url_price_dates_area_location(
     assert auction.emd_deadline_at == datetime.fromisoformat(
         "2026-09-10T06:30:00+00:00"
     )
+    assert auction.bank_branch == "CHAMRAJPET - BANGALORE-569216"
+    assert auction.possession_status == "Symbolic"
+    assert auction.currency == "INR"
     assert auction.property.title == (
         "1000 sq feet Plot for sale in UTTARAHALLI Bengaluru"
     )
