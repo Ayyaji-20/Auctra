@@ -5,6 +5,8 @@ import os
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ingestion.v1.constants import V1_LIMITS
+
 
 class Settings(BaseSettings):
     scraper_requests_per_second: float = 1.0
@@ -24,6 +26,10 @@ class Settings(BaseSettings):
     # On-demand GET /detail/{id} when listing omits optional fields (branch, bank
     # property id, description). Listing values always win. Set false to disable.
     baank_net_fetch_detail: bool = True
+
+    # Ingestion batching (issue #6). Default 10 for local/dev; capped at contract max.
+    ingestion_batch_size: int = 10
+    ingestion_batch_output_dir: str = "output/batches"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -72,6 +78,33 @@ class Settings(BaseSettings):
         if value is not None and value <= 0:
             raise ValueError("baank_net_page_limit must be greater than 0 when set")
         return value
+
+    @field_validator("ingestion_batch_size")
+    @classmethod
+    def ingestion_batch_size_must_be_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("ingestion_batch_size must be greater than 0")
+        return value
+
+    def get_batch_size(self, scraper_name: str) -> int:
+        # Per-scraper override via {SCRAPER_NAME}_BATCH_SIZE, else global default.
+        # Always capped at the frozen v1 contract max (100 records).
+        raw = self._lookup(f"{scraper_name.lower()}_batch_size")
+        if raw is None:
+            size = self.ingestion_batch_size
+        else:
+            try:
+                size = int(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid batch size for scraper '{scraper_name}': {raw!r}"
+                ) from exc
+            if size <= 0:
+                raise ValueError(
+                    f"Batch size for scraper '{scraper_name}' must be > 0, got {size}"
+                )
+        max_records = V1_LIMITS["maxBatchRecords"]
+        return min(size, max_records)
 
     def get_api_key(self, scraper_name: str) -> str | None:
         # Looks up {scraper_name}_api_key (e.g. bank_a -> BANK_A_API_KEY).

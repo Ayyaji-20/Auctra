@@ -2,6 +2,8 @@ import pytest
 
 from config.settings import Settings
 
+pytest_plugins = ["tests.ingestion.v1.conftest"]
+
 
 @pytest.fixture
 def settings() -> Settings:

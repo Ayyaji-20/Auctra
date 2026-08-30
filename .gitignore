@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 baank_net_properties.json
 baank_net_auctions.json
+output/

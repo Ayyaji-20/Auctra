@@ -3,16 +3,22 @@ from __future__ import annotations
 import json
 import re
 import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import ClassVar, Literal
 
 from config.settings import Settings
+from ingestion.v1.batching import BatchBuffer, BatchRunSummary
+from ingestion.v1.serializer import serialize_record
 from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_state import CrawlRunState
+from scrapers.sinks.base import BatchSink
+from scrapers.sinks.local_json import LocalJsonBatchSink
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
 
@@ -96,7 +102,12 @@ class BaankNetScraper(BaseScraper):
     endpoint: ClassVar[str] = "https://baanknet.com/api/v1/property"
     requires_api_key: ClassVar[bool] = False
 
-    def __init__(self, settings: Settings):
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        batch_sink_factory: Callable[[str], BatchSink] | None = None,
+    ):
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
         self.city_id = settings.baank_net_city_id
@@ -108,8 +119,10 @@ class BaankNetScraper(BaseScraper):
         self.page_limit = settings.baank_net_page_limit
         self.detail_enrichment_enabled = settings.baank_net_fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
+        self.last_batch_run: BatchRunSummary | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
         self.crawl_run: CrawlRunState | None = None
+        self._batch_sink_factory = batch_sink_factory
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
@@ -160,7 +173,11 @@ class BaankNetScraper(BaseScraper):
             "bankId": self.bank_id,
         }
 
-    def discover(self) -> DiscoveryRunResult:
+    def discover(
+        self,
+        *,
+        on_page_listings: Callable[[list[BaankNetListingRef]], None] | None = None,
+    ) -> DiscoveryRunResult:
         """Walk listing pages one at a time and emit listing references."""
         crawl_run = self.crawl_run or self._begin_crawl_run()
         started = time.monotonic()
@@ -194,6 +211,8 @@ class BaankNetScraper(BaseScraper):
                 raw_properties.extend(
                     ref.raw_source for ref in admitted if ref.raw_source
                 )
+                if on_page_listings is not None:
+                    on_page_listings(admitted)
 
                 if page_result.continuation_exhausted:
                     stop_reason = "source_termination"
@@ -248,15 +267,117 @@ class BaankNetScraper(BaseScraper):
     def scrape(self) -> list[AuctionSubmission]:
         started = time.monotonic()
         auctions: list[AuctionSubmission] = []
+        client_run_id = str(uuid.uuid4())
+        observed_at = datetime.now(timezone.utc)
+        batch_buffer = self._create_batch_buffer(client_run_id)
+        batch_sink = self._create_batch_sink(client_run_id)
+        scrape_error: ScrapeError | None = None
+
+        def on_page_listings(refs: list[BaankNetListingRef]) -> None:
+            page_auctions = self._map_listing_refs(refs)
+            auctions.extend(page_auctions)
+            self._emit_auctions_to_batches(
+                page_auctions,
+                batch_buffer=batch_buffer,
+                batch_sink=batch_sink,
+                observed_at=observed_at,
+            )
+
         self._begin_crawl_run()
         try:
-            discovery = self.discover()
-            auctions = self._map_listing_refs(discovery.listing_refs)
+            try:
+                self.discover(on_page_listings=on_page_listings)
+            except ScrapeError as exc:
+                scrape_error = exc
+                raise
             return auctions
         finally:
+            self._finalize_batch_handoff(
+                batch_buffer,
+                batch_sink,
+                scrape_error=scrape_error,
+            )
             if self.last_discovery is not None:
                 self.last_discovery.duration_seconds = _elapsed_seconds(started)
                 self.save_discovery_summary(self.last_discovery)
+
+    def _create_batch_buffer(self, client_run_id: str) -> BatchBuffer:
+        return BatchBuffer(
+            self.settings.get_batch_size(self.scraper_name),
+            client_run_id=client_run_id,
+            source_name=SOURCE_LISTING_PREFIX,
+            scope=self._batch_crawl_scope(),
+        )
+
+    def _create_batch_sink(self, client_run_id: str) -> BatchSink:
+        if self._batch_sink_factory is not None:
+            return self._batch_sink_factory(client_run_id)
+        return LocalJsonBatchSink(
+            Path(self.settings.ingestion_batch_output_dir),
+            client_run_id=client_run_id,
+        )
+
+    def _finalize_batch_handoff(
+        self,
+        batch_buffer: BatchBuffer,
+        batch_sink: BatchSink,
+        *,
+        scrape_error: ScrapeError | None,
+    ) -> None:
+        for batch, meta in batch_buffer.flush():
+            batch_sink.accept_batch(batch, meta=meta)
+
+        if scrape_error is not None:
+            run_state = "failed"
+            error = str(scrape_error)
+        else:
+            run_state = self._batch_run_state()
+            error = None
+
+        self.last_batch_run = batch_buffer.run_summary(
+            locally_rejected_count=len(self.mapping_errors),
+            run_state=run_state,
+            error=error,
+        )
+        batch_sink.write_run_summary(self.last_batch_run)
+
+    def _batch_run_state(self) -> str:
+        discovery = self.last_discovery
+        if discovery is None:
+            return "complete"
+        if discovery.run_state == "failed":
+            return "failed"
+        if not discovery.is_complete:
+            return "partial"
+        return "complete"
+
+    def _batch_crawl_scope(self) -> dict[str, JsonValue]:
+        return {
+            "cityId": self.city_id,
+            "cityName": self.city_name,
+            "bankId": self.bank_id,
+            "bankName": self.bank_name,
+            "pageSize": self.limit,
+            "pageLimit": self.page_limit,
+            "startPage": self.page,
+        }
+
+    def _emit_auctions_to_batches(
+        self,
+        auctions: list[AuctionSubmission],
+        *,
+        batch_buffer: BatchBuffer,
+        batch_sink: BatchSink,
+        observed_at: datetime,
+    ) -> None:
+        for auction in sorted(auctions, key=lambda item: item.external_id):
+            wire = serialize_record(
+                auction,
+                observed_at=observed_at,
+                image_ids=auction.image_document_ids(),
+            )
+            for batch, meta in batch_buffer.add(wire):
+                batch_sink.accept_batch(batch, meta=meta)
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         # Single-page path used by fixture/parser tests.

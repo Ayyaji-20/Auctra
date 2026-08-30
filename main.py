@@ -31,6 +31,19 @@ def main() -> None:
                 len(auctions),
                 scraper.output_file,
             )
+        batch_run = scraper.last_batch_run
+        if batch_run is not None:
+            logger.info(
+                "Batches: %d files (%d records, lastSequence=%d, runState=%s) -> %s/%s",
+                batch_run.batch_count,
+                batch_run.submitted_record_count,
+                batch_run.last_sequence,
+                batch_run.run_state,
+                scraper.settings.ingestion_batch_output_dir,
+                batch_run.client_run_id,
+            )
+            if batch_run.error:
+                logger.warning("Batch handoff error: %s", batch_run.error)
     except ScrapeError:
         logger.exception("BaankNet scrape failed")
         sys.exit(1)

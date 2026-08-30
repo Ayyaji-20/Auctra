@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from ingestion.v1.constants import V1_LIMITS
+from ingestion.v1.envelope import build_batch_request
+
+
+@dataclass(frozen=True)
+class BatchMeta:
+    client_run_id: str
+    source_name: str
+    scope: dict[str, Any]
+    sequence: int
+    record_count: int
+    idempotency_key: str
+    batch_id: str
+
+
+@dataclass
+class BatchRunSummary:
+    client_run_id: str
+    source_name: str
+    scope: dict[str, Any]
+    batch_count: int = 0
+    submitted_record_count: int = 0
+    last_sequence: int = 0
+    locally_rejected_count: int = 0
+    batch_sequences: list[int] = field(default_factory=list)
+    run_state: str = "complete"
+    error: str | None = None
+
+
+def estimate_body_bytes(batch_request: dict[str, Any]) -> int:
+    return len(json.dumps(batch_request, separators=(",", ":")).encode("utf-8"))
+
+
+def _batch_id(client_run_id: str, sequence: int) -> str:
+    return f"{client_run_id}:{sequence:04d}"
+
+
+class BatchBuffer:
+    """Bounded in-memory buffer that emits v1 wire batch requests when full."""
+
+    def __init__(
+        self,
+        batch_size: int,
+        *,
+        client_run_id: str,
+        source_name: str,
+        scope: dict[str, Any],
+    ) -> None:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than 0")
+        max_records = V1_LIMITS["maxBatchRecords"]
+        if batch_size > max_records:
+            raise ValueError(
+                f"batch_size {batch_size} exceeds contract maxBatchRecords ({max_records})"
+            )
+
+        self._batch_size = batch_size
+        self._client_run_id = client_run_id
+        self._source_name = source_name
+        self._scope = scope
+        self._records: list[dict[str, Any]] = []
+        self._next_sequence = 1
+        self._submitted_record_count = 0
+        self._batch_count = 0
+        self._batch_sequences: list[int] = []
+
+    @property
+    def submitted_record_count(self) -> int:
+        return self._submitted_record_count
+
+    @property
+    def batch_count(self) -> int:
+        return self._batch_count
+
+    @property
+    def last_sequence(self) -> int:
+        return self._next_sequence - 1
+
+    def add(self, wire_record: dict[str, Any]) -> list[tuple[dict[str, Any], BatchMeta]]:
+        record_key = wire_record.get("recordKey")
+        if not isinstance(record_key, str) or not record_key:
+            raise ValueError("wire_record must include a non-empty recordKey")
+        pending_keys = {record["recordKey"] for record in self._records}
+        if record_key in pending_keys:
+            raise ValueError(f"Duplicate recordKey in batch buffer: {record_key}")
+
+        self._records.append(wire_record)
+        if len(self._records) >= self._batch_size:
+            return [self._flush_current()]
+        return []
+
+    def flush(self) -> list[tuple[dict[str, Any], BatchMeta]]:
+        if not self._records:
+            return []
+        return [self._flush_current()]
+
+    def run_summary(
+        self,
+        *,
+        locally_rejected_count: int = 0,
+        run_state: str = "complete",
+        error: str | None = None,
+    ) -> BatchRunSummary:
+        return BatchRunSummary(
+            client_run_id=self._client_run_id,
+            source_name=self._source_name,
+            scope=self._scope,
+            batch_count=self._batch_count,
+            submitted_record_count=self._submitted_record_count,
+            last_sequence=self.last_sequence,
+            locally_rejected_count=locally_rejected_count,
+            batch_sequences=list(self._batch_sequences),
+            run_state=run_state,
+            error=error,
+        )
+
+    def _flush_current(self) -> tuple[dict[str, Any], BatchMeta]:
+        sequence = self._next_sequence
+        batch_id = _batch_id(self._client_run_id, sequence)
+        records = self._records
+        batch = build_batch_request(batch_id=batch_id, sequence=sequence, records=records)
+        body_bytes = estimate_body_bytes(batch)
+        max_body = V1_LIMITS["maxBodyBytes"]
+        if body_bytes > max_body:
+            raise ValueError(
+                f"Batch sequence {sequence} body size {body_bytes} bytes exceeds "
+                f"contract maxBodyBytes ({max_body})"
+            )
+
+        meta = BatchMeta(
+            client_run_id=self._client_run_id,
+            source_name=self._source_name,
+            scope=self._scope,
+            sequence=sequence,
+            record_count=len(records),
+            idempotency_key=batch_id,
+            batch_id=batch_id,
+        )
+        self._records = []
+        self._next_sequence += 1
+        self._batch_count += 1
+        self._submitted_record_count += meta.record_count
+        self._batch_sequences.append(sequence)
+        return batch, meta

@@ -14,6 +14,7 @@ auctra-scrapers/
 │   ├── base/               # BaseScraper framework (shared by all sources)
 │   │   ├── base_scraper.py
 │   │   └── exceptions.py   # ScrapeError
+│   ├── sinks/              # Batch output sinks (local JSON; HTTP in M3)
 │   └── sources/            # Concrete scrapers (e.g. baank_net.py)
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
 ├── ingestion/v1/           # Wire serializer for API ingestion contract (#12)
@@ -175,6 +176,39 @@ Example: local trial of one page of 5 listings:
 
 ```bash
 BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py main.py
+```
+
+## Bounded batches and local sink (issue #6)
+
+During `scrape()`, mapped listings are serialized to the v1 wire format and flushed in **bounded batches** as each discovery page is processed. Batch files are written locally for dev and contract validation; M3 will swap in an HTTP API sink.
+
+### Batch output layout
+
+```
+output/batches/{clientRunId}/
+├── batch-0001.json      # local wrapper: metadata + inner `request` (wire batch body)
+├── batch-0002.json
+└── run-summary.json     # batchCount, submittedRecordCount, lastSequence, paths
+```
+
+The inner `request` object validates against the API `batch.request.json` schema (`contractVersion`, `batchId`, `sequence`, `records` only). Local metadata (`sourceName`, `clientRunId`, `idempotencyKey`, `runState`, etc.) lives in the wrapper file and `run-summary.json`.
+
+Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, batch_sink_factory=...)`. The factory receives `clientRunId` and must return any object implementing `BatchSink`.
+
+### Batch configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGESTION_BATCH_SIZE` | `10` | Global default batch size (local/dev) |
+| `BAANK_NET_BATCH_SIZE` | unset | Optional per-scraper override |
+| `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Root directory for batch JSON files |
+
+Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).
+
+Example: two batches of 5 from a 10-record page:
+
+```bash
+INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py main.py
 ```
 
 

@@ -15,6 +15,8 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
                 monkeypatch.delenv(key, raising=False)
         if upper.startswith("BAANK_NET_"):
             monkeypatch.delenv(key, raising=False)
+        if upper.startswith("INGESTION_"):
+            monkeypatch.delenv(key, raising=False)
 
 
 def test_get_api_key_from_constructor_kwargs():
@@ -115,3 +117,20 @@ def test_invalid_baank_net_page_limit_raises():
 
     with pytest.raises(ValidationError, match="baank_net_page_limit"):
         Settings(baank_net_page_limit=0, _env_file=None)
+
+
+def test_ingestion_batch_size_default_and_cap(monkeypatch: pytest.MonkeyPatch):
+    settings = Settings(_env_file=None)
+    assert settings.ingestion_batch_size == 10
+    assert settings.get_batch_size("baank_net") == 10
+
+    monkeypatch.setenv("BAANK_NET_BATCH_SIZE", "150")
+    settings = Settings(_env_file=None)
+    assert settings.get_batch_size("baank_net") == 100
+
+
+def test_invalid_ingestion_batch_size_raises():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="ingestion_batch_size"):
+        Settings(ingestion_batch_size=0, _env_file=None)
