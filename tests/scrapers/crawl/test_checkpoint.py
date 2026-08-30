@@ -1,0 +1,131 @@
+"""Unit tests for crawl checkpoint store (issue #10)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ingestion.v1.constants import CONTRACT_VERSION
+from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+
+SCOPE = {
+    "cityId": 3974,
+    "cityName": "Bengaluru",
+    "bankId": 11,
+    "bankName": "Union Bank of India",
+    "pageSize": 10,
+    "pageLimit": None,
+    "startPage": 1,
+}
+
+
+def test_crawl_checkpoint_round_trip_wire():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    restored = CrawlCheckpoint.from_wire(checkpoint.to_wire())
+    assert restored == checkpoint
+
+
+def test_crawl_checkpoint_after_page_accepted():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    updated = checkpoint.after_page_accepted(
+        completed_page=1,
+        last_accepted_batch_sequence=2,
+    )
+    assert updated.last_completed_page == 1
+    assert updated.next_page == 2
+    assert updated.last_accepted_batch_sequence == 2
+    assert updated.status == "active"
+
+
+def test_validate_for_resume_rejects_completed_status():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    completed = CrawlCheckpoint(
+        client_run_id=checkpoint.client_run_id,
+        source_name=checkpoint.source_name,
+        crawl_scope=checkpoint.crawl_scope,
+        next_page=checkpoint.next_page,
+        last_completed_page=checkpoint.last_completed_page,
+        last_accepted_batch_sequence=checkpoint.last_accepted_batch_sequence,
+        contract_version=checkpoint.contract_version,
+        status="completed",
+        updated_at=checkpoint.updated_at,
+    )
+    with pytest.raises(CheckpointError, match="not resumable"):
+        completed.validate_for_resume(
+            expected_source_name="BAANKNET",
+            expected_scope=SCOPE,
+            expected_contract_version=CONTRACT_VERSION,
+        )
+
+
+def test_validate_for_resume_rejects_scope_mismatch():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    with pytest.raises(CheckpointError, match="crawl scope"):
+        checkpoint.validate_for_resume(
+            expected_source_name="BAANKNET",
+            expected_scope={**SCOPE, "cityId": 9999},
+            expected_contract_version=CONTRACT_VERSION,
+        )
+
+
+def test_local_file_checkpoint_store_save_load_finalize(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-abc",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    store.save(checkpoint)
+    path = store.path_for("run-abc")
+    assert path.exists()
+
+    loaded = store.load("run-abc")
+    assert loaded == checkpoint
+
+    store.finalize("run-abc")
+    assert not path.exists()
+    assert store.load("run-abc") is None
+
+
+def test_local_file_checkpoint_store_rejects_invalid_json(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    path = store.path_for("bad-run")
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(CheckpointError, match="not valid JSON"):
+        store.load("bad-run")
+
+
+def test_local_file_checkpoint_store_rejects_missing_fields(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    path = store.path_for("incomplete")
+    path.write_text(json.dumps({"clientRunId": "incomplete"}), encoding="utf-8")
+    with pytest.raises(CheckpointError, match="missing required fields"):
+        store.load("incomplete")

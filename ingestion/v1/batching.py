@@ -51,6 +51,7 @@ class BatchBuffer:
         client_run_id: str,
         source_name: str,
         scope: dict[str, Any],
+        starting_sequence: int = 1,
     ) -> None:
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than 0")
@@ -64,8 +65,10 @@ class BatchBuffer:
         self._client_run_id = client_run_id
         self._source_name = source_name
         self._scope = scope
+        if starting_sequence <= 0:
+            raise ValueError("starting_sequence must be greater than 0")
         self._records: list[dict[str, Any]] = []
-        self._next_sequence = 1
+        self._next_sequence = starting_sequence
         self._submitted_record_count = 0
         self._batch_count = 0
         self._batch_sequences: list[int] = []

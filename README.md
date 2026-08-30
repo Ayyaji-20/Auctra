@@ -211,6 +211,35 @@ Example: two batches of 5 from a 10-record page:
 INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py main.py
 ```
 
+## Crawl checkpoints and resume (issue #10)
+
+During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are locally accepted. Checkpoints survive process crashes; on success the checkpoint file is removed so the next run starts fresh. **Ctrl+C / kill** leaves the checkpoint in place with `runState: aborted` in the batch run summary so you can resume with the same `clientRunId`.
+
+### Checkpoint layout
+
+```
+output/checkpoints/{clientRunId}.json
+```
+
+Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, crawl scope, and contract version. Resume is allowed only when scope and contract version still match the current configuration.
+
+### Checkpoint configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGESTION_CHECKPOINT_DIR` | `output/checkpoints` | Root directory for checkpoint JSON files |
+| `INGESTION_RESUME_CLIENT_RUN_ID` | unset | Resume a partial run with the same run id and batch idempotency keys |
+
+Example: start a limited run, note the `clientRunId` from batch output or logs, then resume after an interrupt:
+
+```bash
+BAANK_NET_PAGE_LIMIT=1 py main.py
+# interrupt or let it finish page 1 only with a failure on page 2, then:
+INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py main.py
+```
+
+Inject a custom store in tests via `BaankNetScraper(settings, checkpoint_store_factory=...)`.
+
 
 ## Architecture
 

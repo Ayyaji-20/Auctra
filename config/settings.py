@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     ingestion_batch_size: int = 10
     ingestion_batch_output_dir: str = "output/batches"
 
+    # Crawl checkpoints (issue #10). Local JSON per clientRunId; optional resume id.
+    ingestion_checkpoint_dir: str = "output/checkpoints"
+    ingestion_resume_client_run_id: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -84,6 +88,13 @@ class Settings(BaseSettings):
     def ingestion_batch_size_must_be_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("ingestion_batch_size must be greater than 0")
+        return value
+
+    @field_validator("ingestion_resume_client_run_id", mode="before")
+    @classmethod
+    def ingestion_resume_client_run_id_empty_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
         return value
 
     def get_batch_size(self, scraper_name: str) -> int:

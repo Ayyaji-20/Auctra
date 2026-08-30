@@ -33,6 +33,7 @@ def main() -> None:
             )
         batch_run = scraper.last_batch_run
         if batch_run is not None:
+            logger.info("clientRunId=%s", batch_run.client_run_id)
             logger.info(
                 "Batches: %d files (%d records, lastSequence=%d, runState=%s) -> %s/%s",
                 batch_run.batch_count,
@@ -47,6 +48,17 @@ def main() -> None:
     except ScrapeError:
         logger.exception("BaankNet scrape failed")
         sys.exit(1)
+    except KeyboardInterrupt:
+        checkpoint = scraper.last_checkpoint
+        if checkpoint is not None:
+            logger.warning(
+                "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s",
+                checkpoint.client_run_id,
+                checkpoint.next_page,
+            )
+        else:
+            logger.warning("Run interrupted")
+        sys.exit(130)
 
 
 if __name__ == "__main__":

@@ -184,7 +184,7 @@ Page fetched
 
 On restart, reprocess the page; batch idempotency prevents duplicate ingestion.
 
-*(Checkpoint storage implementation is a later issue.)*
+Scraper implementation (issue #10): local JSON checkpoint files under `INGESTION_CHECKPOINT_DIR`, one per `clientRunId`, behind the `CheckpointStore` interface.
 
 ---
 

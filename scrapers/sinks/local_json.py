@@ -8,6 +8,7 @@ from typing import Any
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from ingestion.v1.paths import api_contracts_root
 from ingestion.v1.validation import validate_batch_request
+from utils.atomic_json import atomic_write_json
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ class LocalJsonBatchSink:
             "request": batch,
         }
         path = self._run_dir / f"batch-{meta.sequence:04d}.json"
-        _atomic_write_json(path, envelope)
+        atomic_write_json(path, envelope)
         self._written.append(LocalBatchFile(sequence=meta.sequence, path=path))
 
     def write_run_summary(self, summary: BatchRunSummary) -> None:
@@ -64,17 +65,7 @@ class LocalJsonBatchSink:
                 for item in sorted(self._written, key=lambda b: b.sequence)
             ],
         }
-        _atomic_write_json(self._run_dir / "run-summary.json", payload)
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    tmp_path.replace(path)
+        atomic_write_json(self._run_dir / "run-summary.json", payload)
 
 
 def _contract_version_from_manifest() -> str:

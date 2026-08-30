@@ -12,10 +12,13 @@ from typing import ClassVar, Literal
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchRunSummary
+from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.serializer import serialize_record
 from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
+from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.local_json import LocalJsonBatchSink
@@ -107,6 +110,7 @@ class BaankNetScraper(BaseScraper):
         settings: Settings,
         *,
         batch_sink_factory: Callable[[str], BatchSink] | None = None,
+        checkpoint_store_factory: Callable[[], CheckpointStore] | None = None,
     ):
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
@@ -120,9 +124,11 @@ class BaankNetScraper(BaseScraper):
         self.detail_enrichment_enabled = settings.baank_net_fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
         self.last_batch_run: BatchRunSummary | None = None
+        self.last_checkpoint: CrawlCheckpoint | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
+        self._checkpoint_store_factory = checkpoint_store_factory
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
@@ -176,12 +182,15 @@ class BaankNetScraper(BaseScraper):
     def discover(
         self,
         *,
-        on_page_listings: Callable[[list[BaankNetListingRef]], None] | None = None,
+        start_page: int | None = None,
+        on_page_listings: Callable[[list[BaankNetListingRef], int], None]
+        | None = None,
     ) -> DiscoveryRunResult:
         """Walk listing pages one at a time and emit listing references."""
         crawl_run = self.crawl_run or self._begin_crawl_run()
         started = time.monotonic()
-        current_page = self.page
+        initial_page = self.page if start_page is None else start_page
+        current_page = initial_page
         pages_visited = 0
         all_refs: list[BaankNetListingRef] = []
         raw_properties: list[dict[str, JsonValue]] = []
@@ -212,7 +221,7 @@ class BaankNetScraper(BaseScraper):
                     ref.raw_source for ref in admitted if ref.raw_source
                 )
                 if on_page_listings is not None:
-                    on_page_listings(admitted)
+                    on_page_listings(admitted, current_page)
 
                 if page_result.continuation_exhausted:
                     stop_reason = "source_termination"
@@ -237,6 +246,7 @@ class BaankNetScraper(BaseScraper):
                 stop_reason=stop_reason,
                 duration_seconds=_elapsed_seconds(started),
                 crawl_run=crawl_run,
+                start_page=initial_page,
             )
             self.last_discovery = result
             self.logger.info(
@@ -259,6 +269,7 @@ class BaankNetScraper(BaseScraper):
                 duration_seconds=_elapsed_seconds(started),
                 error=str(exc),
                 crawl_run=crawl_run,
+                start_page=initial_page,
             )
             self.last_discovery = failed
             self.save_discovery_summary(failed)
@@ -267,13 +278,20 @@ class BaankNetScraper(BaseScraper):
     def scrape(self) -> list[AuctionSubmission]:
         started = time.monotonic()
         auctions: list[AuctionSubmission] = []
-        client_run_id = str(uuid.uuid4())
+        checkpoint_store = self._create_checkpoint_store()
+        client_run_id, start_page, starting_sequence = self._resolve_run_identity(
+            checkpoint_store
+        )
         observed_at = datetime.now(timezone.utc)
-        batch_buffer = self._create_batch_buffer(client_run_id)
+        batch_buffer = self._create_batch_buffer(
+            client_run_id,
+            starting_sequence=starting_sequence,
+        )
         batch_sink = self._create_batch_sink(client_run_id)
         scrape_error: ScrapeError | None = None
+        run_aborted = False
 
-        def on_page_listings(refs: list[BaankNetListingRef]) -> None:
+        def on_page_listings(refs: list[BaankNetListingRef], page: int) -> None:
             page_auctions = self._map_listing_refs(refs)
             auctions.extend(page_auctions)
             self._emit_auctions_to_batches(
@@ -282,31 +300,141 @@ class BaankNetScraper(BaseScraper):
                 batch_sink=batch_sink,
                 observed_at=observed_at,
             )
+            self._advance_checkpoint_after_page(
+                checkpoint_store,
+                client_run_id=client_run_id,
+                completed_page=page,
+                batch_buffer=batch_buffer,
+            )
 
         self._begin_crawl_run()
         try:
             try:
-                self.discover(on_page_listings=on_page_listings)
+                self.discover(
+                    start_page=start_page,
+                    on_page_listings=on_page_listings,
+                )
             except ScrapeError as exc:
                 scrape_error = exc
                 raise
             return auctions
+        except (KeyboardInterrupt, SystemExit):
+            run_aborted = True
+            raise
         finally:
             self._finalize_batch_handoff(
                 batch_buffer,
                 batch_sink,
                 scrape_error=scrape_error,
+                run_aborted=run_aborted,
             )
+            if scrape_error is None and not run_aborted:
+                checkpoint_store.finalize(client_run_id)
+                self.last_checkpoint = None
             if self.last_discovery is not None:
                 self.last_discovery.duration_seconds = _elapsed_seconds(started)
                 self.save_discovery_summary(self.last_discovery)
 
-    def _create_batch_buffer(self, client_run_id: str) -> BatchBuffer:
+    def _create_checkpoint_store(self) -> CheckpointStore:
+        if self._checkpoint_store_factory is not None:
+            return self._checkpoint_store_factory()
+        return LocalFileCheckpointStore(
+            Path(self.settings.ingestion_checkpoint_dir),
+        )
+
+    def _resolve_run_identity(
+        self,
+        checkpoint_store: CheckpointStore,
+    ) -> tuple[str, int, int]:
+        scope = self._batch_crawl_scope()
+        resume_id = self.settings.ingestion_resume_client_run_id
+        if resume_id:
+            try:
+                checkpoint = checkpoint_store.load(resume_id)
+            except CheckpointError as exc:
+                raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
+            if checkpoint is None:
+                raise ScrapeError(
+                    f"Cannot resume crawl run: no checkpoint for clientRunId={resume_id!r}"
+                )
+            try:
+                checkpoint.validate_for_resume(
+                    expected_source_name=SOURCE_LISTING_PREFIX,
+                    expected_scope=scope,
+                    expected_contract_version=CONTRACT_VERSION,
+                )
+            except CheckpointError as exc:
+                raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
+            self.last_checkpoint = checkpoint
+            self.logger.info(
+                "Resuming BaankNet crawl run %s from page %s (last batch sequence %s)",
+                checkpoint.client_run_id,
+                checkpoint.next_page,
+                checkpoint.last_accepted_batch_sequence,
+            )
+            return (
+                checkpoint.client_run_id,
+                checkpoint.next_page,
+                checkpoint.last_accepted_batch_sequence + 1,
+            )
+
+        client_run_id = str(uuid.uuid4())
+        initial = CrawlCheckpoint.new_run(
+            client_run_id=client_run_id,
+            source_name=SOURCE_LISTING_PREFIX,
+            crawl_scope=scope,
+            start_page=self.page,
+            contract_version=CONTRACT_VERSION,
+        )
+        checkpoint_store.save(initial)
+        self.last_checkpoint = initial
+        self.logger.info(
+            "Started BaankNet crawl run %s at page %s",
+            client_run_id,
+            self.page,
+        )
+        return client_run_id, self.page, 1
+
+    def _advance_checkpoint_after_page(
+        self,
+        checkpoint_store: CheckpointStore,
+        *,
+        client_run_id: str,
+        completed_page: int,
+        batch_buffer: BatchBuffer,
+    ) -> None:
+        current = self.last_checkpoint
+        if current is None or current.client_run_id != client_run_id:
+            raise ScrapeError(
+                f"Missing checkpoint state while advancing crawl run {client_run_id!r}"
+            )
+        updated = current.after_page_accepted(
+            completed_page=completed_page,
+            last_accepted_batch_sequence=batch_buffer.last_sequence,
+        )
+        checkpoint_store.save(updated)
+        self.last_checkpoint = updated
+        self.logger.info(
+            "Checkpoint advanced for run %s: completed page %s, next page %s, "
+            "last batch sequence %s",
+            client_run_id,
+            completed_page,
+            updated.next_page,
+            updated.last_accepted_batch_sequence,
+        )
+
+    def _create_batch_buffer(
+        self,
+        client_run_id: str,
+        *,
+        starting_sequence: int = 1,
+    ) -> BatchBuffer:
         return BatchBuffer(
             self.settings.get_batch_size(self.scraper_name),
             client_run_id=client_run_id,
             source_name=SOURCE_LISTING_PREFIX,
             scope=self._batch_crawl_scope(),
+            starting_sequence=starting_sequence,
         )
 
     def _create_batch_sink(self, client_run_id: str) -> BatchSink:
@@ -323,6 +451,7 @@ class BaankNetScraper(BaseScraper):
         batch_sink: BatchSink,
         *,
         scrape_error: ScrapeError | None,
+        run_aborted: bool = False,
     ) -> None:
         for batch, meta in batch_buffer.flush():
             batch_sink.accept_batch(batch, meta=meta)
@@ -330,6 +459,9 @@ class BaankNetScraper(BaseScraper):
         if scrape_error is not None:
             run_state = "failed"
             error = str(scrape_error)
+        elif run_aborted:
+            run_state = "aborted"
+            error = None
         else:
             run_state = self._batch_run_state()
             error = None
@@ -442,6 +574,7 @@ class BaankNetScraper(BaseScraper):
         duration_seconds: float,
         error: str | None = None,
         crawl_run: CrawlRunState | None = None,
+        start_page: int | None = None,
     ) -> DiscoveryRunResult:
         run = crawl_run or self.crawl_run
         return DiscoveryRunResult(
@@ -453,7 +586,7 @@ class BaankNetScraper(BaseScraper):
             },
             page_size=self.limit,
             page_limit=self.page_limit,
-            start_page=self.page,
+            start_page=self.page if start_page is None else start_page,
             pages_visited=pages_visited,
             listing_refs=listing_refs,
             run_state=run_state,
