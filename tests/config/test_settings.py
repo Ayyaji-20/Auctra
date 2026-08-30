@@ -6,19 +6,6 @@ import pytest
 from config.settings import Settings
 
 
-@pytest.fixture(autouse=True)
-def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
-    for key in list(os.environ):
-        upper = key.upper()
-        if upper.endswith("_API_KEY") or upper.endswith("_REQUESTS_PER_SECOND"):
-            if upper != "SCRAPER_REQUESTS_PER_SECOND":
-                monkeypatch.delenv(key, raising=False)
-        if upper.startswith("BAANK_NET_"):
-            monkeypatch.delenv(key, raising=False)
-        if upper.startswith("INGESTION_"):
-            monkeypatch.delenv(key, raising=False)
-
-
 def test_get_api_key_from_constructor_kwargs():
     settings = Settings(bank_a_api_key="from-kwargs", _env_file=None)
     assert settings.get_api_key("bank_a") == "from-kwargs"
