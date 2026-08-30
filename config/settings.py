@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     ingestion_run_mode: Literal["INVENTORY", "TARGETED", "DEVELOPMENT"] = "TARGETED"
     scraper_version: str = "dev"
 
+    # Batch handoff retries (issue #13). Transport retries remain in HTTP_RETRIES.
+    ingestion_handoff_max_attempts: int = 5
+    ingestion_handoff_base_delay_seconds: float = 1.0
+    ingestion_handoff_max_delay_seconds: float = 30.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -96,6 +101,23 @@ class Settings(BaseSettings):
     def ingestion_batch_size_must_be_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("ingestion_batch_size must be greater than 0")
+        return value
+
+    @field_validator("ingestion_handoff_max_attempts")
+    @classmethod
+    def ingestion_handoff_max_attempts_must_be_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("ingestion_handoff_max_attempts must be greater than 0")
+        return value
+
+    @field_validator(
+        "ingestion_handoff_base_delay_seconds",
+        "ingestion_handoff_max_delay_seconds",
+    )
+    @classmethod
+    def ingestion_handoff_delay_must_be_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("ingestion handoff delay must be greater than 0")
         return value
 
     @field_validator("ingestion_resume_client_run_id", mode="before")

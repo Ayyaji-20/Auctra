@@ -120,6 +120,37 @@ class HttpBatchSink:
                 ", ".join(result.invalid_record_keys),
             )
 
+    def fail_run(
+        self,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> None:
+        self._service.fail_run(
+            self.crawl_run_id,
+            request,
+            idempotency_key=idempotency_key,
+        )
+
+    def complete_run(
+        self,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> None:
+        result = self._service.complete_run(
+            self.crawl_run_id,
+            request,
+            idempotency_key=idempotency_key,
+        )
+        self._logger.info(
+            "Crawl run completed crawlRunId=%s status=%s lastSequence=%d isComplete=%s",
+            result.crawl_run_id,
+            result.status,
+            result.last_accepted_sequence,
+            result.is_complete,
+        )
+
     def write_run_summary(self, summary: BatchRunSummary) -> None:
         self._logger.info(
             "Run summary clientRunId=%s crawlRunId=%s batches=%d submitted=%d state=%s%s",

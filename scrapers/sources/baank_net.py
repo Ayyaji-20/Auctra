@@ -8,10 +8,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from config.settings import Settings
-from ingestion.v1.batching import BatchBuffer, BatchRunSummary
+from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.serializer import serialize_record
 from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
@@ -20,8 +20,11 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
+from ingestion.v1.envelope import build_complete_request
+from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
+from scrapers.sinks.http_batch import HttpBatchSink
 from services.auctra_api import AuctraApiError
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
@@ -137,6 +140,7 @@ class BaankNetScraper(BaseScraper):
         self.last_batch_run: BatchRunSummary | None = None
         self.last_checkpoint: CrawlCheckpoint | None = None
         self.last_crawl_run_id: str | None = None
+        self.last_handoff_failure: HandoffFailure | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
@@ -296,6 +300,7 @@ class BaankNetScraper(BaseScraper):
         batch_sink = self._create_batch_sink(identity)
         self._bind_server_crawl_run(checkpoint_store, batch_sink)
         batch_buffer = self._create_batch_buffer(identity, batch_sink=batch_sink)
+        handoff = self._create_handoff_coordinator()
         client_run_id = identity.client_run_id
         scrape_error: ScrapeError | None = None
         run_aborted = False
@@ -307,7 +312,9 @@ class BaankNetScraper(BaseScraper):
                 page_auctions,
                 batch_buffer=batch_buffer,
                 batch_sink=batch_sink,
+                handoff=handoff,
                 observed_at=observed_at,
+                page=page,
             )
             self._advance_checkpoint_after_page(
                 checkpoint_store,
@@ -325,6 +332,8 @@ class BaankNetScraper(BaseScraper):
                 )
             except ScrapeError as exc:
                 scrape_error = exc
+                if isinstance(exc, HandoffError):
+                    self.last_handoff_failure = exc.failure
                 raise
             return auctions
         except (KeyboardInterrupt, SystemExit):
@@ -334,6 +343,7 @@ class BaankNetScraper(BaseScraper):
             self._finalize_batch_handoff(
                 batch_buffer,
                 batch_sink,
+                handoff=handoff,
                 scrape_error=scrape_error,
                 run_aborted=run_aborted,
             )
@@ -518,16 +528,38 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store.save(updated)
         self.last_checkpoint = updated
 
+    def _create_handoff_coordinator(self) -> PageHandoffCoordinator:
+        return PageHandoffCoordinator(
+            HandoffConfig(
+                max_attempts=self.settings.ingestion_handoff_max_attempts,
+                base_delay_seconds=self.settings.ingestion_handoff_base_delay_seconds,
+                max_delay_seconds=self.settings.ingestion_handoff_max_delay_seconds,
+            ),
+            logger=self.logger,
+        )
+
     def _finalize_batch_handoff(
         self,
         batch_buffer: BatchBuffer,
         batch_sink: BatchSink,
         *,
+        handoff: PageHandoffCoordinator,
         scrape_error: ScrapeError | None,
         run_aborted: bool = False,
     ) -> None:
-        for batch, meta in batch_buffer.flush():
-            batch_sink.accept_batch(batch, meta=meta)
+        # After a mid-page handoff failure, a partial tail may remain in the buffer.
+        # Do not flush/submit it here — that would skip the failed sequence and
+        # create a gap on the server (e.g. seq 1 accepted, seq 2 failed, seq 3 sent).
+        if not isinstance(scrape_error, HandoffError):
+            trailing = batch_buffer.flush()
+            if trailing:
+                handoff.submit_page_batches(
+                    batch_sink,
+                    trailing,
+                    buffer=batch_buffer,
+                    page=None,
+                    crawl_run_id=self.last_crawl_run_id,
+                )
 
         if scrape_error is not None:
             run_state = "failed"
@@ -544,7 +576,38 @@ class BaankNetScraper(BaseScraper):
             run_state=run_state,
             error=error,
         )
+        if (
+            scrape_error is None
+            and not run_aborted
+            and isinstance(batch_sink, HttpBatchSink)
+        ):
+            self._report_run_complete(batch_sink, self.last_batch_run)
         batch_sink.write_run_summary(self.last_batch_run)
+
+    def _report_run_complete(
+        self,
+        sink: HttpBatchSink,
+        summary: BatchRunSummary,
+    ) -> None:
+        discovery = self.last_discovery
+        try:
+            sink.complete_run(
+                build_complete_request(
+                    ended_at=datetime.now(timezone.utc).replace(microsecond=0),
+                    last_sequence=summary.last_sequence,
+                    discovered_count=len(discovery.listing_refs) if discovery else 0,
+                    submitted_record_count=summary.submitted_record_count,
+                    locally_rejected_count=summary.locally_rejected_count,
+                    is_complete=discovery.is_complete if discovery else True,
+                ),
+                idempotency_key=f"{summary.client_run_id}:complete",
+            )
+        except Exception:
+            self.logger.warning(
+                "Could not report crawl completion for clientRunId=%s",
+                summary.client_run_id,
+                exc_info=True,
+            )
 
     def _batch_run_state(self) -> str:
         discovery = self.last_discovery
@@ -584,16 +647,29 @@ class BaankNetScraper(BaseScraper):
         *,
         batch_buffer: BatchBuffer,
         batch_sink: BatchSink,
+        handoff: PageHandoffCoordinator,
         observed_at: datetime,
+        page: int,
     ) -> None:
+        pending: list[tuple[dict[str, Any], BatchMeta]] = []
         for auction in sorted(auctions, key=lambda item: item.external_id):
             wire = serialize_record(
                 auction,
                 observed_at=observed_at,
                 image_ids=auction.image_document_ids(),
             )
-            for batch, meta in batch_buffer.add(wire):
-                batch_sink.accept_batch(batch, meta=meta)
+            pending.extend(batch_buffer.add(wire))
+
+        if not pending:
+            return
+
+        handoff.submit_page_batches(
+            batch_sink,
+            pending,
+            buffer=batch_buffer,
+            page=page,
+            crawl_run_id=self.last_crawl_run_id,
+        )
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         # Single-page path used by fixture/parser tests.

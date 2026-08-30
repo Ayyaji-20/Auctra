@@ -11,6 +11,7 @@ import pytest
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
+from ingestion.v1.envelope import build_complete_request
 from ingestion.v1.serializer import serialize_record
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -155,6 +156,49 @@ def test_run_summary_is_logged_without_leaking_credentials(mock_urlopen, caplog)
     assert CRAWL_RUN_ID in logged
     assert CREDENTIAL not in logged
     assert sink.server_last_accepted_sequence == 4
+
+
+@patch("utils.http_client.urlopen")
+def test_complete_run_posts_to_server(mock_urlopen):
+    mock_urlopen.side_effect = [
+        json_response(201, success_envelope(_run_start_data())),
+        json_response(
+            200,
+            success_envelope(
+                {
+                    "crawlRunId": CRAWL_RUN_ID,
+                    "clientRunId": CLIENT_RUN_ID,
+                    "contractVersion": "1.0",
+                    "mode": "TARGETED",
+                    "status": "COMPLETED",
+                    "isComplete": False,
+                    "lastAcceptedSequence": 2,
+                    "receivedCount": 2,
+                    "validCount": 2,
+                    "invalidCount": 0,
+                }
+            ),
+        ),
+    ]
+    sink = HttpBatchSink.start_run(
+        _api_config(), _run_start_request(), idempotency_key=CLIENT_RUN_ID
+    )
+
+    sink.complete_run(
+        build_complete_request(
+            ended_at=STARTED_AT,
+            last_sequence=2,
+            discovered_count=2,
+            submitted_record_count=2,
+            locally_rejected_count=0,
+            is_complete=False,
+        ),
+        idempotency_key=f"{CLIENT_RUN_ID}:complete",
+    )
+
+    request = mock_urlopen.call_args_list[-1][0][0]
+    assert request.full_url.endswith(f"/runs/{CRAWL_RUN_ID}/complete")
+    assert request.get_header("Idempotency-key") == f"{CLIENT_RUN_ID}:complete"
 
 
 @patch("utils.http_client.urlopen")

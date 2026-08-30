@@ -68,7 +68,8 @@ class BatchBuffer:
         if starting_sequence <= 0:
             raise ValueError("starting_sequence must be greater than 0")
         self._records: list[dict[str, Any]] = []
-        self._next_sequence = starting_sequence
+        self._next_commit_sequence = starting_sequence
+        self._next_assign_sequence = starting_sequence
         self._submitted_record_count = 0
         self._batch_count = 0
         self._batch_sequences: list[int] = []
@@ -83,7 +84,7 @@ class BatchBuffer:
 
     @property
     def last_sequence(self) -> int:
-        return self._next_sequence - 1
+        return self._next_commit_sequence - 1
 
     def add(self, wire_record: dict[str, Any]) -> list[tuple[dict[str, Any], BatchMeta]]:
         record_key = wire_record.get("recordKey")
@@ -95,13 +96,25 @@ class BatchBuffer:
 
         self._records.append(wire_record)
         if len(self._records) >= self._batch_size:
-            return [self._flush_current()]
+            return [self._prepare_batch()]
         return []
 
     def flush(self) -> list[tuple[dict[str, Any], BatchMeta]]:
         if not self._records:
             return []
-        return [self._flush_current()]
+        return [self._prepare_batch()]
+
+    def commit_accepted(self, meta: BatchMeta) -> None:
+        """Record durable acceptance; sequence counters advance only after this."""
+        if meta.sequence != self._next_commit_sequence:
+            raise ValueError(
+                f"Cannot commit batch sequence {meta.sequence}; "
+                f"next expected sequence is {self._next_commit_sequence}"
+            )
+        self._next_commit_sequence += 1
+        self._batch_count += 1
+        self._submitted_record_count += meta.record_count
+        self._batch_sequences.append(meta.sequence)
 
     def run_summary(
         self,
@@ -123,8 +136,9 @@ class BatchBuffer:
             error=error,
         )
 
-    def _flush_current(self) -> tuple[dict[str, Any], BatchMeta]:
-        sequence = self._next_sequence
+    def _prepare_batch(self) -> tuple[dict[str, Any], BatchMeta]:
+        sequence = self._next_assign_sequence
+        self._next_assign_sequence += 1
         batch_id = _batch_id(self._client_run_id, sequence)
         records = self._records
         batch = build_batch_request(batch_id=batch_id, sequence=sequence, records=records)
@@ -146,8 +160,4 @@ class BatchBuffer:
             batch_id=batch_id,
         )
         self._records = []
-        self._next_sequence += 1
-        self._batch_count += 1
-        self._submitted_record_count += meta.record_count
-        self._batch_sequences.append(sequence)
         return batch, meta

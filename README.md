@@ -15,6 +15,7 @@ auctra-scrapers/
 │   │   ├── base_scraper.py
 │   │   └── exceptions.py   # ScrapeError
 │   ├── sinks/              # Batch output sinks (local JSON, ingestion API, factory)
+│   ├── handoff/            # Recoverable batch submission with retries (#13)
 │   └── sources/            # Concrete scrapers (e.g. baank_net.py)
 ├── services/               # Outbound API clients
 │   └── auctra_api/         # Auctra API: auth, transport, ingestion service
@@ -35,6 +36,7 @@ auctra-scrapers/
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
 | `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
+| `scrapers/handoff/` | Page-level batch handoff with bounded retries and checkpoint gating (#13) |
 | `scrapers/sinks/` | Batch handoff targets and the `INGESTION_SINK` factory |
 | `services/auctra_api/` | Auctra API client: credentials, transport, ingestion endpoints |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
@@ -225,7 +227,7 @@ INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py main.py
 
 ## Crawl checkpoints and resume (issue #10)
 
-During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are locally accepted. Checkpoints survive process crashes; on success the checkpoint file is removed so the next run starts fresh. **Ctrl+C / kill** leaves the checkpoint in place with `runState: aborted` in the batch run summary so you can resume with the same `clientRunId`.
+During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are durably accepted. Checkpoints survive process crashes; on success the checkpoint file is removed so the next run starts fresh. **Ctrl+C / kill** leaves the checkpoint in place with `runState: aborted` in the batch run summary so you can resume with the same `clientRunId`.
 
 ### Checkpoint layout
 
@@ -263,6 +265,7 @@ With `INGESTION_SINK=http`, each `scrape()`:
 1. Starts a crawl run (`POST /api/v1/ingestion/runs`), keyed by `clientRunId`, and stores the returned `crawlRunId` on the checkpoint.
 2. Submits each bounded batch (`POST /api/v1/ingestion/runs/{crawlRunId}/batches`) with `Idempotency-Key: {clientRunId}:{sequence}`.
 3. Advances the checkpoint only after every batch for that page is accepted by the API.
+4. On normal crawl end, reports run completion (`POST .../complete`) with discovery counts and `isComplete` (#13).
 
 Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `maxBatchRecords`. Requests are validated against the pinned request schemas before they are sent, and responses against the pinned response schemas before they are trusted.
 
@@ -288,7 +291,27 @@ Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are sh
 
 Failures raise typed errors from `services.auctra_api` (`ApiEnvelopeError` with `code`/`retryable`/`requestId`, `ApiTransportError`, `ApiResponseError`, `ApiContractError`). If the run cannot be opened, the crawl fails with `ScrapeError` and the checkpoint is preserved for resume.
 
-Run completion (`complete` / `fail`) exists on the client but is not wired into the crawl yet — that lands with issue #13.
+## Recoverable batch handoff (issue #13)
+
+Between the batch buffer and sink, `PageHandoffCoordinator` submits each page's batches with **bounded retries** and **durable-acceptance gating**:
+
+- Retries use the **same idempotency key** (`{clientRunId}:{sequence}`) so replay is safe after transient failures.
+- The checkpoint advances only after **every** batch for the page is accepted (local or HTTP sink).
+- Retryable transport/API errors (408, 425, 429, 5xx) use exponential backoff with jitter; permanent errors (401, validation, idempotency conflict) fail immediately.
+- On permanent HTTP handoff failure, the scraper reports `fail_run` to the API when using `INGESTION_SINK=http`.
+- Exhaustion raises `HandoffError` with structured context (`clientRunId`, `page`, `batchId`, `sequence`, `attempt`) — no secrets in logs.
+
+Handoff retries are separate from low-level `HTTP_RETRIES` on the transport; both can apply (transport retries first, then handoff retries the same batch).
+
+### Handoff configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGESTION_HANDOFF_MAX_ATTEMPTS` | `5` | Max submit attempts per batch (includes the first try) |
+| `INGESTION_HANDOFF_BASE_DELAY_SECONDS` | `1.0` | Initial backoff delay between handoff retries |
+| `INGESTION_HANDOFF_MAX_DELAY_SECONDS` | `30.0` | Cap on backoff delay |
+
+Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` for `BAANK_NET_PAGE_LIMIT` runs). Terminal handoff failures use `fail_run`.
 
 ## Architecture
 

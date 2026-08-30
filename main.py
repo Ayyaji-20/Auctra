@@ -4,6 +4,7 @@ import sys
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
+from scrapers.handoff import HandoffError
 from scrapers.sources.baank_net import BaankNetScraper
 from utils.logger import get_logger
 
@@ -49,6 +50,22 @@ def main() -> None:
             )
             if batch_run.error:
                 logger.warning("Batch handoff error: %s", batch_run.error)
+    except HandoffError as exc:
+        failure = exc.failure
+        logger.error(
+            "Batch handoff failed: clientRunId=%s crawlRunId=%s page=%s "
+            "batchId=%s sequence=%s attempts=%s/%s code=%s requestId=%s",
+            failure.client_run_id,
+            failure.crawl_run_id or "local",
+            failure.page,
+            failure.batch_id,
+            failure.sequence,
+            failure.attempt,
+            failure.max_attempts,
+            failure.error_code,
+            failure.request_id or "-",
+        )
+        sys.exit(1)
     except ScrapeError:
         logger.exception("BaankNet scrape failed")
         sys.exit(1)

@@ -81,6 +81,23 @@ def _batch_envelope(sequence: int) -> bytes:
     )
 
 
+def _complete_envelope(*, is_complete: bool = False) -> bytes:
+    return success_envelope(
+        {
+            "crawlRunId": CRAWL_RUN_ID,
+            "clientRunId": "ignored-by-test",
+            "contractVersion": "1.0",
+            "mode": "TARGETED",
+            "status": "COMPLETED",
+            "isComplete": is_complete,
+            "lastAcceptedSequence": 2,
+            "receivedCount": 2,
+            "validCount": 2,
+            "invalidCount": 0,
+        }
+    )
+
+
 def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
     settings = _http_settings(tmp_path)
     scraper = BaankNetScraper(settings)
@@ -101,6 +118,8 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
             return json_response(201, _run_start_envelope(request))
         if url.endswith("/batches"):
             return json_response(201, _batch_envelope(next(sequence)))
+        if url.endswith("/complete"):
+            return json_response(200, _complete_envelope(is_complete=False))
         raise AssertionError(f"unexpected request url: {url}")
 
     with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
@@ -108,9 +127,12 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
 
     ingestion_calls = [call for call in calls if BASE_URL in call]
     assert ingestion_calls[0] == f"POST {BASE_URL}/api/v1/ingestion/runs"
-    assert ingestion_calls[1:] == [
+    assert ingestion_calls[1:3] == [
         f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/batches"
     ] * 2
+    assert ingestion_calls[3] == (
+        f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/complete"
+    )
     assert scraper.last_crawl_run_id == CRAWL_RUN_ID
     # Success finalizes the checkpoint, so nothing is left to resume.
     assert scraper.last_batch_run is not None
@@ -188,3 +210,31 @@ def test_missing_credential_reports_env_var(tmp_path):
 
     with pytest.raises(ScrapeError, match="BAANK_NET_SCRAPER_CREDENTIAL"):
         scraper.scrape()
+
+
+def test_batch_handoff_failure_does_not_complete_run(tmp_path):
+    settings = _http_settings(
+        tmp_path,
+        ingestion_handoff_max_attempts=1,
+        ingestion_handoff_base_delay_seconds=0.001,
+        ingestion_handoff_max_delay_seconds=0.001,
+    )
+    scraper = BaankNetScraper(settings)
+    scraper.output_file = str(tmp_path / "discovery.json")
+    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
+
+    def urlopen_side_effect(request, *_args, **_kwargs):
+        url = request.full_url
+        if "baanknet.com" in url:
+            return json_response(200, page1)
+        if url.endswith("/runs"):
+            return json_response(201, _run_start_envelope(request))
+        if url.endswith("/batches"):
+            raise http_error(503, error_body("DEPENDENCY_UNAVAILABLE", "down", retryable=True))
+        if url.endswith("/complete"):
+            raise AssertionError("complete_run must not be called after handoff failure")
+        raise AssertionError(f"unexpected request url: {url}")
+
+    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
+        with pytest.raises(ScrapeError):
+            scraper.run()

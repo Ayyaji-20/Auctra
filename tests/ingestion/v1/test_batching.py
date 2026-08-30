@@ -46,6 +46,11 @@ def _buffer(batch_size: int) -> BatchBuffer:
     )
 
 
+def _commit(buffer: BatchBuffer, batches: list[tuple[dict, object]]) -> None:
+    for _, meta in batches:
+        buffer.commit_accepted(meta)
+
+
 def test_zero_records_emits_no_batches():
     buffer = _buffer(10)
     assert buffer.flush() == []
@@ -66,6 +71,11 @@ def test_partial_batch_flushes_remaining_records():
     assert meta.record_count == 1
     assert len(batch["records"]) == 1
     assert batch["batchId"] == f"{CLIENT_RUN_ID}:0001"
+    _commit(buffer, flushed)
+    summary = buffer.run_summary()
+    assert summary.batch_count == 1
+    assert summary.submitted_record_count == 1
+    assert summary.last_sequence == 1
 
 
 def test_exact_size_batch_flushes_once_on_fill():
@@ -76,6 +86,7 @@ def test_exact_size_batch_flushes_once_on_fill():
     batch, meta = flushed[0]
     assert meta.record_count == 2
     assert meta.sequence == 1
+    _commit(buffer, flushed)
     assert buffer.flush() == []
 
 
@@ -86,6 +97,7 @@ def test_multi_batch_sequences_are_monotonic():
         batches.extend(buffer.add(_wire_record_variant(index)))
     batches.extend(buffer.flush())
 
+    _commit(buffer, batches)
     assert len(batches) == 3
     assert [meta.sequence for _, meta in batches] == [1, 2, 3]
     assert [meta.record_count for _, meta in batches] == [2, 2, 1]
@@ -120,6 +132,16 @@ def test_flushed_batch_validates_against_schema(batch_request_schema):
     assert len(flushed) == 1
     batch, _ = flushed[0]
     validate_against_schema(batch, batch_request_schema)
+
+
+def test_uncommitted_batch_does_not_advance_sequence():
+    buffer = _buffer(1)
+    flushed = buffer.add(_wire_record())
+    assert len(flushed) == 1
+    assert buffer.last_sequence == 0
+    assert buffer.run_summary().batch_count == 0
+    _commit(buffer, flushed)
+    assert buffer.last_sequence == 1
 
 
 def test_duplicate_record_key_in_buffer_raises():
