@@ -19,6 +19,7 @@ _SENSITIVE_QUERY_KEYS = frozenset(
     }
 )
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)\S+")
+_SCRAPER_CREDENTIAL_RE = re.compile(r"\bak_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -55,4 +56,5 @@ def redact_url(url: str) -> str:
 
 
 def redact_secrets(text: str) -> str:
-    return _BEARER_RE.sub(r"\1REDACTED", text)
+    redacted = _BEARER_RE.sub(r"\1REDACTED", text)
+    return _SCRAPER_CREDENTIAL_RE.sub("ak_REDACTED.REDACTED", redacted)

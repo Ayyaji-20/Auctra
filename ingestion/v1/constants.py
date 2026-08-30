@@ -8,7 +8,7 @@ V1_LIMITS = {
 }
 
 PINNED_MANIFEST_CHECKSUM = (
-    "e7978cc88630c9632b2046ee8ae2ba84f8bad3a782255d47ec1abafa99fb0539"
+    "da447dc54381eaf399562a1a0677756419ed87b106a4d215c1da94c0c6c51c50"
 )
 
 # API v1 wire enums are coarse; LAND_PLOT has no dedicated value → OTHER.

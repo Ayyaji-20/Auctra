@@ -33,7 +33,11 @@ def main() -> None:
             )
         batch_run = scraper.last_batch_run
         if batch_run is not None:
-            logger.info("clientRunId=%s", batch_run.client_run_id)
+            logger.info(
+                "clientRunId=%s crawlRunId=%s",
+                batch_run.client_run_id,
+                scraper.last_crawl_run_id or "local",
+            )
             logger.info(
                 "Batches: %d files (%d records, lastSequence=%d, runState=%s) -> %s/%s",
                 batch_run.batch_count,

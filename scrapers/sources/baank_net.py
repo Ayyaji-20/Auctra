@@ -20,8 +20,9 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
-from scrapers.sinks.base import BatchSink
-from scrapers.sinks.local_json import LocalJsonBatchSink
+from scrapers.sinks.base import BatchSink, ServerBoundSink
+from scrapers.sinks.factory import RunStartSpec, create_batch_sink
+from services.auctra_api import AuctraApiError
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
 
@@ -55,6 +56,16 @@ _PHOTO_FILE_ID_RE = re.compile(
 )
 
 RunState = Literal["complete", "limited", "failed"]
+
+
+@dataclass(frozen=True)
+class CrawlRunIdentity:
+    """Resolved identity for a new or resumed crawl run."""
+
+    client_run_id: str
+    start_page: int
+    starting_batch_sequence: int
+    run_started_at: datetime
 
 
 @dataclass
@@ -125,6 +136,7 @@ class BaankNetScraper(BaseScraper):
         self.last_discovery: DiscoveryRunResult | None = None
         self.last_batch_run: BatchRunSummary | None = None
         self.last_checkpoint: CrawlCheckpoint | None = None
+        self.last_crawl_run_id: str | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
@@ -279,15 +291,12 @@ class BaankNetScraper(BaseScraper):
         started = time.monotonic()
         auctions: list[AuctionSubmission] = []
         checkpoint_store = self._create_checkpoint_store()
-        client_run_id, start_page, starting_sequence = self._resolve_run_identity(
-            checkpoint_store
-        )
+        identity = self._resolve_run_identity(checkpoint_store)
         observed_at = datetime.now(timezone.utc)
-        batch_buffer = self._create_batch_buffer(
-            client_run_id,
-            starting_sequence=starting_sequence,
-        )
-        batch_sink = self._create_batch_sink(client_run_id)
+        batch_sink = self._create_batch_sink(identity)
+        self._bind_server_crawl_run(checkpoint_store, batch_sink)
+        batch_buffer = self._create_batch_buffer(identity, batch_sink=batch_sink)
+        client_run_id = identity.client_run_id
         scrape_error: ScrapeError | None = None
         run_aborted = False
 
@@ -311,7 +320,7 @@ class BaankNetScraper(BaseScraper):
         try:
             try:
                 self.discover(
-                    start_page=start_page,
+                    start_page=identity.start_page,
                     on_page_listings=on_page_listings,
                 )
             except ScrapeError as exc:
@@ -345,7 +354,7 @@ class BaankNetScraper(BaseScraper):
     def _resolve_run_identity(
         self,
         checkpoint_store: CheckpointStore,
-    ) -> tuple[str, int, int]:
+    ) -> CrawlRunIdentity:
         scope = self._batch_crawl_scope()
         resume_id = self.settings.ingestion_resume_client_run_id
         if resume_id:
@@ -366,16 +375,18 @@ class BaankNetScraper(BaseScraper):
             except CheckpointError as exc:
                 raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
             self.last_checkpoint = checkpoint
+            self.last_crawl_run_id = checkpoint.crawl_run_id
             self.logger.info(
                 "Resuming BaankNet crawl run %s from page %s (last batch sequence %s)",
                 checkpoint.client_run_id,
                 checkpoint.next_page,
                 checkpoint.last_accepted_batch_sequence,
             )
-            return (
-                checkpoint.client_run_id,
-                checkpoint.next_page,
-                checkpoint.last_accepted_batch_sequence + 1,
+            return CrawlRunIdentity(
+                client_run_id=checkpoint.client_run_id,
+                start_page=checkpoint.next_page,
+                starting_batch_sequence=checkpoint.last_accepted_batch_sequence + 1,
+                run_started_at=checkpoint.run_started_at_datetime(),
             )
 
         client_run_id = str(uuid.uuid4())
@@ -388,12 +399,18 @@ class BaankNetScraper(BaseScraper):
         )
         checkpoint_store.save(initial)
         self.last_checkpoint = initial
+        self.last_crawl_run_id = None
         self.logger.info(
             "Started BaankNet crawl run %s at page %s",
             client_run_id,
             self.page,
         )
-        return client_run_id, self.page, 1
+        return CrawlRunIdentity(
+            client_run_id=client_run_id,
+            start_page=self.page,
+            starting_batch_sequence=1,
+            run_started_at=initial.run_started_at_datetime(),
+        )
 
     def _advance_checkpoint_after_page(
         self,
@@ -425,25 +442,81 @@ class BaankNetScraper(BaseScraper):
 
     def _create_batch_buffer(
         self,
-        client_run_id: str,
+        identity: CrawlRunIdentity,
         *,
-        starting_sequence: int = 1,
+        batch_sink: BatchSink,
     ) -> BatchBuffer:
         return BatchBuffer(
-            self.settings.get_batch_size(self.scraper_name),
-            client_run_id=client_run_id,
+            self._effective_batch_size(batch_sink),
+            client_run_id=identity.client_run_id,
             source_name=SOURCE_LISTING_PREFIX,
             scope=self._batch_crawl_scope(),
-            starting_sequence=starting_sequence,
+            starting_sequence=identity.starting_batch_sequence,
         )
 
-    def _create_batch_sink(self, client_run_id: str) -> BatchSink:
+    def _effective_batch_size(self, batch_sink: BatchSink) -> int:
+        configured = self.settings.get_batch_size(self.scraper_name)
+        if not isinstance(batch_sink, ServerBoundSink):
+            return configured
+        # Server-advertised limits win when they are stricter than local config.
+        negotiated = min(configured, batch_sink.max_batch_records)
+        if negotiated != configured:
+            self.logger.info(
+                "Batch size reduced from %d to %d by server limits",
+                configured,
+                negotiated,
+            )
+        return negotiated
+
+    def _create_batch_sink(self, identity: CrawlRunIdentity) -> BatchSink:
         if self._batch_sink_factory is not None:
-            return self._batch_sink_factory(client_run_id)
-        return LocalJsonBatchSink(
-            Path(self.settings.ingestion_batch_output_dir),
-            client_run_id=client_run_id,
-        )
+            return self._batch_sink_factory(identity.client_run_id)
+        try:
+            return create_batch_sink(
+                self.settings,
+                client_run_id=identity.client_run_id,
+                scraper_name=self.scraper_name,
+                run_start=RunStartSpec(
+                    mode=self.settings.ingestion_run_mode,
+                    scope=self._run_start_scope(),
+                    started_at=identity.run_started_at,
+                    scraper_version=self.settings.scraper_version,
+                ),
+            )
+        except (AuctraApiError, ValueError) as exc:
+            # Checkpoint is already durable, so the run stays resumable.
+            raise ScrapeError(f"Cannot open ingestion batch sink: {exc}") from exc
+
+    def _bind_server_crawl_run(
+        self,
+        checkpoint_store: CheckpointStore,
+        batch_sink: BatchSink,
+    ) -> None:
+        if not isinstance(batch_sink, ServerBoundSink):
+            return
+
+        crawl_run_id = batch_sink.crawl_run_id
+        self.last_crawl_run_id = crawl_run_id
+        checkpoint = self.last_checkpoint
+        if checkpoint is None:
+            return
+
+        server_sequence = batch_sink.server_last_accepted_sequence
+        if server_sequence != checkpoint.last_accepted_batch_sequence:
+            # Already-accepted batches replay idempotently, so this is informational.
+            self.logger.warning(
+                "Server last accepted sequence %d differs from checkpoint %d for run %s",
+                server_sequence,
+                checkpoint.last_accepted_batch_sequence,
+                checkpoint.client_run_id,
+            )
+
+        if checkpoint.crawl_run_id == crawl_run_id:
+            return
+
+        updated = checkpoint.with_crawl_run_id(crawl_run_id)
+        checkpoint_store.save(updated)
+        self.last_checkpoint = updated
 
     def _finalize_batch_handoff(
         self,
@@ -484,6 +557,7 @@ class BaankNetScraper(BaseScraper):
         return "complete"
 
     def _batch_crawl_scope(self) -> dict[str, JsonValue]:
+        # Local scope: source-specific ids, used for checkpoint resume compatibility.
         return {
             "cityId": self.city_id,
             "cityName": self.city_name,
@@ -493,6 +567,16 @@ class BaankNetScraper(BaseScraper):
             "pageLimit": self.page_limit,
             "startPage": self.page,
         }
+
+    def _run_start_scope(self) -> dict[str, JsonValue]:
+        # Wire scope: human labels the API compares across resumes of the same run.
+        scope: dict[str, JsonValue] = {
+            "city": self.city_name,
+            "bank": self.bank_name,
+        }
+        if self.page_limit is not None:
+            scope["pageLimit"] = self.page_limit
+        return scope
 
     def _emit_auctions_to_batches(
         self,

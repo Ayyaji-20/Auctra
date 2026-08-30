@@ -94,6 +94,62 @@ def test_validate_for_resume_rejects_scope_mismatch():
         )
 
 
+def test_run_started_at_is_carried_across_page_advances():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+        run_started_at="2026-08-30T00:00:00+00:00",
+    )
+    advanced = checkpoint.after_page_accepted(
+        completed_page=1,
+        last_accepted_batch_sequence=2,
+    )
+
+    # A stable run start keeps the API run-start body identical across resumes.
+    assert advanced.run_started_at == checkpoint.run_started_at
+    assert advanced.run_started_at_datetime().year == 2026
+
+
+def test_crawl_run_id_is_recorded_and_survives_round_trip():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    assert checkpoint.crawl_run_id is None
+
+    bound = checkpoint.with_crawl_run_id("00000000-0000-4000-8000-000000000001")
+    restored = CrawlCheckpoint.from_wire(bound.to_wire())
+
+    assert restored.crawl_run_id == "00000000-0000-4000-8000-000000000001"
+    assert restored.run_started_at == checkpoint.run_started_at
+    assert restored == bound
+
+
+def test_from_wire_accepts_checkpoints_written_before_run_start_tracking():
+    legacy = {
+        "clientRunId": "legacy-run",
+        "sourceName": "BAANKNET",
+        "crawlScope": SCOPE,
+        "nextPage": 2,
+        "lastCompletedPage": 1,
+        "lastAcceptedBatchSequence": 2,
+        "contractVersion": CONTRACT_VERSION,
+        "status": "active",
+        "updatedAt": "2026-08-30T00:00:00+00:00",
+    }
+
+    restored = CrawlCheckpoint.from_wire(legacy)
+
+    assert restored.crawl_run_id is None
+    assert restored.run_started_at == legacy["updatedAt"]
+
+
 def test_local_file_checkpoint_store_save_load_finalize(tmp_path):
     store = LocalFileCheckpointStore(tmp_path / "checkpoints")
     checkpoint = CrawlCheckpoint.new_run(

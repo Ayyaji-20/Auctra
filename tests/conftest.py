@@ -19,6 +19,11 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
             monkeypatch.delenv(key, raising=False)
         if upper.startswith("INGESTION_"):
             monkeypatch.delenv(key, raising=False)
+        # Ingestion API config only; AUCTRA_API_CONTRACTS must survive for CI.
+        if upper in {"AUCTRA_API_BASE_URL", "SCRAPER_VERSION"} or upper.endswith(
+            "_SCRAPER_CREDENTIAL"
+        ):
+            monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

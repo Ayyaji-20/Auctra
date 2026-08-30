@@ -53,6 +53,20 @@ def fail_request_schema(contracts_root: Path) -> dict:
     )
 
 
+@pytest.fixture(scope="session")
+def batch_response_schema(contracts_root: Path) -> dict:
+    return json.loads(
+        (contracts_root / "schemas" / "batch.response.json").read_text(encoding="utf-8")
+    )
+
+
+@pytest.fixture(scope="session")
+def run_start_response_schema(contracts_root: Path) -> dict:
+    return json.loads(
+        (contracts_root / "schemas" / "run-start.response.json").read_text(encoding="utf-8")
+    )
+
+
 def validate_against_schema(instance: object, schema: dict) -> None:
     validator = jsonschema.Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(instance), key=lambda err: err.path)

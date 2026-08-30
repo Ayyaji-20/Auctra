@@ -1,0 +1,190 @@
+"""Issue #11: crawl wiring for INGESTION_SINK=http (run start, limits, checkpoint)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from config.settings import Settings
+from scrapers.base.exceptions import ScrapeError
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net import BaankNetScraper
+from tests.services.auctra_api.conftest import (
+    BASE_URL,
+    CREDENTIAL,
+    error_body,
+    http_error,
+    json_response,
+    success_envelope,
+)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
+CRAWL_RUN_ID = "00000000-0000-4000-8000-0000000000ff"
+
+
+def _load_fixture(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def _http_settings(tmp_path, **overrides) -> Settings:
+    defaults = {
+        "scraper_requests_per_second": 100.0,
+        "baank_net_limit": 2,
+        "baank_net_page_limit": 1,
+        "baank_net_fetch_detail": False,
+        "ingestion_batch_size": 1,
+        "ingestion_sink": "http",
+        "auctra_api_base_url": BASE_URL,
+        "baank_net_scraper_credential": CREDENTIAL,
+        "scraper_version": "test-sha",
+        "ingestion_batch_output_dir": str(tmp_path / "batches"),
+        "ingestion_checkpoint_dir": str(tmp_path / "checkpoints"),
+    }
+    return Settings(_env_file=None, **{**defaults, **overrides})
+
+
+def _run_start_envelope(
+    request,
+    *,
+    max_records: int = 100,
+    last_accepted: int = 0,
+) -> bytes:
+    # Mirror the API: the run start response echoes the client run id it was sent.
+    sent = json.loads(request.data.decode("utf-8"))
+    return success_envelope(
+        {
+            "crawlRunId": CRAWL_RUN_ID,
+            "clientRunId": sent["clientRunId"],
+            "contractVersion": "1.0",
+            "status": "STARTED",
+            "lastAcceptedSequence": last_accepted,
+            "limits": {"maxBatchRecords": max_records, "maxBodyBytes": 1048576},
+        }
+    )
+
+
+def _batch_envelope(sequence: int) -> bytes:
+    return success_envelope(
+        {
+            "crawlRunId": CRAWL_RUN_ID,
+            "batchId": f"batch-{sequence}",
+            "sequence": sequence,
+            "status": "ACCEPTED",
+            "recordCount": 1,
+            "validCount": 1,
+            "invalidCount": 0,
+            "results": [],
+        }
+    )
+
+
+def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
+    settings = _http_settings(tmp_path)
+    scraper = BaankNetScraper(settings)
+    scraper.output_file = str(tmp_path / "discovery.json")
+    store = LocalFileCheckpointStore(Path(settings.ingestion_checkpoint_dir))
+
+    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
+    calls: list[str] = []
+    sequence = iter(range(1, 100))
+
+    def urlopen_side_effect(request, *_args, **_kwargs):
+        url = request.full_url
+        calls.append(f"{request.method} {url}")
+        # Listing goes to baanknet.com; ingestion calls go to the API base url.
+        if "baanknet.com" in url:
+            return json_response(200, page1)
+        if url.endswith("/runs"):
+            return json_response(201, _run_start_envelope(request))
+        if url.endswith("/batches"):
+            return json_response(201, _batch_envelope(next(sequence)))
+        raise AssertionError(f"unexpected request url: {url}")
+
+    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
+        scraper.run()
+
+    ingestion_calls = [call for call in calls if BASE_URL in call]
+    assert ingestion_calls[0] == f"POST {BASE_URL}/api/v1/ingestion/runs"
+    assert ingestion_calls[1:] == [
+        f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/batches"
+    ] * 2
+    assert scraper.last_crawl_run_id == CRAWL_RUN_ID
+    # Success finalizes the checkpoint, so nothing is left to resume.
+    assert scraper.last_batch_run is not None
+    assert store.load(scraper.last_batch_run.client_run_id) is None
+
+
+class _FakeServerBoundSink:
+    """Minimal ServerBoundSink used to exercise batch size negotiation."""
+
+    def __init__(self, max_batch_records: int) -> None:
+        self._max_batch_records = max_batch_records
+
+    @property
+    def crawl_run_id(self) -> str:
+        return CRAWL_RUN_ID
+
+    @property
+    def max_batch_records(self) -> int:
+        return self._max_batch_records
+
+    @property
+    def server_last_accepted_sequence(self) -> int:
+        return 0
+
+
+@pytest.mark.parametrize(
+    ("configured", "server_limit", "expected"),
+    [(50, 20, 20), (10, 100, 10), (100, 100, 100)],
+)
+def test_effective_batch_size_takes_the_stricter_limit(
+    tmp_path, configured, server_limit, expected
+):
+    scraper = BaankNetScraper(_http_settings(tmp_path, ingestion_batch_size=configured))
+
+    assert (
+        scraper._effective_batch_size(_FakeServerBoundSink(server_limit)) == expected
+    )
+
+
+def test_effective_batch_size_ignores_local_sink(tmp_path):
+    scraper = BaankNetScraper(_http_settings(tmp_path, ingestion_batch_size=7))
+
+    class _LocalOnlySink:
+        def accept_batch(self, batch, *, meta):  # pragma: no cover - not called
+            raise AssertionError
+
+        def write_run_summary(self, summary):  # pragma: no cover - not called
+            raise AssertionError
+
+    assert scraper._effective_batch_size(_LocalOnlySink()) == 7
+
+
+def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
+    settings = _http_settings(tmp_path)
+    scraper = BaankNetScraper(settings)
+    scraper.output_file = str(tmp_path / "discovery.json")
+    store = LocalFileCheckpointStore(Path(settings.ingestion_checkpoint_dir))
+
+    with patch(
+        "utils.http_client.urlopen",
+        side_effect=http_error(401, error_body("UNAUTHORIZED", "Invalid credential")),
+    ):
+        with pytest.raises(ScrapeError, match="Cannot open ingestion batch sink"):
+            scraper.scrape()
+
+    assert scraper.last_checkpoint is not None
+    checkpoint = store.load(scraper.last_checkpoint.client_run_id)
+    assert checkpoint is not None
+    assert checkpoint.status == "active"
+
+
+def test_missing_credential_reports_env_var(tmp_path):
+    settings = _http_settings(tmp_path, baank_net_scraper_credential="")
+    scraper = BaankNetScraper(settings)
+
+    with pytest.raises(ScrapeError, match="BAANK_NET_SCRAPER_CREDENTIAL"):
+        scraper.scrape()

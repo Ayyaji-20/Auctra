@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 
+from typing import Literal
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,6 +36,12 @@ class Settings(BaseSettings):
     # Crawl checkpoints (issue #10). Local JSON per clientRunId; optional resume id.
     ingestion_checkpoint_dir: str = "output/checkpoints"
     ingestion_resume_client_run_id: str | None = None
+
+    # Ingestion API client (issue #11). Default sink stays local for offline dev.
+    auctra_api_base_url: str | None = None
+    ingestion_sink: Literal["local", "http"] = "local"
+    ingestion_run_mode: Literal["INVENTORY", "TARGETED", "DEVELOPMENT"] = "TARGETED"
+    scraper_version: str = "dev"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -97,6 +105,13 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("auctra_api_base_url", mode="before")
+    @classmethod
+    def auctra_api_base_url_empty_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
+
     def get_batch_size(self, scraper_name: str) -> int:
         # Per-scraper override via {SCRAPER_NAME}_BATCH_SIZE, else global default.
         # Always capped at the frozen v1 contract max (100 records).
@@ -120,6 +135,10 @@ class Settings(BaseSettings):
     def get_api_key(self, scraper_name: str) -> str | None:
         # Looks up {scraper_name}_api_key (e.g. bank_a -> BANK_A_API_KEY).
         return self._lookup(f"{scraper_name.lower()}_api_key")
+
+    def get_scraper_credential(self, scraper_name: str) -> str | None:
+        # Looks up {scraper_name}_scraper_credential (Bearer ak_<keyId>.<secret>).
+        return self._lookup(f"{scraper_name.lower()}_scraper_credential")
 
     def get_requests_per_second(self, scraper_name: str) -> float:
         # Uses {scraper_name}_requests_per_second if set, else the global default.

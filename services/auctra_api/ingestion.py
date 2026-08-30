@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ingestion.v1.validation import (
+    validate_batch_request,
+    validate_batch_response,
+    validate_complete_request,
+    validate_fail_request,
+    validate_run_start_request,
+    validate_run_start_response,
+)
+from services.auctra_api.config import ApiClientConfig
+from services.auctra_api.errors import ApiContractError
+from services.auctra_api.models import (
+    ApiResponse,
+    BatchAcceptResult,
+    CrawlRunStatus,
+    RunStartResult,
+)
+from services.auctra_api.transport import ApiTransport
+
+INGESTION_PREFIX = "/api/v1/ingestion"
+
+
+class IngestionService:
+    """Ingestion v1 endpoints: run lifecycle plus idempotent batch submission."""
+
+    def __init__(self, transport: ApiTransport) -> None:
+        self._transport = transport
+
+    @classmethod
+    def from_config(
+        cls,
+        config: ApiClientConfig,
+        *,
+        logger: logging.Logger | None = None,
+    ) -> IngestionService:
+        return cls(ApiTransport(config, logger=logger))
+
+    def whoami(self) -> dict[str, Any]:
+        """Credential smoke check; returns the scraper principal."""
+        return self._transport.get(
+            f"{INGESTION_PREFIX}/me", context="ingestion identity"
+        ).data
+
+    def start_run(
+        self,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> RunStartResult:
+        validate_run_start_request(request)
+        response = self._transport.post(
+            f"{INGESTION_PREFIX}/runs",
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion run start",
+        )
+        _validate_response(
+            validate_run_start_response, response, label="run start response"
+        )
+        return RunStartResult.from_response(response)
+
+    def submit_batch(
+        self,
+        crawl_run_id: str,
+        batch: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> BatchAcceptResult:
+        validate_batch_request(batch)
+        response = self._transport.post(
+            self._run_path(crawl_run_id, "batches"),
+            body=batch,
+            idempotency_key=idempotency_key,
+            context=f"ingestion batch {batch.get('batchId', '?')}",
+        )
+        _validate_response(
+            validate_batch_response, response, label="batch response"
+        )
+        return BatchAcceptResult.from_response(response)
+
+    def get_run(self, crawl_run_id: str) -> CrawlRunStatus:
+        response = self._transport.get(
+            self._run_path(crawl_run_id),
+            context="ingestion run status",
+        )
+        return CrawlRunStatus.from_response(response)
+
+    def complete_run(
+        self,
+        crawl_run_id: str,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> CrawlRunStatus:
+        validate_complete_request(request)
+        response = self._transport.post(
+            self._run_path(crawl_run_id, "complete"),
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion run complete",
+        )
+        return CrawlRunStatus.from_response(response)
+
+    def fail_run(
+        self,
+        crawl_run_id: str,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> CrawlRunStatus:
+        validate_fail_request(request)
+        response = self._transport.post(
+            self._run_path(crawl_run_id, "fail"),
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion run fail",
+        )
+        return CrawlRunStatus.from_response(response)
+
+    @staticmethod
+    def _run_path(crawl_run_id: str, action: str | None = None) -> str:
+        if not crawl_run_id.strip():
+            raise ValueError("crawl_run_id must not be empty")
+        base = f"{INGESTION_PREFIX}/runs/{crawl_run_id}"
+        return f"{base}/{action}" if action else base
+
+
+def _validate_response(
+    validator: Any,
+    response: ApiResponse,
+    *,
+    label: str,
+) -> None:
+    try:
+        validator(response.data)
+    except ValueError as exc:
+        raise ApiContractError(f"{label} did not match the pinned schema: {exc}") from exc

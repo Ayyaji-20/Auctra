@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from services.auctra_api.errors import ApiResponseError
+
+
+@dataclass(frozen=True)
+class ApiResponse:
+    """Parsed success envelope: HTTP status plus the `data` object."""
+
+    status_code: int
+    data: dict[str, Any]
+
+    @property
+    def created(self) -> bool:
+        # 201 = first accept, 200 = idempotent replay of an earlier accept.
+        return self.status_code == 201
+
+
+@dataclass(frozen=True)
+class ApiLimits:
+    max_batch_records: int
+    max_body_bytes: int
+
+
+@dataclass(frozen=True)
+class RunStartResult:
+    crawl_run_id: str
+    client_run_id: str
+    contract_version: str
+    status: str
+    last_accepted_sequence: int
+    limits: ApiLimits
+    created: bool
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> RunStartResult:
+        data = response.data
+        limits = _require_dict(data, "limits", context="run start response")
+        return cls(
+            crawl_run_id=_require_str(data, "crawlRunId", context="run start response"),
+            client_run_id=_require_str(data, "clientRunId", context="run start response"),
+            contract_version=_require_str(
+                data, "contractVersion", context="run start response"
+            ),
+            status=_require_str(data, "status", context="run start response"),
+            last_accepted_sequence=_require_int(
+                data, "lastAcceptedSequence", context="run start response"
+            ),
+            limits=ApiLimits(
+                max_batch_records=_require_int(
+                    limits, "maxBatchRecords", context="run start limits"
+                ),
+                max_body_bytes=_require_int(
+                    limits, "maxBodyBytes", context="run start limits"
+                ),
+            ),
+            created=response.created,
+        )
+
+
+@dataclass(frozen=True)
+class RecordResult:
+    record_key: str
+    status: str
+    errors: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def invalid(self) -> bool:
+        return self.status == "INVALID"
+
+
+@dataclass(frozen=True)
+class BatchAcceptResult:
+    crawl_run_id: str
+    batch_id: str
+    sequence: int
+    status: str
+    record_count: int
+    valid_count: int
+    invalid_count: int
+    results: list[RecordResult]
+    created: bool
+
+    @property
+    def invalid_record_keys(self) -> list[str]:
+        return [item.record_key for item in self.results if item.invalid]
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> BatchAcceptResult:
+        data = response.data
+        context = "batch response"
+        raw_results = data.get("results")
+        if not isinstance(raw_results, list):
+            raise ApiResponseError(f"{context} is missing the results array")
+
+        return cls(
+            crawl_run_id=_require_str(data, "crawlRunId", context=context),
+            batch_id=_require_str(data, "batchId", context=context),
+            sequence=_require_int(data, "sequence", context=context),
+            status=_require_str(data, "status", context=context),
+            record_count=_require_int(data, "recordCount", context=context),
+            valid_count=_require_int(data, "validCount", context=context),
+            invalid_count=_require_int(data, "invalidCount", context=context),
+            results=[
+                RecordResult(
+                    record_key=str(item.get("recordKey", "")),
+                    status=str(item.get("status", "")),
+                    errors=[
+                        error
+                        for error in item.get("errors") or []
+                        if isinstance(error, dict)
+                    ],
+                )
+                for item in raw_results
+                if isinstance(item, dict)
+            ],
+            created=response.created,
+        )
+
+
+@dataclass(frozen=True)
+class CrawlRunStatus:
+    """Server view of a crawl run (status, complete, and fail responses)."""
+
+    crawl_run_id: str
+    client_run_id: str
+    status: str
+    is_complete: bool
+    last_accepted_sequence: int
+    received_count: int
+    valid_count: int
+    invalid_count: int
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> CrawlRunStatus:
+        data = response.data
+        context = "crawl run status response"
+        return cls(
+            crawl_run_id=_require_str(data, "crawlRunId", context=context),
+            client_run_id=_require_str(data, "clientRunId", context=context),
+            status=_require_str(data, "status", context=context),
+            is_complete=bool(data.get("isComplete", False)),
+            last_accepted_sequence=_require_int(
+                data, "lastAcceptedSequence", context=context
+            ),
+            received_count=int(data.get("receivedCount") or 0),
+            valid_count=int(data.get("validCount") or 0),
+            invalid_count=int(data.get("invalidCount") or 0),
+            raw=dict(data),
+        )
+
+
+def _require_dict(data: dict[str, Any], key: str, *, context: str) -> dict[str, Any]:
+    value = data.get(key)
+    if not isinstance(value, dict):
+        raise ApiResponseError(f"{context} is missing the {key!r} object")
+    return value
+
+
+def _require_str(data: dict[str, Any], key: str, *, context: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise ApiResponseError(f"{context} is missing a non-empty {key!r}")
+    return value
+
+
+def _require_int(data: dict[str, Any], key: str, *, context: str) -> int:
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiResponseError(f"{context} is missing a numeric {key!r}")
+    return int(value)

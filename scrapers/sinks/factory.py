@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from config.settings import Settings
+from ingestion.v1.envelope import build_run_start_request
+from scrapers.sinks.base import BatchSink
+from scrapers.sinks.http_batch import HttpBatchSink
+from scrapers.sinks.local_json import LocalJsonBatchSink
+from services.auctra_api import ApiClientConfig
+
+
+@dataclass(frozen=True)
+class RunStartSpec:
+    """Everything the API needs to open (or re-attach to) a crawl run."""
+
+    mode: str
+    scope: dict[str, Any]
+    started_at: datetime
+    scraper_version: str
+
+
+def api_client_config(settings: Settings, *, scraper_name: str) -> ApiClientConfig:
+    base_url = settings.auctra_api_base_url
+    if not base_url:
+        raise ValueError("AUCTRA_API_BASE_URL is required for the http ingestion sink")
+
+    credential = settings.get_scraper_credential(scraper_name)
+    if not credential:
+        env_key = f"{scraper_name}_scraper_credential".upper()
+        raise ValueError(f"{env_key} is required for the http ingestion sink")
+
+    return ApiClientConfig(
+        base_url=base_url,
+        credential=credential,
+        timeout=settings.http_timeout,
+        retries=settings.http_retries,
+    )
+
+
+def create_batch_sink(
+    settings: Settings,
+    *,
+    client_run_id: str,
+    scraper_name: str,
+    run_start: RunStartSpec,
+) -> BatchSink:
+    """Build the sink selected by INGESTION_SINK (local JSON files or the API)."""
+    if settings.ingestion_sink == "http":
+        return HttpBatchSink.start_run(
+            api_client_config(settings, scraper_name=scraper_name),
+            build_run_start_request(
+                client_run_id=client_run_id,
+                mode=run_start.mode,
+                scope=run_start.scope,
+                started_at=run_start.started_at,
+                scraper_version=run_start.scraper_version,
+            ),
+            # Run start is one logical request per crawl run, so the run id is the key.
+            idempotency_key=client_run_id,
+        )
+
+    return LocalJsonBatchSink(
+        Path(settings.ingestion_batch_output_dir),
+        client_run_id=client_run_id,
+    )

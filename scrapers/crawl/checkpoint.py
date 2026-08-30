@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Literal, Protocol
 
@@ -24,6 +24,11 @@ class CrawlCheckpoint:
     contract_version: str
     status: CheckpointStatus
     updated_at: str
+    # Logical run start, kept stable across resumes so the API sees an identical
+    # run-start body (same idempotency key + same payload = safe exact replay).
+    run_started_at: str = field(default_factory=lambda: _utc_now_iso())
+    # Server run id, recorded once the API accepts the run start.
+    crawl_run_id: str | None = None
 
     def validate_for_resume(
         self,
@@ -65,6 +70,7 @@ class CrawlCheckpoint:
         crawl_scope: dict[str, Any],
         start_page: int,
         contract_version: str,
+        run_started_at: str | None = None,
     ) -> CrawlCheckpoint:
         return cls(
             client_run_id=client_run_id,
@@ -76,6 +82,7 @@ class CrawlCheckpoint:
             contract_version=contract_version,
             status="active",
             updated_at=_utc_now_iso(),
+            run_started_at=run_started_at or _utc_now_iso(),
         )
 
     def after_page_accepted(
@@ -84,17 +91,26 @@ class CrawlCheckpoint:
         completed_page: int,
         last_accepted_batch_sequence: int,
     ) -> CrawlCheckpoint:
-        return CrawlCheckpoint(
-            client_run_id=self.client_run_id,
-            source_name=self.source_name,
+        return replace(
+            self,
             crawl_scope=dict(self.crawl_scope),
             next_page=completed_page + 1,
             last_completed_page=completed_page,
             last_accepted_batch_sequence=last_accepted_batch_sequence,
-            contract_version=self.contract_version,
             status="active",
             updated_at=_utc_now_iso(),
         )
+
+    def with_crawl_run_id(self, crawl_run_id: str) -> CrawlCheckpoint:
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            crawl_run_id=crawl_run_id,
+            updated_at=_utc_now_iso(),
+        )
+
+    def run_started_at_datetime(self) -> datetime:
+        return datetime.fromisoformat(self.run_started_at)
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -107,6 +123,8 @@ class CrawlCheckpoint:
             "contractVersion": self.contract_version,
             "status": self.status,
             "updatedAt": self.updated_at,
+            "runStartedAt": self.run_started_at,
+            "crawlRunId": self.crawl_run_id,
         }
 
     @classmethod
@@ -152,6 +170,10 @@ class CrawlCheckpoint:
         if not isinstance(crawl_scope, dict):
             raise CheckpointError("Checkpoint crawlScope must be an object")
 
+        crawl_run_id = payload.get("crawlRunId")
+        updated_at = str(payload["updatedAt"])
+        run_started_at = payload.get("runStartedAt")
+
         return cls(
             client_run_id=str(payload["clientRunId"]),
             source_name=str(payload["sourceName"]),
@@ -161,7 +183,11 @@ class CrawlCheckpoint:
             last_accepted_batch_sequence=last_sequence,
             contract_version=str(payload["contractVersion"]),
             status=status,
-            updated_at=str(payload["updatedAt"]),
+            updated_at=updated_at,
+            # Checkpoints written before run start was tracked fall back to their
+            # own timestamp, which is stable for a given file.
+            run_started_at=str(run_started_at) if run_started_at else updated_at,
+            crawl_run_id=str(crawl_run_id) if crawl_run_id else None,
         )
 
 

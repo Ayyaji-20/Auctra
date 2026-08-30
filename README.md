@@ -14,8 +14,10 @@ auctra-scrapers/
 │   ├── base/               # BaseScraper framework (shared by all sources)
 │   │   ├── base_scraper.py
 │   │   └── exceptions.py   # ScrapeError
-│   ├── sinks/              # Batch output sinks (local JSON; HTTP in M3)
+│   ├── sinks/              # Batch output sinks (local JSON, ingestion API, factory)
 │   └── sources/            # Concrete scrapers (e.g. baank_net.py)
+├── services/               # Outbound API clients
+│   └── auctra_api/         # Auctra API: auth, transport, ingestion service
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
 ├── ingestion/v1/           # Wire serializer for API ingestion contract (#12)
 ├── contracts/ingestion/v1/ # Pinned manifest checksum (#12)
@@ -33,6 +35,8 @@ auctra-scrapers/
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
 | `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
+| `scrapers/sinks/` | Batch handoff targets and the `INGESTION_SINK` factory |
+| `services/auctra_api/` | Auctra API client: credentials, transport, ingestion endpoints |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
 | `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures; see [tests/fixtures/baanknet/README.md](tests/fixtures/baanknet/README.md) |
@@ -127,7 +131,15 @@ pytest tests/ingestion/v1 -q
 Pinned checksum: see [`contracts/ingestion/v1/manifest.pin.json`](contracts/ingestion/v1/manifest.pin.json).  
 Full contract rules: [docs/INGESTION_CONTRACT_V1.md](docs/INGESTION_CONTRACT_V1.md).
 
-**CI note:** clone/cache `auctra-api` at the commit that matches the pin, set `AUCTRA_API_CONTRACTS`, then run `pytest`. Do not start HTTP client work until API owner review of the #12 freeze.
+**CI note:** clone/cache `auctra-api` at the commit that matches the pin, set `AUCTRA_API_CONTRACTS`, then run `pytest`.
+
+Live API tests are opt-in and skipped by default:
+
+```bash
+AUCTRA_API_BASE_URL=http://localhost:3000 \
+BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
+pytest -m integration
+```
 
 ## BaankNet discovery (issues #2 / #8)
 
@@ -221,7 +233,9 @@ During `scrape()`, the scraper persists a **durable checkpoint** after each disc
 output/checkpoints/{clientRunId}.json
 ```
 
-Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, crawl scope, and contract version. Resume is allowed only when scope and contract version still match the current configuration.
+Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, crawl scope, contract version, `runStartedAt`, and `crawlRunId` (set once the API accepts the run start). Resume is allowed only when scope and contract version still match the current configuration.
+
+`runStartedAt` is written once and reused on every resume, so the run-start request replayed to the API is byte-identical and returns the same `crawlRunId` instead of an idempotency conflict.
 
 ### Checkpoint configuration
 
@@ -240,6 +254,41 @@ INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py main.py
 
 Inject a custom store in tests via `BaankNetScraper(settings, checkpoint_store_factory=...)`.
 
+## Ingestion API submission (issue #11)
+
+`INGESTION_SINK` selects where batches go. `local` (default) writes JSON files; `http` submits to the Auctra API through `services/auctra_api/`.
+
+With `INGESTION_SINK=http`, each `scrape()`:
+
+1. Starts a crawl run (`POST /api/v1/ingestion/runs`), keyed by `clientRunId`, and stores the returned `crawlRunId` on the checkpoint.
+2. Submits each bounded batch (`POST /api/v1/ingestion/runs/{crawlRunId}/batches`) with `Idempotency-Key: {clientRunId}:{sequence}`.
+3. Advances the checkpoint only after every batch for that page is accepted by the API.
+
+Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `maxBatchRecords`. Requests are validated against the pinned request schemas before they are sent, and responses against the pinned response schemas before they are trusted.
+
+### Ingestion API configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGESTION_SINK` | `local` | `local` JSON files or `http` API submission |
+| `AUCTRA_API_BASE_URL` | unset | API base URL; required for `http` |
+| `BAANK_NET_SCRAPER_CREDENTIAL` | unset | `ak_<keyId>.<secret>`; required for `http` |
+| `INGESTION_RUN_MODE` | `TARGETED` | `INVENTORY`, `TARGETED`, or `DEVELOPMENT` |
+| `SCRAPER_VERSION` | `dev` | Reported as `scraperVersion` on run start |
+| `HTTP_TIMEOUT` / `HTTP_RETRIES` | `30.0` / `4` | Applied to API calls; only 408/425/429/5xx are retried |
+
+```bash
+INGESTION_SINK=http \
+AUCTRA_API_BASE_URL=http://localhost:3000 \
+BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
+BAANK_NET_PAGE_LIMIT=1 py main.py
+```
+
+Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are shown once. They are never logged: `redact_secrets` masks both `Bearer …` and bare `ak_….…` tokens.
+
+Failures raise typed errors from `services.auctra_api` (`ApiEnvelopeError` with `code`/`retryable`/`requestId`, `ApiTransportError`, `ApiResponseError`, `ApiContractError`). If the run cannot be opened, the crawl fails with `ScrapeError` and the checkpoint is preserved for resume.
+
+Run completion (`complete` / `fail`) exists on the client but is not wired into the crawl yet — that lands with issue #13.
 
 ## Architecture
 
