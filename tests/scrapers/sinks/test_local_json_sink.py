@@ -19,7 +19,7 @@ OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 def _wire_record() -> dict:
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
     body = json.loads((fixtures / "listing_normal.json").read_text(encoding="utf-8"))
-    scraper = BaankNetScraper(Settings(scraper_requests_per_second=100.0, _env_file=None))
+    scraper = BaankNetScraper(Settings(scraper_request_delay_seconds=0.01, _env_file=None))
     hits = scraper._extract_properties(body)
     auction = scraper._try_map_item(hits[0])
     assert auction is not None

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +15,9 @@ class BaankNetConfig(BaseSettings):
     page_limit: int | None = None
 
     fetch_detail: bool = True
-    requests_per_second: float = 0.5
+    request_delay_seconds: float = 2.0
+    jitter_min_seconds: float = 0.3
+    jitter_max_seconds: float = 1.2
 
     batch_size: int | None = None
 
@@ -63,9 +65,24 @@ class BaankNetConfig(BaseSettings):
             raise ValueError("batch_size must be greater than 0 when set")
         return value
 
-    @field_validator("requests_per_second")
+    @field_validator("request_delay_seconds")
     @classmethod
-    def requests_per_second_must_be_positive(cls, value: float) -> float:
+    def request_delay_seconds_must_be_positive(cls, value: float) -> float:
         if value <= 0:
-            raise ValueError("requests_per_second must be greater than 0")
+            raise ValueError("request_delay_seconds must be greater than 0")
         return value
+
+    @field_validator("jitter_min_seconds", "jitter_max_seconds")
+    @classmethod
+    def jitter_must_be_non_negative(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("jitter seconds must be >= 0")
+        return value
+
+    @model_validator(mode="after")
+    def jitter_bounds_are_valid(self) -> BaankNetConfig:
+        if self.jitter_max_seconds < self.jitter_min_seconds:
+            raise ValueError(
+                "jitter_max_seconds must be >= jitter_min_seconds"
+            )
+        return self

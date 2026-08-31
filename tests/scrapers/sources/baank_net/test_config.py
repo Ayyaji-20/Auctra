@@ -14,7 +14,9 @@ def test_baank_net_defaults():
     assert config.limit == 10
     assert config.page_limit is None
     assert config.fetch_detail is True
-    assert config.requests_per_second == 0.5
+    assert config.request_delay_seconds == 2.0
+    assert config.jitter_min_seconds == 0.3
+    assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
     assert config.scraper_credential is None
 
@@ -66,3 +68,12 @@ def test_baank_net_empty_env_values_are_none(monkeypatch: pytest.MonkeyPatch):
 def test_invalid_baank_net_batch_size_raises():
     with pytest.raises(ValidationError, match="batch_size"):
         BaankNetConfig(batch_size=0, _env_file=None)
+
+
+def test_invalid_baank_net_jitter_bounds_raise():
+    with pytest.raises(ValidationError, match="jitter_max_seconds"):
+        BaankNetConfig(
+            _env_file=None,
+            jitter_min_seconds=2.0,
+            jitter_max_seconds=1.0,
+        )

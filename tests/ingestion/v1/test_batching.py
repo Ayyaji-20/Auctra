@@ -21,7 +21,7 @@ CLIENT_RUN_ID = "test-run-001"
 def _wire_record(name: str = "listing_normal.json") -> dict:
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
     body = json.loads((fixtures / name).read_text(encoding="utf-8"))
-    scraper = BaankNetScraper(Settings(scraper_requests_per_second=100.0, _env_file=None))
+    scraper = BaankNetScraper(Settings(scraper_request_delay_seconds=0.01, _env_file=None))
     hits = scraper._extract_properties(body)
     auction = scraper._try_map_item(hits[0])
     assert auction is not None

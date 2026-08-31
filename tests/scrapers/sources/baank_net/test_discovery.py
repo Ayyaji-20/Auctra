@@ -131,7 +131,7 @@ def test_discover_walks_pages_until_source_termination(
 
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_page_limit(mock_urlopen, tmp_path):
-    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(_env_file=None, limit=2, page_limit=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
@@ -185,7 +185,7 @@ def test_scrape_writes_discovery_summary(
 
 
 def test_parse_response_empty_hits_is_not_error(tmp_path):
-    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
         _env_file=None,
         limit=2,
@@ -211,7 +211,7 @@ def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
     from urllib.error import HTTPError as UrllibHTTPError
 
     settings = Settings(
-        scraper_requests_per_second=100.0,
+        scraper_request_delay_seconds=0.01,
         http_retries=0,
         _env_file=None,
     )

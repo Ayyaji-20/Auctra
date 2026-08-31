@@ -11,7 +11,7 @@ from ingestion.v1.constants import V1_LIMITS
 
 
 class Settings(BaseSettings):
-    scraper_requests_per_second: float = 1.0
+    scraper_request_delay_seconds: float = 1.0
     http_timeout: float = 30.0
     http_retries: int = 4
 
@@ -39,6 +39,13 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="allow",  # allows per-scraper keys like BANK_A_API_KEY in .env
     )
+
+    @field_validator("scraper_request_delay_seconds")
+    @classmethod
+    def scraper_request_delay_seconds_must_be_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("scraper_request_delay_seconds must be greater than 0")
+        return value
 
     @field_validator("http_timeout")
     @classmethod
@@ -106,19 +113,19 @@ class Settings(BaseSettings):
     def get_api_key(self, scraper_name: str) -> str | None:
         return self._lookup(f"{scraper_name.lower()}_api_key")
 
-    def get_requests_per_second(self, scraper_name: str) -> float:
-        raw = self._lookup(f"{scraper_name.lower()}_requests_per_second")
+    def get_request_delay_seconds(self, scraper_name: str) -> float:
+        raw = self._lookup(f"{scraper_name.lower()}_request_delay_seconds")
         if raw is None:
-            return self.scraper_requests_per_second
+            return self.scraper_request_delay_seconds
         try:
             value = float(raw)
         except ValueError as exc:
             raise ValueError(
-                f"Invalid rate limit for scraper '{scraper_name}': {raw!r}"
+                f"Invalid request delay for scraper '{scraper_name}': {raw!r}"
             ) from exc
         if value <= 0:
             raise ValueError(
-                f"Rate limit for scraper '{scraper_name}' must be > 0, got {value}"
+                f"Request delay for scraper '{scraper_name}' must be > 0, got {value}"
             )
         return value
 

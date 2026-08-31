@@ -85,7 +85,7 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     empty_page["data"]["currentPage"] = 1
     empty_page["data"]["totalPages"] = 1
     settings = Settings(
-        scraper_requests_per_second=100.0,
+        scraper_request_delay_seconds=0.01,
         ingestion_batch_size=10,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
@@ -130,7 +130,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
     page1 = load_fixture("listing_page1_envelope.json")
     bad_page = load_fixture("listing_empty_past_end.json")
     settings = Settings(
-        scraper_requests_per_second=100.0,
+        scraper_request_delay_seconds=0.01,
         ingestion_batch_size=1,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,

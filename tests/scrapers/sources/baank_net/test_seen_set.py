@@ -33,7 +33,7 @@ def seen_source_config() -> BaankNetConfig:
 def test_discover_reports_same_page_duplicate_count(
     mock_urlopen, tmp_path
 ):
-    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
         _env_file=None,
         limit=10,
@@ -107,7 +107,7 @@ def test_discover_marks_pagination_loop_in_summary(
 
 @patch("utils.http_client.urlopen")
 def test_next_run_revisits_previously_seen_listings(mock_urlopen, tmp_path):
-    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
         _env_file=None,
         limit=10,

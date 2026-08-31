@@ -104,11 +104,11 @@ Copy-Item .env.example .env
 
 Configure globals and per-scraper values in `.env`:
 
-- `SCRAPER_REQUESTS_PER_SECOND` — default rate limit for all scrapers
+- `SCRAPER_REQUEST_DELAY_SECONDS` — default pause between HTTP requests for all scrapers (seconds)
 - `{SCRAPER_NAME}_API_KEY` — optional/required per source (see `requires_api_key`)
-- `{SCRAPER_NAME}_REQUESTS_PER_SECOND` — optional per-scraper rate override
+- `{SCRAPER_NAME}_REQUEST_DELAY_SECONDS` — optional per-scraper delay override (seconds)
 
-Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUESTS_PER_SECOND`.
+Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUEST_DELAY_SECONDS`.
 
 ### Running a source
 
@@ -224,7 +224,11 @@ from the environment with the `BAANK_NET_` prefix.
 | `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
 | `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
 | `BAANK_NET_FETCH_DETAIL` | `true` | On-demand detail GET when listing omits branch, bank property id, or description; set `false` to disable |
-| `BAANK_NET_REQUESTS_PER_SECOND` | `0.5` | BaankNet politeness; `0.5` ≈ 2s between requests |
+| `BAANK_NET_REQUEST_DELAY_SECONDS` | `2.0` | Minimum pause between requests; jitter is added on top |
+| `BAANK_NET_JITTER_MIN_SECONDS` | `0.3` | Extra random pause added on top of the base delay |
+| `BAANK_NET_JITTER_MAX_SECONDS` | `1.2` | Upper bound for the random pause |
+
+Effective pause per request: `REQUEST_DELAY_SECONDS` + random(`JITTER_MIN`, `JITTER_MAX`) — default roughly **2.3–3.2s**.
 | `BAANK_NET_BATCH_SIZE` | unset (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
 | `BAANK_NET_SCRAPER_CREDENTIAL` | unset | Ingestion credential; required when `INGESTION_SINK=http` |
 

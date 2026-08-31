@@ -34,7 +34,7 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
     page1 = _load_fixture("listing_page1_envelope.json")
     sink = InMemoryBatchSink()
     settings = Settings(
-        scraper_requests_per_second=100.0,
+        scraper_request_delay_seconds=0.01,
         ingestion_batch_size=1,
         _env_file=None,
     )

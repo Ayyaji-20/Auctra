@@ -166,7 +166,7 @@ def test_requires_api_key_fails_when_missing():
         def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
             return []
 
-    bare_settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    bare_settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
 
     with pytest.raises(ScrapeError, match="API key required for scraper 'bank_missing'"):
         AuthRequiredScraper(bare_settings)
@@ -229,9 +229,9 @@ def test_fetch_post_uses_build_payload_for_body(mock_urlopen, settings):
 
 def test_per_scraper_rate_limit_is_applied(settings):
     tuned = Settings(
-        scraper_requests_per_second=1.0,
+        scraper_request_delay_seconds=1.0,
         bank_a_api_key="test-bank-a-key",
-        bank_a_requests_per_second=5.0,
+        bank_a_request_delay_seconds=0.2,
         _env_file=None,
     )
     scraper = DummyScraper(tuned)

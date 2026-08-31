@@ -11,7 +11,7 @@ from ingestion.v1.serializer import assert_camel_case_keys, serialize_record
 from scrapers.sources.baank_net import BaankNetScraper
 from tests.ingestion.v1.conftest import validate_against_schema
 
-FIXTURES = Settings(scraper_requests_per_second=100.0, _env_file=None)
+FIXTURES = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 

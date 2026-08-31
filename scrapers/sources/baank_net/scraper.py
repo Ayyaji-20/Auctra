@@ -98,8 +98,14 @@ class BaankNetScraper(BaseScraper):
         self._batch_sink_factory = batch_sink_factory
         self._checkpoint_store_factory = checkpoint_store_factory
 
-    def resolve_requests_per_second(self, settings: Settings) -> float:
-        return self.source_config.requests_per_second
+    def resolve_request_delay_seconds(self, settings: Settings) -> float:
+        return self.source_config.request_delay_seconds
+
+    def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
+        return (
+            self.source_config.jitter_min_seconds,
+            self.source_config.jitter_max_seconds,
+        )
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)

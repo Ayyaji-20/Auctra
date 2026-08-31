@@ -66,7 +66,7 @@ def _batch_accept_data(sequence: int = 1) -> dict:
 def _wire_record() -> dict:
     fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
     body = json.loads((fixtures / "listing_normal.json").read_text(encoding="utf-8"))
-    scraper = BaankNetScraper(Settings(scraper_requests_per_second=100.0, _env_file=None))
+    scraper = BaankNetScraper(Settings(scraper_request_delay_seconds=0.01, _env_file=None))
     hits = scraper._extract_properties(body)
     auction = scraper._try_map_item(hits[0])
     assert auction is not None
@@ -243,7 +243,7 @@ def test_start_run_rejects_response_for_a_different_client_run(mock_urlopen):
 
 def _settings(tmp_path, **overrides) -> Settings:
     return Settings(
-        scraper_requests_per_second=100.0,
+        scraper_request_delay_seconds=0.01,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
         **overrides,

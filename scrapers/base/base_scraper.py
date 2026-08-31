@@ -42,7 +42,12 @@ class BaseScraper(ABC):
                 f"Set {self.scraper_name.upper()}_API_KEY in the environment or .env."
             )
 
-        self.rate_limiter = RateLimiter(self.resolve_requests_per_second(settings))
+        jitter_min, jitter_max = self.resolve_request_jitter(settings)
+        self.rate_limiter = RateLimiter(
+            self.resolve_request_delay_seconds(settings),
+            jitter_min_seconds=jitter_min,
+            jitter_max_seconds=jitter_max,
+        )
 
         self.http = HttpClient(
             base_url=self.endpoint,
@@ -51,9 +56,12 @@ class BaseScraper(ABC):
             logger=self.logger,
         )
 
-    def resolve_requests_per_second(self, settings: Settings) -> float:
-        # Sources may override the app-level rate.
-        return settings.get_requests_per_second(self.scraper_name)
+    def resolve_request_delay_seconds(self, settings: Settings) -> float:
+        # Sources may override the app-level delay.
+        return settings.get_request_delay_seconds(self.scraper_name)
+
+    def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
+        return 0.0, 0.0
 
     def build_headers(self) -> dict[str, str]:
         # Default: Bearer token. Override for other auth styles.
