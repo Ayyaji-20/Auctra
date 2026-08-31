@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auctra-scrapers"
+version = "0.0.0"
+requires-python = ">=3.9"
+dependencies = [
+    "pydantic>=2.13",
+    "pydantic-settings>=2.14",
+    "python-dotenv>=1.2",
+]
+
+[project.scripts]
+auctra-run = "scrapers.dispatch:main"
+baank-net = "scrapers.sources.baank_net.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["config*", "models*", "scrapers*", "ingestion*", "services*", "utils*"]

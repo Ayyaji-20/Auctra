@@ -10,7 +10,7 @@ from utils.logger import get_logger
 
 
 def main() -> None:
-    logger = get_logger("main")
+    logger = get_logger("baank_net")
     scraper = BaankNetScraper(Settings(), source_config=BaankNetConfig())
 
     try:
@@ -27,11 +27,8 @@ def main() -> None:
                 scraper.output_file,
             )
         else:
-            logger.info(
-                "Done: %d properties saved to %s",
-                len(auctions),
-                scraper.output_file,
-            )
+            logger.info("Done: %d properties saved to %s", len(auctions), scraper.output_file)
+
         batch_run = scraper.last_batch_run
         if batch_run is not None:
             logger.info(
@@ -80,7 +77,3 @@ def main() -> None:
         else:
             logger.warning("Run interrupted")
         sys.exit(130)
-
-
-if __name__ == "__main__":
-    main()

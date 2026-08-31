@@ -110,6 +110,37 @@ Configure globals and per-scraper values in `.env`:
 
 Example: a child with `scraper_name = "bank_a"` uses `BANK_A_API_KEY` and optionally `BANK_A_REQUESTS_PER_SECOND`.
 
+### Running a source
+
+**Shortest (recommended):** from `scrapers/sources/baank_net/`:
+
+```powershell
+cd scrapers\sources\baank_net
+py run.py
+```
+
+**From repo root** (same entrypoint, path is set up in `run.py`):
+
+```powershell
+py scrapers\sources\baank_net\run.py
+```
+
+**Optional global shortcut** after editable install:
+
+```powershell
+pip install -e .
+baank-net
+```
+
+**Standard Python module form** (same behavior):
+
+```powershell
+py -m scrapers.sources.baank_net
+```
+
+`run.py` and `cli.py` live with the source; `scraper.py` is the scraper class only.
+Environment variables control the run (for example `BAANK_NET_PAGE_LIMIT=1` for a one-page test).
+
 ### Running tests
 
 With the virtual environment activated, from the project root:
@@ -152,16 +183,17 @@ Scraper that walks [baanknet.com](https://baanknet.com) listing pages for the la
 
 ### Run the scraper
 
-With the virtual environment activated, from the project root:
+From the BaankNet source folder:
 
-```bash
-py main.py
+```powershell
+cd scrapers\sources\baank_net
+py run.py
 ```
 
-Or:
+Or from the project root:
 
-```bash
-python main.py
+```powershell
+py scrapers\sources\baank_net\run.py
 ```
 
 ### Output
@@ -197,7 +229,7 @@ from the environment with the `BAANK_NET_` prefix.
 Example: local trial of one page of 5 listings:
 
 ```bash
-BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py main.py
+BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
 ```
 
 ## Bounded batches and local sink (issue #6)
@@ -230,7 +262,7 @@ Effective batch size is `min(configured, 100)` — the frozen v1 contract limit 
 Example: two batches of 5 from a 10-record page:
 
 ```bash
-INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py main.py
+INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
 ```
 
 ## Crawl checkpoints and resume (issue #10)
@@ -257,9 +289,9 @@ Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, 
 Example: start a limited run, note the `clientRunId` from batch output or logs, then resume after an interrupt:
 
 ```bash
-BAANK_NET_PAGE_LIMIT=1 py main.py
+BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
 # interrupt or let it finish page 1 only with a failure on page 2, then:
-INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py main.py
+INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py scrapers/sources/baank_net/run.py
 ```
 
 Inject a custom store in tests via `BaankNetScraper(settings, checkpoint_store_factory=...)`.
@@ -292,7 +324,7 @@ Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `
 INGESTION_SINK=http \
 AUCTRA_API_BASE_URL=http://localhost:3000 \
 BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
-BAANK_NET_PAGE_LIMIT=1 py main.py
+BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
 ```
 
 Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are shown once. They are never logged: `redact_secrets` masks both `Bearer …` and bare `ak_….…` tokens.
