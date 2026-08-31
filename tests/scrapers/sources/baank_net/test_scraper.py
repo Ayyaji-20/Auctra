@@ -27,7 +27,7 @@ def test_run_output_file_is_unique_per_client_run(tmp_path):
     scraper._configure_run_output_file("run-one")
 
     assert scraper.output_file == str(
-        tmp_path / "discoveries" / "run-one.json"
+        tmp_path / "discoveries" / "discoveries" / "run-one.json"
     )
 
 

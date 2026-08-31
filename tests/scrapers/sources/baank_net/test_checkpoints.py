@@ -43,8 +43,13 @@ def checkpoint_settings(tmp_path) -> Settings:
 
 
 @pytest.fixture
-def checkpoint_source_config() -> BaankNetConfig:
-    return make_source_config(limit=2, page_limit=None, fetch_detail=False)
+def checkpoint_source_config(tmp_path) -> BaankNetConfig:
+    return make_source_config(
+        limit=2,
+        page_limit=None,
+        fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
+    )
 
 
 def test_scrape_creates_and_finalizes_checkpoint_on_success(
@@ -56,7 +61,7 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
         "utils.http_client.urlopen",
@@ -81,7 +86,7 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
         "utils.http_client.urlopen",
@@ -110,7 +115,9 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
 def test_resume_continues_from_saved_checkpoint(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
     run_id = "00000000-0000-4000-8000-000000000001"
     store.save(
         CrawlCheckpoint(
@@ -163,7 +170,9 @@ def test_resume_rejects_missing_checkpoint(
 def test_resume_rejects_corrupt_checkpoint(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
     run_id = "corrupt-run"
     store.path_for(run_id).write_text("{bad", encoding="utf-8")
 
@@ -178,7 +187,9 @@ def test_resume_rejects_corrupt_checkpoint(
 def test_resume_rejects_incompatible_scope(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
     run_id = "scope-mismatch-run"
     store.save(
         CrawlCheckpoint.new_run(
@@ -213,7 +224,9 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
 
     with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
         with pytest.raises(KeyboardInterrupt):
@@ -230,7 +243,7 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
     assert checkpoint.last_accepted_batch_sequence == 2
 
     summary_path = (
-        Path(checkpoint_settings.ingestion_batch_output_dir)
+        scraper.batch_output_dir
         / run_id
         / "run-summary.json"
     )
@@ -300,7 +313,9 @@ def test_resume_replays_same_page_with_original_batch_sequences(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
     """When checkpoint was not advanced, resume replays the page from sequence 1."""
-    store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
     run_id = "00000000-0000-4000-8000-000000000002"
 
     page1 = load_fixture("listing_page1_envelope.json")
@@ -312,6 +327,7 @@ def test_resume_replays_same_page_with_original_batch_sequences(
         limit=2,
         page_limit=1,
         fetch_detail=False,
+        output_dir=checkpoint_source_config.output_dir,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     store.save(

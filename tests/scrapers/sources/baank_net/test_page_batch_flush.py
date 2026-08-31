@@ -72,7 +72,7 @@ def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
         batch_sink_factory=lambda _run_id: sink,
     )
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(flush_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
         "utils.http_client.urlopen",
@@ -100,7 +100,7 @@ def test_abort_flush_updates_checkpoint_batch_sequence(
         batch_sink_factory=lambda _run_id: sink,
     )
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(flush_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
     call_count = 0
 
     def urlopen_side_effect(*_args, **_kwargs):
@@ -127,7 +127,9 @@ def test_resume_aligns_starting_sequence_with_server(
     flush_settings, flush_source_config, tmp_path
 ):
     run_id = "00000000-0000-4000-8000-000000000001"
-    store = LocalFileCheckpointStore(Path(flush_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(
+        Path(flush_source_config.output_dir) / "checkpoints"
+    )
     page2 = load_fixture("listing_last_short_page.json")
 
     from ingestion.v1.constants import CONTRACT_VERSION

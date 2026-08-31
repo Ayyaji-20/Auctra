@@ -81,6 +81,9 @@ class BaankNetScraper(BaseScraper):
         self.source_config = source_config or BaankNetConfig()
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
+        self.output_root = Path(self.source_config.output_dir)
+        self.checkpoint_dir = self.output_root / "checkpoints"
+        self.batch_output_dir = self.output_root / "batches"
         self.city_id = self.source_config.city_id
         self.city_name = self.source_config.city_name
         self.bank_id = self.source_config.bank_id
@@ -105,25 +108,29 @@ class BaankNetScraper(BaseScraper):
         if self.output_file != OUTPUT_FILE:
             return
 
-        run_path = Path(self.source_config.output_dir) / f"{client_run_id}.json"
+        run_path = self.output_root / "discoveries" / f"{client_run_id}.json"
         resume_id = self.settings.ingestion_resume_client_run_id
         legacy_path = Path(OUTPUT_FILE)
+        legacy_run_path = Path("output/discoveries/baank_net") / f"{client_run_id}.json"
 
-        # Keep compatibility with the old fixed file when it belongs to this
-        # resumed run. Future runs use the per-run directory and never overwrite it.
-        if resume_id and legacy_path.is_file() and not run_path.is_file():
-            try:
-                legacy_payload = json.loads(
-                    legacy_path.read_text(encoding="utf-8")
-                )
-            except (OSError, json.JSONDecodeError):
-                legacy_payload = None
-            if (
-                isinstance(legacy_payload, dict)
-                and legacy_payload.get("clientRunId") == client_run_id
-            ):
-                self.output_file = str(legacy_path)
-                return
+        if resume_id and not run_path.is_file():
+            # Keep compatibility with both layouts used before the source
+            # output root was introduced. Future runs never overwrite them.
+            for candidate in (legacy_run_path, legacy_path):
+                if not candidate.is_file():
+                    continue
+                try:
+                    legacy_payload = json.loads(
+                        candidate.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if (
+                    isinstance(legacy_payload, dict)
+                    and legacy_payload.get("clientRunId") == client_run_id
+                ):
+                    self.output_file = str(candidate)
+                    return
 
         self.output_file = str(run_path)
 
@@ -422,8 +429,19 @@ class BaankNetScraper(BaseScraper):
     def _create_checkpoint_store(self) -> CheckpointStore:
         if self._checkpoint_store_factory is not None:
             return self._checkpoint_store_factory()
+        resume_id = self.settings.ingestion_resume_client_run_id
+        if resume_id:
+            new_path = self.checkpoint_dir / f"{resume_id}.json"
+            legacy_path = (
+                Path(self.settings.ingestion_checkpoint_dir) / f"{resume_id}.json"
+            )
+            if not new_path.is_file() and legacy_path.is_file():
+                self.batch_output_dir = Path(
+                    self.settings.ingestion_batch_output_dir
+                )
+                return LocalFileCheckpointStore(legacy_path.parent)
         return LocalFileCheckpointStore(
-            Path(self.settings.ingestion_checkpoint_dir),
+            self.checkpoint_dir,
         )
 
     def _resolve_run_identity(
@@ -556,6 +574,7 @@ class BaankNetScraper(BaseScraper):
                 client_run_id=identity.client_run_id,
                 scraper_name=self.scraper_name,
                 scraper_credential=self.source_config.scraper_credential,
+                batch_output_dir=self.batch_output_dir,
                 run_start=RunStartSpec(
                     mode=self.settings.ingestion_run_mode,
                     scope=self._run_start_scope(),

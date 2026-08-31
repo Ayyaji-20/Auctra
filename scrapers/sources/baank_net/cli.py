@@ -47,7 +47,7 @@ def main(*, resume_client_run_id: str | None = None) -> None:
                 batch_run.submitted_record_count,
                 batch_run.last_sequence,
                 batch_run.run_state,
-                scraper.settings.ingestion_batch_output_dir,
+                scraper.batch_output_dir,
                 batch_run.client_run_id,
             )
             if batch_run.error:

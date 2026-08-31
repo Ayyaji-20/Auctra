@@ -21,7 +21,8 @@ class BaankNetConfig(BaseSettings):
 
     batch_size: int | None = None
 
-    output_dir: str = "output/discoveries/baank_net"
+    # All BaankNet artifacts are kept below this source-owned directory.
+    output_dir: str = "output/baank_net"
 
     scraper_credential: str | None = None
 

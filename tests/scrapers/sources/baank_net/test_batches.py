@@ -31,8 +31,13 @@ def batch_settings(tmp_path) -> Settings:
 
 
 @pytest.fixture
-def batch_source_config() -> BaankNetConfig:
-    return make_source_config(limit=2, page_limit=1, fetch_detail=False)
+def batch_source_config(tmp_path) -> BaankNetConfig:
+    return make_source_config(
+        limit=2,
+        page_limit=1,
+        fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
+    )
 
 
 def _make_scraper(settings: Settings, source_config: BaankNetConfig) -> BaankNetScraper:
@@ -63,7 +68,7 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     assert scraper.last_batch_run.submitted_record_count == 2
     assert scraper.last_batch_run.batch_sequences == [1, 2]
 
-    run_dir = Path(batch_settings.ingestion_batch_output_dir) / scraper.last_batch_run.client_run_id
+    run_dir = scraper.batch_output_dir / scraper.last_batch_run.client_run_id
     batch_files = sorted(run_dir.glob("batch-*.json"))
     assert len(batch_files) == 2
 
@@ -95,6 +100,7 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         limit=10,
         page_limit=1,
         fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
@@ -109,7 +115,7 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.batch_count == 0
     assert scraper.last_batch_run.run_state == "complete"
-    run_dir = Path(settings.ingestion_batch_output_dir) / scraper.last_batch_run.client_run_id
+    run_dir = scraper.batch_output_dir / scraper.last_batch_run.client_run_id
     assert list(run_dir.glob("batch-*.json")) == []
     summary = json.loads((run_dir / "run-summary.json").read_text(encoding="utf-8"))
     assert summary["batchCount"] == 0
@@ -140,6 +146,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         limit=2,
         page_limit=None,
         fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
@@ -160,7 +167,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
     assert scraper.last_batch_run.run_state == "failed"
     assert scraper.last_batch_run.error is not None
 
-    run_dir = Path(settings.ingestion_batch_output_dir) / scraper.last_batch_run.client_run_id
+    run_dir = scraper.batch_output_dir / scraper.last_batch_run.client_run_id
     assert len(list(run_dir.glob("batch-*.json"))) == 2
     summary = json.loads((run_dir / "run-summary.json").read_text(encoding="utf-8"))
     assert summary["runState"] == "failed"

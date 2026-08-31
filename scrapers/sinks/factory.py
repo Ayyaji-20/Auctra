@@ -53,6 +53,7 @@ def create_batch_sink(
     scraper_name: str,
     run_start: RunStartSpec,
     scraper_credential: str | None,
+    batch_output_dir: Path | None = None,
 ) -> BatchSink:
     """Build the sink selected by INGESTION_SINK (local JSON files or the API)."""
     if settings.ingestion_sink == "http":
@@ -73,6 +74,6 @@ def create_batch_sink(
         )
 
     return LocalJsonBatchSink(
-        Path(settings.ingestion_batch_output_dir),
+        batch_output_dir or Path(settings.ingestion_batch_output_dir),
         client_run_id=client_run_id,
     )

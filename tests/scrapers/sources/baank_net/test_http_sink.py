@@ -53,9 +53,13 @@ def _http_source_config(**overrides) -> BaankNetConfig:
 
 
 def _make_http_scraper(tmp_path, *, app_overrides=None, source_overrides=None) -> BaankNetScraper:
+    source_options = {
+        "output_dir": str(tmp_path / "baank_net"),
+        **(source_overrides or {}),
+    }
     return BaankNetScraper(
         _http_settings(tmp_path, **(app_overrides or {})),
-        source_config=_http_source_config(**(source_overrides or {})),
+        source_config=_http_source_config(**source_options),
     )
 
 
@@ -114,7 +118,7 @@ def _complete_envelope(*, is_complete: bool = False) -> bytes:
 def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
     scraper = _make_http_scraper(tmp_path)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(scraper.settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     calls: list[str] = []
@@ -194,7 +198,7 @@ def test_effective_batch_size_ignores_local_sink(tmp_path):
 def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
     scraper = _make_http_scraper(tmp_path)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(scraper.settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
         "utils.http_client.urlopen",

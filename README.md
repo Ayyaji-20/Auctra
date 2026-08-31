@@ -198,7 +198,8 @@ py scrapers\sources\baank_net\run.py
 
 ### Output
 
-- Per-run output file: `output/discoveries/baank_net/{clientRunId}.json` (gitignored); updated atomically after every accepted page
+- Per-run output file: `output/baank_net/discoveries/{clientRunId}.json` (gitignored); updated atomically after every accepted page
+- All BaankNet artifacts are grouped below `output/baank_net/`: `discoveries/`, `batches/`, and `checkpoints/`
 - Resuming a run reuses that run's JSON file; starting a new run creates a new file and preserves previous run output
 - Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
 - `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
@@ -225,13 +226,13 @@ from the environment with the `BAANK_NET_` prefix.
 | `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
 | `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
 | `BAANK_NET_FETCH_DETAIL` | `true` | On-demand detail GET when listing omits branch, bank property id, or description; set `false` to disable |
-| `BAANK_NET_REQUEST_DELAY_SECONDS` | `2.0` | Minimum pause between requests; jitter is added on top |
+| `BAANK_NET_REQUEST_DELAY_SECONDS` | `10.0` | Minimum pause between requests; jitter is added on top |
 | `BAANK_NET_JITTER_MIN_SECONDS` | `0.3` | Extra random pause added on top of the base delay |
 | `BAANK_NET_JITTER_MAX_SECONDS` | `1.2` | Upper bound for the random pause |
 
-Effective pause per request: `REQUEST_DELAY_SECONDS` + random(`JITTER_MIN`, `JITTER_MAX`) — default roughly **2.3–3.2s**.
+Effective pause per request: `REQUEST_DELAY_SECONDS` + random(`JITTER_MIN`, `JITTER_MAX`) — default roughly **10.3–11.2s**.
 | `BAANK_NET_BATCH_SIZE` | unset (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
-| `BAANK_NET_OUTPUT_DIR` | `output/discoveries/baank_net` | Directory for per-run discovery JSON files |
+| `BAANK_NET_OUTPUT_DIR` | `output/baank_net` | Root directory for all BaankNet artifacts |
 | `BAANK_NET_SCRAPER_CREDENTIAL` | unset | Ingestion credential; required when `INGESTION_SINK=http` |
 
 Example: local trial of one page of 5 listings:
@@ -247,7 +248,7 @@ During `scrape()`, mapped listings are serialized to the v1 wire format and flus
 ### Batch output layout
 
 ```
-output/batches/{clientRunId}/
+output/baank_net/batches/{clientRunId}/
 ├── batch-0001.json      # local wrapper: metadata + inner `request` (wire batch body)
 ├── batch-0002.json
 └── run-summary.json     # batchCount, submittedRecordCount, lastSequence, paths
@@ -263,7 +264,7 @@ Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, b
 |---|---|---|
 | `INGESTION_BATCH_SIZE` | `10` | App-wide default batch size (local/dev) |
 | `BAANK_NET_BATCH_SIZE` | unset | Source-owned override (`BaankNetConfig.batch_size`) |
-| `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Root directory for batch JSON files |
+| `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Default root for sources without a source-owned output directory |
 
 Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).
 
@@ -282,7 +283,7 @@ During `scrape()`, the scraper persists a **durable checkpoint** after each disc
 ### Checkpoint layout
 
 ```
-output/checkpoints/{clientRunId}.json
+output/baank_net/checkpoints/{clientRunId}.json
 ```
 
 Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, crawl scope, contract version, `runStartedAt`, and `crawlRunId` (set once the API accepts the run start). Resume is allowed only when scope and contract version still match the current configuration.
@@ -293,7 +294,7 @@ Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INGESTION_CHECKPOINT_DIR` | `output/checkpoints` | Root directory for checkpoint JSON files |
+| `INGESTION_CHECKPOINT_DIR` | `output/checkpoints` | Default root for sources without a source-owned output directory |
 | `INGESTION_RESUME_CLIENT_RUN_ID` | unset | Resume a partial run with the same run id and batch idempotency keys |
 
 **Resume a partial run** (pass the `clientRunId` from logs or the checkpoint file):
@@ -323,16 +324,16 @@ Checkpoint files are retained instead of being deleted automatically. The
 cross-platform `checkpointctl` tool is dry-run by default:
 
 ```powershell
-py -m tools.checkpoints list
-py -m tools.checkpoints inspect --run-id <clientRunId>
-py -m tools.checkpoints validate
-py -m tools.checkpoints purge --status completed --older-than 30d
-py -m tools.checkpoints purge --status completed --older-than 30d --apply
-py -m tools.checkpoints archive --run-id <clientRunId> --apply
+py -m tools.checkpoints list --source baanknet
+py -m tools.checkpoints inspect --run-id <clientRunId> --source baanknet
+py -m tools.checkpoints validate --source baanknet
+py -m tools.checkpoints purge --source baanknet --status completed --older-than 30d
+py -m tools.checkpoints purge --source baanknet --status completed --older-than 30d --apply
+py -m tools.checkpoints archive --run-id <clientRunId> --source baanknet --apply
 py -m tools.checkpoints restore --archive output/archives/<clientRunId>.zip
-py -m tools.checkpoints quarantine --apply
+py -m tools.checkpoints quarantine --source baanknet --apply
 py -m tools.checkpoints cleanup-temp --older-than 1d --apply
-py -m tools.checkpoints stats
+py -m tools.checkpoints stats --source baanknet
 ```
 
 Use `checkpointctl` instead of `py -m tools.checkpoints` after

@@ -77,8 +77,13 @@ def handoff_settings(tmp_path) -> Settings:
 
 
 @pytest.fixture
-def handoff_source_config() -> BaankNetConfig:
-    return make_source_config(limit=10, page_limit=1, fetch_detail=False)
+def handoff_source_config(tmp_path) -> BaankNetConfig:
+    return make_source_config(
+        limit=10,
+        page_limit=1,
+        fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
+    )
 
 
 def test_handoff_failure_preserves_checkpoint(
@@ -91,7 +96,7 @@ def test_handoff_failure_preserves_checkpoint(
         batch_sink_factory=lambda _run_id: _HandoffFailSink(),
     )
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(handoff_settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
         "utils.http_client.urlopen",

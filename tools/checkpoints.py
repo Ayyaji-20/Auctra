@@ -13,6 +13,7 @@ from typing import Any, Iterable
 from config.settings import Settings
 from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
 from scrapers.dispatch import dispatch
+from scrapers.sources.baank_net import BaankNetConfig
 
 _DURATION_RE = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>[mhdw])$")
 _DURATION_UNITS = {
@@ -127,7 +128,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--checkpoint-dir",
         type=Path,
         default=None,
-        help="checkpoint directory (defaults to INGESTION_CHECKPOINT_DIR)",
+        help="checkpoint directory (defaults to the source-owned directory when --source is set)",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -138,19 +139,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
     inspect_parser = subparsers.add_parser("inspect", help="show one checkpoint")
     inspect_parser.add_argument("--run-id", required=True)
+    inspect_parser.add_argument("--source")
     inspect_parser.set_defaults(handler=_inspect)
 
     validate_parser = subparsers.add_parser("validate", help="validate checkpoint JSON")
+    validate_parser.add_argument("--source")
     validate_parser.set_defaults(handler=_validate)
 
     quarantine_parser = subparsers.add_parser(
         "quarantine", help="move invalid checkpoint files aside"
     )
+    quarantine_parser.add_argument("--source")
     quarantine_parser.add_argument("--apply", action="store_true")
     quarantine_parser.set_defaults(handler=_quarantine)
 
     delete_parser = subparsers.add_parser("delete", help="delete one checkpoint")
     delete_parser.add_argument("--run-id", required=True)
+    delete_parser.add_argument("--source")
     delete_parser.add_argument("--apply", action="store_true")
     delete_parser.set_defaults(handler=_delete)
 
@@ -162,11 +167,13 @@ def _build_parser() -> argparse.ArgumentParser:
     purge_all_parser = subparsers.add_parser(
         "purge-all", help="delete all checkpoint JSON files"
     )
+    purge_all_parser.add_argument("--source")
     purge_all_parser.add_argument("--apply", action="store_true")
     purge_all_parser.set_defaults(handler=_purge_all)
 
     archive_parser = subparsers.add_parser("archive", help="archive checkpoints and batches")
     archive_parser.add_argument("--run-id", required=True)
+    archive_parser.add_argument("--source")
     archive_parser.add_argument("--archive-dir", type=Path, default=None)
     archive_parser.add_argument("--batch-dir", type=Path, default=None)
     archive_parser.add_argument("--apply", action="store_true")
@@ -182,11 +189,13 @@ def _build_parser() -> argparse.ArgumentParser:
     temp_parser = subparsers.add_parser(
         "cleanup-temp", help="remove stale atomic-write temporary files"
     )
+    temp_parser.add_argument("--source")
     temp_parser.add_argument("--older-than", type=parse_duration, default=timedelta(hours=1))
     temp_parser.add_argument("--apply", action="store_true")
     temp_parser.set_defaults(handler=_cleanup_temp)
 
     stats_parser = subparsers.add_parser("stats", help="show checkpoint counts and size")
+    stats_parser.add_argument("--source")
     stats_parser.set_defaults(handler=_stats)
 
     resume_parser = subparsers.add_parser("resume", help="resume a checkpointed source")
@@ -205,8 +214,22 @@ def _add_filter_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _settings_and_dir(args: argparse.Namespace) -> tuple[Settings, Path]:
     settings = Settings()
-    checkpoint_dir = args.checkpoint_dir or Path(settings.ingestion_checkpoint_dir)
+    checkpoint_dir = args.checkpoint_dir
+    if checkpoint_dir is None:
+        source = getattr(args, "source", None)
+        source_root = _source_output_root(source)
+        if source_root is not None:
+            checkpoint_dir = source_root / "checkpoints"
+        else:
+            checkpoint_dir = Path(settings.ingestion_checkpoint_dir)
     return settings, checkpoint_dir
+
+
+def _source_output_root(source: str | None) -> Path | None:
+    """Resolve source-owned artifact roots without changing generic defaults."""
+    if source and source.lower().replace("-", "_") in {"baank_net", "baanknet"}:
+        return Path(BaankNetConfig().output_dir)
+    return None
 
 
 def _list(args: argparse.Namespace) -> int:
@@ -325,7 +348,12 @@ def _archive(args: argparse.Namespace) -> int:
         raise CheckpointError(f"{entry.path.name}: {entry.error}")
 
     archive_dir = args.archive_dir or Path("output/archives")
-    batch_dir = args.batch_dir or Path(settings.ingestion_batch_output_dir)
+    batch_dir = args.batch_dir or (
+        checkpoint_dir.parent / "batches"
+        if checkpoint_dir.name == "checkpoints"
+        and checkpoint_dir.parent.name == "baank_net"
+        else Path(settings.ingestion_batch_output_dir)
+    )
     archive_path = archive_dir / f"{args.run_id}.zip"
     print(f"{'ARCHIVE' if args.apply else 'DRY RUN'} {entry.path} -> {archive_path}")
     if not args.apply:

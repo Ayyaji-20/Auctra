@@ -18,7 +18,7 @@ def test_baank_net_defaults():
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
-    assert config.output_dir == "output/discoveries/baank_net"
+    assert config.output_dir == "output/baank_net"
     assert config.scraper_credential is None
 
 

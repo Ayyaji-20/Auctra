@@ -12,5 +12,5 @@ SOURCE_LISTING_PREFIX = "BAANKNET"
 
 # Legacy single-file path kept for backwards compatibility with direct scraper
 # usage and old output files. Normal crawl runs use source-configured per-run
-# paths under output/discoveries/baank_net.
+# paths under output/baank_net/discoveries.
 OUTPUT_FILE = "baank_net_properties.json"
