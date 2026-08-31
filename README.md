@@ -6,7 +6,7 @@ Collection of scrapers for extracting auction data, pre-processing, and dispatch
 
 ```
 auctra-scrapers/
-├── config/                 # App settings (.env, per-scraper keys and rate limits)
+├── config/                 # App settings only (.env): HTTP, ingestion, checkpoints
 │   └── settings.py
 ├── models/                 # Shared data shapes returned by every scraper
 │   └── auction.py          # AuctionSubmission, PropertySubmission, Address, ...
@@ -16,15 +16,17 @@ auctra-scrapers/
 │   │   └── exceptions.py   # ScrapeError
 │   ├── sinks/              # Batch output sinks (local JSON, ingestion API, factory)
 │   ├── handoff/            # Recoverable batch submission with retries (#13)
-│   └── sources/            # Concrete scrapers (e.g. baank_net.py)
+│   └── sources/            # One self-contained package per source
+│       └── baank_net/      # config, constants, models, parsing, mapping, scraper
 ├── services/               # Outbound API clients
 │   └── auctra_api/         # Auctra API: auth, transport, ingestion service
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
 ├── ingestion/v1/           # Wire serializer for API ingestion contract (#12)
 ├── contracts/ingestion/v1/ # Pinned manifest checksum (#12)
-├── tests/                  # pytest suite (mirrors config, scrapers, utils)
+├── tests/                  # pytest suite (mirrors the package layout)
 │   ├── fixtures/baanknet/  # Redacted BAANKNET listing fixtures (issue #4)
-│   └── ingestion/v1/       # Offline wire contract tests (#12)
+│   ├── ingestion/v1/       # Offline wire contract tests (#12)
+│   └── scrapers/sources/baank_net/  # BaankNet tests + shared test helpers
 ├── docs/                   # Repository documentation (source contracts, runbooks)
 ├── .env.example            # Template for environment variables
 └── requirements.txt
@@ -32,10 +34,11 @@ auctra-scrapers/
 
 | Path | Purpose |
 |------|---------|
-| `config/settings.py` | Loads `.env` and resolves `{SCRAPER_NAME}_API_KEY` / rate limits |
+| `config/settings.py` | Source-agnostic app settings (.env): HTTP, ingestion, checkpoints |
+| `scrapers/sources/baank_net/config.py` | BaankNet launch scope, pagination, pacing, and credential (`BAANK_NET_*`) |
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
-| `scrapers/sources/` | Concrete source scrapers (e.g. BaankNet) |
+| `scrapers/sources/` | One package per source; each owns its config, parsing, and mapping |
 | `scrapers/handoff/` | Page-level batch handoff with bounded retries and checkpoint gating (#13) |
 | `scrapers/sinks/` | Batch handoff targets and the `INGESTION_SINK` factory |
 | `services/auctra_api/` | Auctra API client: credentials, transport, ingestion endpoints |
@@ -172,7 +175,10 @@ python main.py
 
 ### Configuration
 
-Launch scope and pagination are read from `Settings` (`.env` or environment):
+Launch scope, pagination, and pacing belong to the source, not to central app
+settings: they are declared in `scrapers/sources/baank_net/config.py`
+(`BaankNetConfig`). Defaults live in that file; every field can be overridden
+from the environment with the `BAANK_NET_` prefix.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -184,7 +190,9 @@ Launch scope and pagination are read from `Settings` (`.env` or environment):
 | `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
 | `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
 | `BAANK_NET_FETCH_DETAIL` | `true` | On-demand detail GET when listing omits branch, bank property id, or description; set `false` to disable |
-| `BAANK_NET_REQUESTS_PER_SECOND` | unset (uses global `1.0`) | BaankNet politeness; `0.5` ≈ 2s between requests |
+| `BAANK_NET_REQUESTS_PER_SECOND` | `0.5` | BaankNet politeness; `0.5` ≈ 2s between requests |
+| `BAANK_NET_BATCH_SIZE` | unset (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
+| `BAANK_NET_SCRAPER_CREDENTIAL` | unset | Ingestion credential; required when `INGESTION_SINK=http` |
 
 Example: local trial of one page of 5 listings:
 
@@ -213,8 +221,8 @@ Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, b
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INGESTION_BATCH_SIZE` | `10` | Global default batch size (local/dev) |
-| `BAANK_NET_BATCH_SIZE` | unset | Optional per-scraper override |
+| `INGESTION_BATCH_SIZE` | `10` | App-wide default batch size (local/dev) |
+| `BAANK_NET_BATCH_SIZE` | unset | Source-owned override (`BaankNetConfig.batch_size`) |
 | `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Root directory for batch JSON files |
 
 Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).

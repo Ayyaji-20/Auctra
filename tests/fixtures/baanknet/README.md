@@ -49,6 +49,6 @@ PII is redacted (`ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobi
 3. Redact personal and transient fields listed above.
 4. Preserve raw values needed to prove a transform (`propertyTitle` when locality is a type token, `area=0`, auction timestamps).
 5. In the merge request, say what changed on BAANKNET and why the fixture was added or updated.
-6. Re-run: `pytest tests/scrapers/sources/test_baank_net_parser_contract.py tests/scrapers/sources/test_baank_net_discovery.py -q`
+6. Re-run: `pytest tests/scrapers/sources/baank_net -q`
 
 Do not treat live `baank_net_properties.json` as the contract source.

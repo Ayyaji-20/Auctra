@@ -1,0 +1,57 @@
+"""Shared helpers for BaankNet source tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from config.settings import Settings
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+
+FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "baanknet"
+
+
+def load_fixture(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def mock_urlopen_response(status: int = 200, body: bytes = b"{}") -> MagicMock:
+    response = MagicMock()
+    response.status = status
+    response.read.return_value = body
+    response.headers = {"Content-Type": "application/json"}
+    response.__enter__ = lambda self: self
+    response.__exit__ = lambda self, *args: False
+    return response
+
+
+def make_settings(**overrides: object) -> Settings:
+    # Tests never wait on the app-level rate limiter.
+    return Settings(scraper_requests_per_second=100.0, _env_file=None, **overrides)
+
+
+def make_source_config(**overrides: object) -> BaankNetConfig:
+    return BaankNetConfig(_env_file=None, **overrides)
+
+
+class LocalOnlySink:
+    """Sink that is not server-bound, so no batch-size negotiation applies."""
+
+    def accept_batch(self, batch, *, meta) -> None:  # pragma: no cover - not called
+        raise AssertionError("accept_batch should not be called")
+
+    def write_run_summary(self, summary) -> None:  # pragma: no cover - not called
+        raise AssertionError("write_run_summary should not be called")
+
+
+def make_scraper(
+    *,
+    app_settings: Settings | None = None,
+    source_config: BaankNetConfig | None = None,
+    **source_overrides: object,
+) -> BaankNetScraper:
+    return BaankNetScraper(
+        app_settings or make_settings(),
+        source_config=source_config or make_source_config(**source_overrides),
+    )

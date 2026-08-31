@@ -5,13 +5,13 @@ import sys
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.handoff import HandoffError
-from scrapers.sources.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from utils.logger import get_logger
 
 
 def main() -> None:
     logger = get_logger("main")
-    scraper = BaankNetScraper(Settings())
+    scraper = BaankNetScraper(Settings(), source_config=BaankNetConfig())
 
     try:
         auctions = scraper.run()

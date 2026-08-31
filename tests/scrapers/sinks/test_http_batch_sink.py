@@ -264,6 +264,7 @@ def test_factory_defaults_to_local_sink(tmp_path):
         _settings(tmp_path),
         client_run_id=CLIENT_RUN_ID,
         scraper_name="baank_net",
+        scraper_credential=None,
         run_start=_run_start_spec(),
     )
 
@@ -281,10 +282,10 @@ def test_factory_builds_http_sink_and_starts_run(mock_urlopen, tmp_path):
             tmp_path,
             ingestion_sink="http",
             auctra_api_base_url=BASE_URL,
-            baank_net_scraper_credential=CREDENTIAL,
         ),
         client_run_id=CLIENT_RUN_ID,
         scraper_name="baank_net",
+        scraper_credential=CREDENTIAL,
         run_start=_run_start_spec(),
     )
 
@@ -309,5 +310,6 @@ def test_factory_reports_missing_http_configuration(tmp_path, overrides, match):
             settings,
             client_run_id=CLIENT_RUN_ID,
             scraper_name="baank_net",
+            scraper_credential=None,
             run_start=_run_start_spec(),
         )

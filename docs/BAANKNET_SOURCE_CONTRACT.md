@@ -175,7 +175,7 @@ Default target unless configuration overrides it:
 | Invalid override     | fail before crawl starts                                                                                                                                                                                                                          |
 | Page / record cap    | If set, the run is `limited` and `isComplete=false`. Stops after the configured page or record count.                                                                                                                                             |
 | No page / record cap | Crawl **all listings matching the configured filters** (`cityId` + `bankId`): loop `page=1..totalPages` until section 4 termination. Run state `complete`, `isComplete=true`. This is **not** the entire BAANKNET site — only the filtered scope. |
-| Settings placement   | POC env vars in this repo: `BAANK_NET_CITY_ID`, `BAANK_NET_CITY_NAME`, `BAANK_NET_BANK_ID`, `BAANK_NET_BANK_NAME`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT` (see `config/settings.py`)                                                                 |
+| Settings placement   | Source-owned config in `scrapers/sources/baank_net/config.py` (`BaankNetConfig`); overridable via `BAANK_NET_*` env vars such as `BAANK_NET_CITY_ID`, `BAANK_NET_BANK_ID`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT`                                                                 |
 
 
 Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank.

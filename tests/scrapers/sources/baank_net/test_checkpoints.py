@@ -13,9 +13,14 @@ from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.sources.baank_net import BaankNetScraper, SOURCE_LISTING_PREFIX
-
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from tests.scrapers.sources.baank_net.helpers import (
+    load_fixture,
+    make_settings,
+    make_source_config,
+    mock_urlopen_response,
+)
 
 SCOPE = {
     "cityId": 3974,
@@ -28,50 +33,34 @@ SCOPE = {
 }
 
 
-def _load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-
-
-def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
-    from unittest.mock import MagicMock
-
-    mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
-    mock_response.__exit__ = MagicMock(return_value=False)
-    mock_response.status = status
-    mock_response.read.return_value = body
-    mock_response.headers = {"Content-Type": "application/json"}
-    return mock_response
-
-
 @pytest.fixture
 def checkpoint_settings(tmp_path) -> Settings:
-    return Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_limit=2,
-        baank_net_page_limit=None,
-        baank_net_fetch_detail=False,
+    return make_settings(
         ingestion_batch_size=1,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         ingestion_checkpoint_dir=str(tmp_path / "checkpoints"),
-        _env_file=None,
     )
 
 
+@pytest.fixture
+def checkpoint_source_config() -> BaankNetConfig:
+    return make_source_config(limit=2, page_limit=None, fetch_detail=False)
+
+
 def test_scrape_creates_and_finalizes_checkpoint_on_success(
-    checkpoint_settings, tmp_path
+    checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    page1 = _load_fixture("listing_page1_envelope.json")
-    page2 = _load_fixture("listing_last_short_page.json")
+    page1 = load_fixture("listing_page1_envelope.json")
+    page2 = load_fixture("listing_last_short_page.json")
     responses = [json.dumps(page1).encode(), json.dumps(page2).encode()]
 
-    scraper = BaankNetScraper(checkpoint_settings)
+    scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[_mock_urlopen_response(body=b) for b in responses],
+        side_effect=[mock_urlopen_response(body=b) for b in responses],
     ):
         scraper.run()
 
@@ -82,19 +71,19 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
 
 
 def test_scrape_keeps_checkpoint_when_discovery_fails(
-    checkpoint_settings, tmp_path
+    checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    page1 = _load_fixture("listing_page1_envelope.json")
-    bad_page = _load_fixture("listing_empty_past_end.json")
+    page1 = load_fixture("listing_page1_envelope.json")
+    bad_page = load_fixture("listing_empty_past_end.json")
     responses = [json.dumps(page1).encode(), json.dumps(bad_page).encode()]
 
-    scraper = BaankNetScraper(checkpoint_settings)
+    scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[_mock_urlopen_response(body=b) for b in responses],
+        side_effect=[mock_urlopen_response(body=b) for b in responses],
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
             scraper.run()
@@ -109,7 +98,9 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
     assert checkpoint.last_accepted_batch_sequence == 2
 
 
-def test_resume_continues_from_saved_checkpoint(checkpoint_settings, tmp_path):
+def test_resume_continues_from_saved_checkpoint(
+    checkpoint_settings, checkpoint_source_config, tmp_path
+):
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
     run_id = "00000000-0000-4000-8000-000000000001"
     store.save(
@@ -126,16 +117,16 @@ def test_resume_continues_from_saved_checkpoint(checkpoint_settings, tmp_path):
         )
     )
 
-    page2 = _load_fixture("listing_last_short_page.json")
+    page2 = load_fixture("listing_last_short_page.json")
     settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
     )
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=_mock_urlopen_response(body=json.dumps(page2).encode()),
+        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
     ) as mock_urlopen:
         auctions = scraper.run()
 
@@ -147,16 +138,20 @@ def test_resume_continues_from_saved_checkpoint(checkpoint_settings, tmp_path):
     assert store.load(run_id) is None
 
 
-def test_resume_rejects_missing_checkpoint(checkpoint_settings):
+def test_resume_rejects_missing_checkpoint(
+    checkpoint_settings, checkpoint_source_config
+):
     settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": "missing-run-id"}
     )
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="no checkpoint"):
         scraper.run()
 
 
-def test_resume_rejects_corrupt_checkpoint(checkpoint_settings, tmp_path):
+def test_resume_rejects_corrupt_checkpoint(
+    checkpoint_settings, checkpoint_source_config, tmp_path
+):
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
     run_id = "corrupt-run"
     store.path_for(run_id).write_text("{bad", encoding="utf-8")
@@ -164,12 +159,14 @@ def test_resume_rejects_corrupt_checkpoint(checkpoint_settings, tmp_path):
     settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
     )
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="Cannot resume crawl run"):
         scraper.run()
 
 
-def test_resume_rejects_incompatible_scope(checkpoint_settings, tmp_path):
+def test_resume_rejects_incompatible_scope(
+    checkpoint_settings, checkpoint_source_config, tmp_path
+):
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
     run_id = "scope-mismatch-run"
     store.save(
@@ -185,25 +182,25 @@ def test_resume_rejects_incompatible_scope(checkpoint_settings, tmp_path):
     settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
     )
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="crawl scope"):
         scraper.run()
 
 
 def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
-    checkpoint_settings, tmp_path
+    checkpoint_settings, checkpoint_source_config, tmp_path
 ):
-    page1 = _load_fixture("listing_page1_envelope.json")
+    page1 = load_fixture("listing_page1_envelope.json")
     call_count = 0
 
     def urlopen_side_effect(*_args, **_kwargs):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
-            return _mock_urlopen_response(body=json.dumps(page1).encode())
+            return mock_urlopen_response(body=json.dumps(page1).encode())
         raise KeyboardInterrupt()
 
-    scraper = BaankNetScraper(checkpoint_settings)
+    scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
 
@@ -231,20 +228,23 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
 
 
 def test_resume_replays_same_page_with_original_batch_sequences(
-    checkpoint_settings, tmp_path
+    checkpoint_settings, checkpoint_source_config, tmp_path
 ):
     """When checkpoint was not advanced, resume replays the page from sequence 1."""
     store = LocalFileCheckpointStore(Path(checkpoint_settings.ingestion_checkpoint_dir))
     run_id = "00000000-0000-4000-8000-000000000002"
 
-    page1 = _load_fixture("listing_page1_envelope.json")
+    page1 = load_fixture("listing_page1_envelope.json")
     settings = checkpoint_settings.model_copy(
-        update={
-            "ingestion_resume_client_run_id": run_id,
-            "baank_net_page_limit": 1,
-        }
+        update={"ingestion_resume_client_run_id": run_id}
     )
-    scraper = BaankNetScraper(settings)
+    source_config = BaankNetConfig(
+        _env_file=None,
+        limit=2,
+        page_limit=1,
+        fetch_detail=False,
+    )
+    scraper = BaankNetScraper(settings, source_config=source_config)
     store.save(
         CrawlCheckpoint(
             client_run_id=run_id,
@@ -262,7 +262,7 @@ def test_resume_replays_same_page_with_original_batch_sequences(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=_mock_urlopen_response(body=json.dumps(page1).encode()),
+        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
     ):
         scraper.run()
 

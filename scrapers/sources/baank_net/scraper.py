@@ -1,141 +1,92 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.constants import CONTRACT_VERSION
+from ingestion.v1.envelope import build_complete_request
 from ingestion.v1.serializer import serialize_record
-from models.auction import Address, AuctionSubmission, ImageRef, PropertySubmission
+from models.auction import Address, AuctionSubmission, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
-from ingestion.v1.envelope import build_complete_request
 from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
+from scrapers.sources.baank_net.config import BaankNetConfig
+from scrapers.sources.baank_net.constants import (
+    API_BASE_URL,
+    DETAIL_PATH,
+    LISTING_PAGE_URL,
+    LISTING_PATH,
+    OUTPUT_FILE,
+    SITE_ORIGIN,
+    SOURCE_DETAIL_URL,
+    SOURCE_LISTING_PREFIX,
+)
+from scrapers.sources.baank_net.mapping import (
+    address_line1,
+    detail_enrichment_needed,
+    map_area,
+    map_images,
+    map_property_type,
+    non_empty_str,
+    normalize_name,
+    optional_id,
+    parse_datetime,
+    reserve_price,
+)
+from scrapers.sources.baank_net.models import (
+    BaankNetListingRef,
+    CrawlRunIdentity,
+    DiscoveryPageResult,
+    DiscoveryRunResult,
+    RunState,
+)
+from scrapers.sources.baank_net.parsing import (
+    require_non_negative_int,
+    require_positive_int,
+    source_continuation_exhausted,
+)
 from services.auctra_api import AuctraApiError
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
 
-# BaankNet listing API (same call the website uses on /property-listing).
-LISTING_PATH = "/detail/property-filter"
-DETAIL_PATH = "/detail/{property_detail_id}"
-OUTPUT_FILE = "baank_net_properties.json"
-SOURCE_DETAIL_URL = "https://baanknet.com/property-detail/{property_detail_id}"
-SOURCE_LISTING_PREFIX = "BAANKNET"
-
-_TYPE_TOKEN_LOCALITIES = frozenset(
-    {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
-)
-_AREA_UNIT_MAP = {
-    "sq feet": "SQFT",
-    "square feet": "SQFT",
-    "sq ft": "SQFT",
-    "sqft": "SQFT",
-    "sq.m": "SQM",
-    "sq m": "SQM",
-    "square meter": "SQM",
-    "square metres": "SQM",
-    "acre": "ACRE",
-    "acres": "ACRE",
-    "hectare": "HECTARE",
-    "hectares": "HECTARE",
-}
-_PHOTO_FILE_ID_RE = re.compile(
-    r"/Property/Images/.+/(\d+)/(\d+)\.[A-Za-z0-9]+(?:\?.*)?$",
-    re.IGNORECASE,
-)
-
-RunState = Literal["complete", "limited", "failed"]
-
-
-@dataclass(frozen=True)
-class CrawlRunIdentity:
-    """Resolved identity for a new or resumed crawl run."""
-
-    client_run_id: str
-    start_page: int
-    starting_batch_sequence: int
-    run_started_at: datetime
-
-
-@dataclass
-class BaankNetListingRef:
-    """One discovered listing reference. Page position is never identity."""
-
-    property_detail_id: str
-    source_url: str
-    discovered_on_page: int
-    auction_id: str | None = None
-    raw_source: dict[str, JsonValue] = field(default_factory=dict)
-
-
-@dataclass
-class DiscoveryPageResult:
-    requested_page: int
-    current_page: int
-    total_pages: int
-    total: int
-    hit_count: int
-    listing_refs: list[BaankNetListingRef]
-    continuation_exhausted: bool
-
-
-@dataclass
-class DiscoveryRunResult:
-    filters: dict[str, JsonValue]
-    page_size: int
-    page_limit: int | None
-    start_page: int
-    pages_visited: int
-    listing_refs: list[BaankNetListingRef]
-    run_state: RunState
-    is_complete: bool
-    stop_reason: str
-    raw_properties: list[dict[str, JsonValue]] = field(default_factory=list)
-    duration_seconds: float = 0.0
-    error: str | None = None
-    duplicates_skipped: int = 0
-    visited_discovery_states: list[int] = field(default_factory=list)
-    pagination_loop_detected: bool = False
-
 
 class BaankNetScraper(BaseScraper):
-    # Child scraper for baanknet.com — page-based discovery for launch scope.
-
     scraper_name: ClassVar[str] = "baank_net"
-    endpoint: ClassVar[str] = "https://baanknet.com/api/v1/property"
+    endpoint: ClassVar[str] = API_BASE_URL
     requires_api_key: ClassVar[bool] = False
 
     def __init__(
         self,
         settings: Settings,
         *,
+        source_config: BaankNetConfig | None = None,
         batch_sink_factory: Callable[[str], BatchSink] | None = None,
         checkpoint_store_factory: Callable[[], CheckpointStore] | None = None,
     ):
+        self.source_config = source_config or BaankNetConfig()
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
-        self.city_id = settings.baank_net_city_id
-        self.city_name = settings.baank_net_city_name
-        self.bank_id = settings.baank_net_bank_id
-        self.bank_name = settings.baank_net_bank_name
-        self.page = settings.baank_net_page
-        self.limit = settings.baank_net_limit
-        self.page_limit = settings.baank_net_page_limit
-        self.detail_enrichment_enabled = settings.baank_net_fetch_detail
+        self.city_id = self.source_config.city_id
+        self.city_name = self.source_config.city_name
+        self.bank_id = self.source_config.bank_id
+        self.bank_name = self.source_config.bank_name
+        self.page = self.source_config.page
+        self.limit = self.source_config.limit
+        self.page_limit = self.source_config.page_limit
+        self.detail_enrichment_enabled = self.source_config.fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
         self.last_batch_run: BatchRunSummary | None = None
         self.last_checkpoint: CrawlCheckpoint | None = None
@@ -145,6 +96,9 @@ class BaankNetScraper(BaseScraper):
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
         self._checkpoint_store_factory = checkpoint_store_factory
+
+    def resolve_requests_per_second(self, settings: Settings) -> float:
+        return self.source_config.requests_per_second
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
@@ -175,12 +129,11 @@ class BaankNetScraper(BaseScraper):
                 "Chrome/120.0.0.0 Safari/537.36"
             ),
             "Accept": "application/json",
-            "Origin": "https://baanknet.com",
-            "Referer": "https://baanknet.com/property-listing",
+            "Origin": SITE_ORIGIN,
+            "Referer": LISTING_PAGE_URL,
         }
 
     def build_payload(self, page: int | None = None) -> JsonValue:
-        # POST body for the configured launch scope and page size.
         return {
             "search": self._launch_scope_filters(),
             "range": {},
@@ -465,10 +418,9 @@ class BaankNetScraper(BaseScraper):
         )
 
     def _effective_batch_size(self, batch_sink: BatchSink) -> int:
-        configured = self.settings.get_batch_size(self.scraper_name)
+        configured = self.settings.resolve_batch_size(self.source_config.batch_size)
         if not isinstance(batch_sink, ServerBoundSink):
             return configured
-        # Server-advertised limits win when they are stricter than local config.
         negotiated = min(configured, batch_sink.max_batch_records)
         if negotiated != configured:
             self.logger.info(
@@ -486,6 +438,7 @@ class BaankNetScraper(BaseScraper):
                 self.settings,
                 client_run_id=identity.client_run_id,
                 scraper_name=self.scraper_name,
+                scraper_credential=self.source_config.scraper_credential,
                 run_start=RunStartSpec(
                     mode=self.settings.ingestion_run_mode,
                     scope=self._run_start_scope(),
@@ -494,7 +447,6 @@ class BaankNetScraper(BaseScraper):
                 ),
             )
         except (AuctraApiError, ValueError) as exc:
-            # Checkpoint is already durable, so the run stays resumable.
             raise ScrapeError(f"Cannot open ingestion batch sink: {exc}") from exc
 
     def _bind_server_crawl_run(
@@ -513,7 +465,6 @@ class BaankNetScraper(BaseScraper):
 
         server_sequence = batch_sink.server_last_accepted_sequence
         if server_sequence != checkpoint.last_accepted_batch_sequence:
-            # Already-accepted batches replay idempotently, so this is informational.
             self.logger.warning(
                 "Server last accepted sequence %d differs from checkpoint %d for run %s",
                 server_sequence,
@@ -547,9 +498,6 @@ class BaankNetScraper(BaseScraper):
         scrape_error: ScrapeError | None,
         run_aborted: bool = False,
     ) -> None:
-        # After a mid-page handoff failure, a partial tail may remain in the buffer.
-        # Do not flush/submit it here — that would skip the failed sequence and
-        # create a gap on the server (e.g. seq 1 accepted, seq 2 failed, seq 3 sent).
         if not isinstance(scrape_error, HandoffError):
             trailing = batch_buffer.flush()
             if trailing:
@@ -620,7 +568,6 @@ class BaankNetScraper(BaseScraper):
         return "complete"
 
     def _batch_crawl_scope(self) -> dict[str, JsonValue]:
-        # Local scope: source-specific ids, used for checkpoint resume compatibility.
         return {
             "cityId": self.city_id,
             "cityName": self.city_name,
@@ -632,7 +579,6 @@ class BaankNetScraper(BaseScraper):
         }
 
     def _run_start_scope(self) -> dict[str, JsonValue]:
-        # Wire scope: human labels the API compares across resumes of the same run.
         scope: dict[str, JsonValue] = {
             "city": self.city_name,
             "bank": self.bank_name,
@@ -672,7 +618,6 @@ class BaankNetScraper(BaseScraper):
         )
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
-        # Single-page path used by fixture/parser tests.
         crawl_run = self._begin_crawl_run()
         started = time.monotonic()
         crawl_run.begin_discovery_state(self.page)
@@ -815,7 +760,6 @@ class BaankNetScraper(BaseScraper):
         return str(path)
 
     def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
-        # Backward-compatible helper for older tests; prefer save_discovery_summary.
         refs = [
             BaankNetListingRef(
                 property_detail_id=str(item.get("propertyDetailId")),
@@ -823,7 +767,7 @@ class BaankNetScraper(BaseScraper):
                     property_detail_id=item.get("propertyDetailId")
                 ),
                 discovered_on_page=self.page,
-                auction_id=_optional_id(item.get("auctionId")),
+                auction_id=optional_id(item.get("auctionId")),
                 raw_source=item,
             )
             for item in properties
@@ -873,12 +817,12 @@ class BaankNetScraper(BaseScraper):
                         property_detail_id=property_detail_id
                     ),
                     discovered_on_page=requested_page,
-                    auction_id=_optional_id(item.get("auctionId")),
+                    auction_id=optional_id(item.get("auctionId")),
                     raw_source=item,
                 )
             )
 
-        continuation_exhausted = _source_continuation_exhausted(
+        continuation_exhausted = source_continuation_exhausted(
             current_page=current_page,
             total_pages=total_pages,
             hit_count=len(hits),
@@ -909,9 +853,9 @@ class BaankNetScraper(BaseScraper):
         if not isinstance(hits_raw, list):
             raise ScrapeError("BaankNet response did not include a property list")
 
-        current_page = _require_positive_int(data.get("currentPage"), "currentPage")
-        total_pages = _require_positive_int(data.get("totalPages"), "totalPages")
-        total = _require_non_negative_int(data.get("total"), "total")
+        current_page = require_positive_int(data.get("currentPage"), "currentPage")
+        total_pages = require_positive_int(data.get("totalPages"), "totalPages")
+        total = require_non_negative_int(data.get("total"), "total")
 
         properties: list[dict[str, JsonValue]] = []
         for hit in hits_raw:
@@ -922,7 +866,6 @@ class BaankNetScraper(BaseScraper):
         return properties, current_page, total_pages, total
 
     def _extract_properties(self, body: JsonValue) -> list[dict[str, JsonValue]]:
-        # Kept for existing unit tests; discovery uses _parse_listing_envelope.
         if not isinstance(body, dict):
             raise ScrapeError("BaankNet response must be a JSON object")
 
@@ -951,10 +894,10 @@ class BaankNetScraper(BaseScraper):
             return None
 
         property_detail_id = str(external_id)
-        bank_name = _normalize_name(_non_empty_str(item.get("bankName")))
-        city = _normalize_name(_non_empty_str(item.get("cityName")))
-        state = _normalize_name(_non_empty_str(item.get("stateName")))
-        line1 = _normalize_name(_address_line1(item))
+        bank_name = normalize_name(non_empty_str(item.get("bankName")))
+        city = normalize_name(non_empty_str(item.get("cityName")))
+        state = normalize_name(non_empty_str(item.get("stateName")))
+        line1 = normalize_name(address_line1(item))
 
         missing = [
             name
@@ -974,17 +917,15 @@ class BaankNetScraper(BaseScraper):
             )
             return None
 
-        # Listing / property attributes (identity + static property evidence).
-        area_value, area_unit = _map_area(item)
-        possession = _normalize_name(_non_empty_str(item.get("propertyPossessionType")))
-        images = _map_images(item, property_detail_id)
+        area_value, area_unit = map_area(item)
+        possession = normalize_name(non_empty_str(item.get("propertyPossessionType")))
+        images = map_images(item, property_detail_id)
 
-        # Auction-event attributes (may be absent when no auction is scheduled).
-        reserve_price = _reserve_price(item)
-        auction_start = _parse_datetime(item.get("auctionStartTime"))
-        auction_end = _parse_datetime(item.get("auctionEndTime"))
-        emd_deadline = _parse_datetime(item.get("emdEndTime"))
-        inspection_at = _parse_datetime(item.get("inspectionStart"))
+        listing_reserve_price = reserve_price(item)
+        auction_start = parse_datetime(item.get("auctionStartTime"))
+        auction_end = parse_datetime(item.get("auctionEndTime"))
+        emd_deadline = parse_datetime(item.get("emdEndTime"))
+        inspection_at = parse_datetime(item.get("inspectionStart"))
 
         if item.get("isAuctionAvailable") is True and item.get("auctionId") is None:
             self.logger.warning(
@@ -1000,11 +941,11 @@ class BaankNetScraper(BaseScraper):
         return AuctionSubmission(
             source_name="BAANKNET",
             external_id=property_detail_id,
-            external_property_id=_non_empty_str(item.get("propertyUniqueId")),
+            external_property_id=non_empty_str(item.get("propertyUniqueId")),
             bank_name=bank_name,
-            bank_branch=_normalize_name(_non_empty_str(item.get("departmentName"))),
+            bank_branch=normalize_name(non_empty_str(item.get("departmentName"))),
             property=PropertySubmission(
-                property_type=_map_property_type(item),
+                property_type=map_property_type(item),
                 address=Address(
                     line1=line1,
                     city=city,
@@ -1013,15 +954,14 @@ class BaankNetScraper(BaseScraper):
                         str(item["pincode"]) if item.get("pincode") is not None else None
                     ),
                 ),
-                title=_non_empty_str(item.get("propertyHeading")),
-                description=_non_empty_str(item.get("propertyTitle")),
+                title=non_empty_str(item.get("propertyHeading")),
+                description=non_empty_str(item.get("propertyTitle")),
                 occupancy_status=possession,
                 area_value=area_value,
                 area_unit=area_unit,
                 images=images,
             ),
-            # Money is INR numeric amounts; model currency documents the unit.
-            reserve_price=reserve_price,
+            reserve_price=listing_reserve_price,
             emd_amount=None,  # not present on listing `_source`
             currency="INR",
             source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
@@ -1030,8 +970,8 @@ class BaankNetScraper(BaseScraper):
             emd_deadline_at=emd_deadline,
             inspection_at=inspection_at,
             possession_status=possession,
-            contact_name=_normalize_name(_non_empty_str(item.get("inspectionName"))),
-            contact_phone=_non_empty_str(item.get("inspectionMobileNo")),
+            contact_name=normalize_name(non_empty_str(item.get("inspectionName"))),
+            contact_phone=non_empty_str(item.get("inspectionMobileNo")),
         )
 
     def _enrich_from_detail(
@@ -1040,7 +980,7 @@ class BaankNetScraper(BaseScraper):
         property_detail_id: str,
     ) -> AuctionSubmission:
         """Fill empty optionals from detail API when listing evidence is incomplete."""
-        if not _detail_enrichment_needed(auction):
+        if not detail_enrichment_needed(auction):
             return auction
 
         self.logger.info(
@@ -1052,14 +992,13 @@ class BaankNetScraper(BaseScraper):
             return auction
 
         if auction.bank_branch is None:
-            auction.bank_branch = _normalize_name(_non_empty_str(detail.get("branch")))
+            auction.bank_branch = normalize_name(non_empty_str(detail.get("branch")))
 
         if auction.external_property_id is None:
-            auction.external_property_id = _non_empty_str(detail.get("bankPropertyId"))
+            auction.external_property_id = non_empty_str(detail.get("bankPropertyId"))
 
-        # Do not invent required address fields from detail; listing already validated.
         if auction.property.description is None:
-            auction.property.description = _non_empty_str(detail.get("propertyAddress"))
+            auction.property.description = non_empty_str(detail.get("propertyAddress"))
 
         return auction
 
@@ -1072,7 +1011,7 @@ class BaankNetScraper(BaseScraper):
                 method="GET",
                 headers={
                     "Accept": "application/json",
-                    "Origin": "https://baanknet.com",
+                    "Origin": SITE_ORIGIN,
                     "Referer": referer,
                 },
             )
@@ -1121,14 +1060,6 @@ class BaankNetScraper(BaseScraper):
         )
 
 
-def _detail_enrichment_needed(auction: AuctionSubmission) -> bool:
-    return (
-        auction.bank_branch is None
-        or auction.external_property_id is None
-        or auction.property.description is None
-    )
-
-
 def _elapsed_seconds(started: float) -> float:
     return round(time.monotonic() - started, 3)
 
@@ -1140,194 +1071,3 @@ def _stop_reason_for_error(exc: ScrapeError) -> str:
     if "pagination loop" in message:
         return "pagination_loop"
     return "source_error"
-
-
-def _source_continuation_exhausted(
-    *,
-    current_page: int,
-    total_pages: int,
-    hit_count: int,
-    page_size: int,
-) -> bool:
-    if current_page >= total_pages:
-        return True
-    if hit_count == 0:
-        return True
-    if hit_count < page_size:
-        return True
-    return False
-
-
-def _require_positive_int(value: JsonValue, field_name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ScrapeError(
-            f"BaankNet response has invalid or missing {field_name}: {value!r}"
-        )
-    return value
-
-
-def _require_non_negative_int(value: JsonValue, field_name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ScrapeError(
-            f"BaankNet response has invalid or missing {field_name}: {value!r}"
-        )
-    return value
-
-
-def _optional_id(value: JsonValue) -> str | None:
-    if value is None or value == "":
-        return None
-    return str(value)
-
-
-def _non_empty_str(value: JsonValue) -> str | None:
-    if value is None or value == "":
-        return None
-    return str(value)
-
-
-def _normalize_name(value: str | None) -> str | None:
-    """Light normalization only; do not fabricate missing values."""
-    if value is None:
-        return None
-    # Preserve evidence content; just trim and normalize whitespace.
-    return " ".join(value.strip().split())
-
-
-def _map_property_type(item: dict[str, JsonValue]) -> str:
-    """
-    Derive a PropertyType enum from available evidence.
-    If we cannot map confidently, return OTHER.
-    """
-    raw_type = str(item.get("propertyType") or "")
-    raw_subtype = str(item.get("propertySubType") or "")
-    raw = f"{raw_type} {raw_subtype}".strip().lower()
-
-    def has(keyword: str) -> bool:
-        return keyword.lower() in raw
-
-    # Apartment/flat/considered similar residential multi-unit evidence.
-    if has("apartment") or has("flat"):
-        return "RESIDENTIAL_APARTMENT"
-    # Standalone residential units.
-    if has("house") or has("villa") or has("bungalow"):
-        return "RESIDENTIAL_HOUSE"
-    # Land/plots.
-    if has("plot") or has("land"):
-        return "LAND_PLOT"
-    # Commercial.
-    if has("commercial"):
-        return "COMMERCIAL"
-    # Industrial.
-    if has("industrial"):
-        return "INDUSTRIAL"
-    # Agricultural.
-    if has("agricultural") or has("farm"):
-        return "AGRICULTURAL"
-
-    return "OTHER"
-
-
-def _address_line1(item: dict[str, JsonValue]) -> str | None:
-    locality = _non_empty_str(item.get("locality"))
-    if locality is not None and locality.strip().upper() not in _TYPE_TOKEN_LOCALITIES:
-        return locality
-    return _non_empty_str(item.get("propertyTitle"))
-
-
-def _map_area(item: dict[str, JsonValue]) -> tuple[float | None, str | None]:
-    # Prefer carpet/plot `area` when > 0; else built-up when > 0 (Q4 still open).
-    raw_area = item.get("area")
-    if isinstance(raw_area, (int, float)) and not isinstance(raw_area, bool) and raw_area > 0:
-        value = float(raw_area)
-    else:
-        raw_built = item.get("builtUpArea")
-        if (
-            isinstance(raw_built, (int, float))
-            and not isinstance(raw_built, bool)
-            and raw_built > 0
-        ):
-            value = float(raw_built)
-        else:
-            return None, None
-
-    unit_key = str(item.get("measurementAbb") or item.get("measurementName") or "")
-    unit = _AREA_UNIT_MAP.get(unit_key.strip().lower())
-    if unit is None:
-        return None, None
-    return value, unit
-
-
-def _reserve_price(item: dict[str, JsonValue]) -> float | None:
-    primary = _as_float(item.get("propertyPrice"))
-    corroborating = _as_float(item.get("auctionPrice"))
-    if primary is not None:
-        if corroborating is not None and abs(primary - corroborating) > 0.01:
-            # Keep propertyPrice; log inconsistency for diagnostics.
-            return primary
-        return primary
-    return corroborating
-
-
-def _map_images(
-    item: dict[str, JsonValue],
-    property_detail_id: str,
-) -> list[ImageRef]:
-    photos = item.get("photos")
-    if not isinstance(photos, list):
-        return []
-
-    images: list[ImageRef] = []
-    seen_ids: set[str] = set()
-    for photo in photos:
-        url: str | None = None
-        if isinstance(photo, str):
-            url = photo
-        elif isinstance(photo, dict):
-            for key in ("url", "imageUrl", "fileUrl", "path"):
-                candidate = photo.get(key)
-                if isinstance(candidate, str) and candidate:
-                    url = candidate
-                    break
-        if not url:
-            continue
-        doc_id = _image_document_id(url, property_detail_id)
-        if doc_id is not None and doc_id in seen_ids:
-            continue
-        if doc_id is not None:
-            seen_ids.add(doc_id)
-        images.append(ImageRef(url=url, source_document_id=doc_id))
-
-    images.sort(key=lambda image: image.source_document_id or image.url)
-    return images
-
-
-def _image_document_id(url: str, property_detail_id: str) -> str | None:
-    match = _PHOTO_FILE_ID_RE.search(url.replace("\\", "/"))
-    if match is None:
-        return None
-    listed_id, file_id = match.group(1), match.group(2)
-    if listed_id != property_detail_id:
-        return f"{property_detail_id}:{file_id}"
-    return f"{listed_id}:{file_id}"
-
-
-def _parse_datetime(value: JsonValue) -> datetime | date | None:
-    if value is None or value == "":
-        return None
-    text = str(value).strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return None
-
-
-def _as_float(value: JsonValue) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None

@@ -23,19 +23,24 @@ class RunStartSpec:
     scraper_version: str
 
 
-def api_client_config(settings: Settings, *, scraper_name: str) -> ApiClientConfig:
+def api_client_config(
+    settings: Settings,
+    *,
+    scraper_name: str,
+    scraper_credential: str | None,
+) -> ApiClientConfig:
+    """Build API client config. The credential is owned by the source config."""
     base_url = settings.auctra_api_base_url
     if not base_url:
         raise ValueError("AUCTRA_API_BASE_URL is required for the http ingestion sink")
 
-    credential = settings.get_scraper_credential(scraper_name)
-    if not credential:
+    if not scraper_credential:
         env_key = f"{scraper_name}_scraper_credential".upper()
         raise ValueError(f"{env_key} is required for the http ingestion sink")
 
     return ApiClientConfig(
         base_url=base_url,
-        credential=credential,
+        credential=scraper_credential,
         timeout=settings.http_timeout,
         retries=settings.http_retries,
     )
@@ -47,11 +52,16 @@ def create_batch_sink(
     client_run_id: str,
     scraper_name: str,
     run_start: RunStartSpec,
+    scraper_credential: str | None,
 ) -> BatchSink:
     """Build the sink selected by INGESTION_SINK (local JSON files or the API)."""
     if settings.ingestion_sink == "http":
         return HttpBatchSink.start_run(
-            api_client_config(settings, scraper_name=scraper_name),
+            api_client_config(
+                settings,
+                scraper_name=scraper_name,
+                scraper_credential=scraper_credential,
+            ),
             build_run_start_request(
                 client_run_id=client_run_id,
                 mode=run_start.mode,
@@ -59,7 +69,6 @@ def create_batch_sink(
                 started_at=run_start.started_at,
                 scraper_version=run_start.scraper_version,
             ),
-            # Run start is one logical request per crawl run, so the run id is the key.
             idempotency_key=client_run_id,
         )
 

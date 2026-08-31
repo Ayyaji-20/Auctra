@@ -8,7 +8,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from tests.scrapers.sinks.in_memory import InMemoryBatchSink
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
@@ -35,14 +35,18 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
     sink = InMemoryBatchSink()
     settings = Settings(
         scraper_requests_per_second=100.0,
-        baank_net_limit=2,
-        baank_net_page_limit=1,
-        baank_net_fetch_detail=False,
         ingestion_batch_size=1,
         _env_file=None,
     )
+    source_config = BaankNetConfig(
+        _env_file=None,
+        limit=2,
+        page_limit=1,
+        fetch_detail=False,
+    )
     scraper = BaankNetScraper(
         settings,
+        source_config=source_config,
         batch_sink_factory=lambda _client_run_id: sink,
     )
     scraper.output_file = str(tmp_path / "discovery.json")

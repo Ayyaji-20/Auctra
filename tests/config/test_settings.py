@@ -62,58 +62,14 @@ def test_invalid_http_retries_raises():
         Settings(http_retries=-1, _env_file=None)
 
 
-def test_baank_net_defaults():
-    settings = Settings(_env_file=None)
-    assert settings.baank_net_city_id == 3974
-    assert settings.baank_net_city_name == "Bengaluru"
-    assert settings.baank_net_bank_id == 11
-    assert settings.baank_net_bank_name == "Union Bank of India"
-    assert settings.baank_net_page == 1
-    assert settings.baank_net_limit == 10
-    assert settings.baank_net_page_limit is None
-    assert settings.baank_net_fetch_detail is True
-
-
-def test_baank_net_settings_from_env(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("BAANK_NET_CITY_ID", "5000")
-    monkeypatch.setenv("BAANK_NET_BANK_ID", "99")
-    monkeypatch.setenv("BAANK_NET_LIMIT", "3")
-    monkeypatch.setenv("BAANK_NET_PAGE_LIMIT", "2")
-    settings = Settings(_env_file=None)
-    assert settings.baank_net_city_id == 5000
-    assert settings.baank_net_bank_id == 99
-    assert settings.baank_net_limit == 3
-    assert settings.baank_net_page_limit == 2
-
-
-def test_baank_net_page_limit_empty_env_is_none(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("BAANK_NET_PAGE_LIMIT", "")
-    settings = Settings(_env_file=None)
-    assert settings.baank_net_page_limit is None
-
-
-def test_invalid_baank_net_limit_raises():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError, match="baank_net_page and baank_net_limit"):
-        Settings(baank_net_limit=0, _env_file=None)
-
-
-def test_invalid_baank_net_page_limit_raises():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError, match="baank_net_page_limit"):
-        Settings(baank_net_page_limit=0, _env_file=None)
-
-
-def test_ingestion_batch_size_default_and_cap(monkeypatch: pytest.MonkeyPatch):
+def test_resolve_batch_size_uses_default_then_source_override_and_caps():
     settings = Settings(_env_file=None)
     assert settings.ingestion_batch_size == 10
-    assert settings.get_batch_size("baank_net") == 10
+    assert settings.resolve_batch_size() == 10
 
-    monkeypatch.setenv("BAANK_NET_BATCH_SIZE", "150")
-    settings = Settings(_env_file=None)
-    assert settings.get_batch_size("baank_net") == 100
+    # A source override wins over the app default, but never over the contract cap.
+    assert settings.resolve_batch_size(50) == 50
+    assert settings.resolve_batch_size(150) == 100
 
 
 def test_invalid_ingestion_batch_size_raises():

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,53 +10,40 @@ import pytest
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_state import CrawlRunState
-from scrapers.sources.baank_net import BaankNetScraper
-
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
-
-
-def _load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-
-
-def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
-    from unittest.mock import MagicMock
-
-    mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
-    mock_response.__exit__ = MagicMock(return_value=False)
-    mock_response.status = status
-    mock_response.read.return_value = body
-    mock_response.headers = {"Content-Type": "application/json"}
-    return mock_response
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from tests.scrapers.sources.baank_net.helpers import (
+    load_fixture,
+    make_settings,
+    make_source_config,
+    mock_urlopen_response,
+)
 
 
 @pytest.fixture
 def seen_settings() -> Settings:
-    return Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_limit=2,
-        baank_net_page_limit=None,
-        baank_net_fetch_detail=False,
-        _env_file=None,
-    )
+    return make_settings()
+
+
+@pytest.fixture
+def seen_source_config() -> BaankNetConfig:
+    return make_source_config(limit=2, page_limit=None, fetch_detail=False)
 
 
 @patch("utils.http_client.urlopen")
 def test_discover_reports_same_page_duplicate_count(
     mock_urlopen, tmp_path
 ):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_limit=10,
-        baank_net_page_limit=1,
-        baank_net_fetch_detail=False,
+    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    source_config = BaankNetConfig(
         _env_file=None,
+        limit=10,
+        page_limit=1,
+        fetch_detail=False,
     )
-    body = json.dumps(_load_fixture("listing_page1_duplicate_hit.json")).encode()
-    mock_urlopen.return_value = _mock_urlopen_response(body=body)
+    body = json.dumps(load_fixture("listing_page1_duplicate_hit.json")).encode()
+    mock_urlopen.return_value = mock_urlopen_response(body=body)
 
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
     result = scraper.discover()
     scraper.save_discovery_summary(result)
@@ -75,18 +61,18 @@ def test_discover_reports_same_page_duplicate_count(
 
 @patch("utils.http_client.urlopen")
 def test_discover_reports_cross_page_duplicate_count(
-    mock_urlopen, seen_settings, tmp_path
+    mock_urlopen, seen_settings, seen_source_config, tmp_path
 ):
-    page1 = _load_fixture("listing_page1_envelope.json")
+    page1 = load_fixture("listing_page1_envelope.json")
     page2 = json.loads(json.dumps(page1))
     page2["data"]["currentPage"] = 2
     page2["data"]["totalPages"] = 2
     mock_urlopen.side_effect = [
-        _mock_urlopen_response(body=json.dumps(page1).encode()),
-        _mock_urlopen_response(body=json.dumps(page2).encode()),
+        mock_urlopen_response(body=json.dumps(page1).encode()),
+        mock_urlopen_response(body=json.dumps(page2).encode()),
     ]
 
-    scraper = BaankNetScraper(seen_settings)
+    scraper = BaankNetScraper(seen_settings, source_config=seen_source_config)
     scraper.output_file = str(tmp_path / "out.json")
     result = scraper.discover()
 
@@ -99,12 +85,12 @@ def test_discover_reports_cross_page_duplicate_count(
 @patch.object(CrawlRunState, "next_discovery_page", return_value=1)
 @patch("utils.http_client.urlopen")
 def test_discover_marks_pagination_loop_in_summary(
-    mock_urlopen, _mock_next, seen_settings, tmp_path
+    mock_urlopen, _mock_next, seen_settings, seen_source_config, tmp_path
 ):
-    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
-    mock_urlopen.return_value = _mock_urlopen_response(body=page1)
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
-    scraper = BaankNetScraper(seen_settings)
+    scraper = BaankNetScraper(seen_settings, source_config=seen_source_config)
     scraper.output_file = str(tmp_path / "out.json")
 
     with pytest.raises(ScrapeError, match="pagination loop"):
@@ -121,21 +107,21 @@ def test_discover_marks_pagination_loop_in_summary(
 
 @patch("utils.http_client.urlopen")
 def test_next_run_revisits_previously_seen_listings(mock_urlopen, tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_limit=10,
-        baank_net_page_limit=1,
-        baank_net_fetch_detail=False,
+    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    source_config = BaankNetConfig(
         _env_file=None,
+        limit=10,
+        page_limit=1,
+        fetch_detail=False,
     )
-    body = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
-    mock_urlopen.return_value = _mock_urlopen_response(body=body)
+    body = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    mock_urlopen.return_value = mock_urlopen_response(body=body)
 
-    first = BaankNetScraper(settings)
+    first = BaankNetScraper(settings, source_config=source_config)
     first.output_file = str(tmp_path / "first.json")
     first_result = first.discover()
 
-    second = BaankNetScraper(settings)
+    second = BaankNetScraper(settings, source_config=source_config)
     second.output_file = str(tmp_path / "second.json")
     second_result = second.discover()
 

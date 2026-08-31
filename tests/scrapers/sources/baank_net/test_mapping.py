@@ -4,48 +4,50 @@ from __future__ import annotations
 
 import json
 from io import BytesIO
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from urllib.error import HTTPError as UrllibHTTPError
 
 import pytest
 
 from config.settings import Settings
-from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from tests.scrapers.sources.baank_net.helpers import (
+    load_fixture,
+    make_settings,
+    make_source_config,
+    mock_urlopen_response,
+)
 from utils.http_client import HttpResponse
-
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
-
-
-def _load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-
-
-def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
-    mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
-    mock_response.__exit__ = MagicMock(return_value=False)
-    mock_response.status = status
-    mock_response.read.return_value = body
-    mock_response.headers = {"Content-Type": "application/json"}
-    return mock_response
 
 
 @pytest.fixture
 def baank_settings() -> Settings:
-    return Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=False,
-        _env_file=None,
+    return make_settings()
+
+
+@pytest.fixture
+def baank_source_config() -> BaankNetConfig:
+    return make_source_config(fetch_detail=False)
+
+
+def _make_scraper(
+    settings: Settings,
+    *,
+    source_config: BaankNetConfig | None = None,
+) -> BaankNetScraper:
+    return BaankNetScraper(
+        settings,
+        source_config=source_config or make_source_config(fetch_detail=False),
     )
 
 
-def test_listing_normal_maps_listing_and_auction_fields(baank_settings, tmp_path):
-    scraper = BaankNetScraper(baank_settings)
+def test_listing_normal_maps_listing_and_auction_fields(
+    baank_settings, baank_source_config, tmp_path
+):
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
     auctions = scraper.parse_response(
-        HttpResponse(status_code=200, text="", body=_load_fixture("listing_normal.json"))
+        HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
     )
 
     assert len(auctions) == 1
@@ -65,14 +67,16 @@ def test_listing_normal_maps_listing_and_auction_fields(baank_settings, tmp_path
     assert auction.inspection_at is None
 
 
-def test_builtup_area_fallback_and_image_ids(baank_settings, tmp_path):
-    scraper = BaankNetScraper(baank_settings)
+def test_builtup_area_fallback_and_image_ids(
+    baank_settings, baank_source_config, tmp_path
+):
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
     auctions = scraper.parse_response(
         HttpResponse(
             status_code=200,
             text="",
-            body=_load_fixture("listing_builtup_area.json"),
+            body=load_fixture("listing_builtup_area.json"),
         )
     )
 
@@ -85,8 +89,10 @@ def test_builtup_area_fallback_and_image_ids(baank_settings, tmp_path):
     assert auction.property.images[0].source_document_id == "291832:621079"
 
 
-def test_missing_required_records_error_with_source_context(baank_settings, tmp_path):
-    scraper = BaankNetScraper(baank_settings)
+def test_missing_required_records_error_with_source_context(
+    baank_settings, baank_source_config, tmp_path
+):
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
 
     mapped = scraper._try_map_item(
@@ -108,14 +114,16 @@ def test_missing_required_records_error_with_source_context(baank_settings, tmp_
     assert "bankName" in error["fields"]
 
 
-def test_incomplete_optional_fields_remain_nullable(baank_settings, tmp_path):
-    scraper = BaankNetScraper(baank_settings)
+def test_incomplete_optional_fields_remain_nullable(
+    baank_settings, baank_source_config, tmp_path
+):
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
     auctions = scraper.parse_response(
         HttpResponse(
             status_code=200,
             text="",
-            body=_load_fixture("listing_missing_optional.json"),
+            body=load_fixture("listing_missing_optional.json"),
         )
     )
 
@@ -129,18 +137,14 @@ def test_incomplete_optional_fields_remain_nullable(baank_settings, tmp_path):
 
 @patch("utils.http_client.urlopen")
 def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=True,
-        http_retries=0,
-        _env_file=None,
-    )
-    detail_body = json.dumps(_load_fixture("detail_normal.json")).encode()
-    mock_urlopen.return_value = _mock_urlopen_response(body=detail_body)
+    settings = Settings(scraper_requests_per_second=100.0, http_retries=0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=True)
+    detail_body = json.dumps(load_fixture("detail_normal.json")).encode()
+    mock_urlopen.return_value = mock_urlopen_response(body=detail_body)
 
-    scraper = BaankNetScraper(settings)
+    scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
-    listing = _load_fixture("listing_missing_branch.json")
+    listing = load_fixture("listing_missing_branch.json")
     # Bypass parse_response listing HTTP; map refs directly after page parse.
     page = scraper._parse_discovery_page(listing, 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
@@ -154,12 +158,8 @@ def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
 
 @patch("utils.http_client.urlopen")
 def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=True,
-        http_retries=0,
-        _env_file=None,
-    )
+    settings = Settings(scraper_requests_per_second=100.0, http_retries=0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=True)
     fp = BytesIO(b"gone")
     mock_urlopen.side_effect = UrllibHTTPError(
         url="https://baanknet.com/api/v1/property/detail/295100",
@@ -169,8 +169,8 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
         fp=fp,  # type: ignore[arg-type]
     )
 
-    scraper = BaankNetScraper(settings)
-    page = scraper._parse_discovery_page(_load_fixture("listing_missing_branch.json"), 1)
+    scraper = BaankNetScraper(settings, source_config=source_config)
+    page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
@@ -181,18 +181,14 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
 
 @patch("utils.http_client.urlopen")
 def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=True,
-        http_retries=0,
-        _env_file=None,
-    )
-    mock_urlopen.return_value = _mock_urlopen_response(
-        body=json.dumps(_load_fixture("detail_malformed.json")).encode()
+    settings = Settings(scraper_requests_per_second=100.0, http_retries=0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=True)
+    mock_urlopen.return_value = mock_urlopen_response(
+        body=json.dumps(load_fixture("detail_malformed.json")).encode()
     )
 
-    scraper = BaankNetScraper(settings)
-    page = scraper._parse_discovery_page(_load_fixture("listing_missing_branch.json"), 1)
+    scraper = BaankNetScraper(settings, source_config=source_config)
+    page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
@@ -200,15 +196,12 @@ def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
 
 
 def test_listing_wins_over_detail_branch(tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=True,
-        _env_file=None,
-    )
-    scraper = BaankNetScraper(settings)
+    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=True)
+    scraper = BaankNetScraper(settings, source_config=source_config)
     # Listing already has branch; enrichment should not be requested.
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
-        page = scraper._parse_discovery_page(_load_fixture("listing_normal.json"), 1)
+        page = scraper._parse_discovery_page(load_fixture("listing_normal.json"), 1)
         auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert auctions[0].bank_branch == "CHAMRAJPET - BANGALORE-569216"
@@ -216,15 +209,12 @@ def test_listing_wins_over_detail_branch(tmp_path):
 
 
 def test_required_missing_does_not_call_detail(tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=True,
-        _env_file=None,
-    )
-    scraper = BaankNetScraper(settings)
+    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=True)
+    scraper = BaankNetScraper(settings, source_config=source_config)
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
         page = scraper._parse_discovery_page(
-            _load_fixture("listing_missing_required.json"), 1
+            load_fixture("listing_missing_required.json"), 1
         )
         auctions = scraper._map_listing_refs(page.listing_refs)
 
@@ -234,19 +224,16 @@ def test_required_missing_does_not_call_detail(tmp_path):
 
 @patch("utils.http_client.urlopen")
 def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_path):
-    """Default settings fetch detail only when listing omits optional fields."""
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        http_retries=0,
-        _env_file=None,
-    )
-    assert settings.baank_net_fetch_detail is True
-    mock_urlopen.return_value = _mock_urlopen_response(
-        body=json.dumps(_load_fixture("detail_normal.json")).encode()
+    """Default source config fetches detail only when listing omits optional fields."""
+    settings = Settings(scraper_requests_per_second=100.0, http_retries=0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None)
+    assert source_config.fetch_detail is True
+    mock_urlopen.return_value = mock_urlopen_response(
+        body=json.dumps(load_fixture("detail_normal.json")).encode()
     )
 
-    scraper = BaankNetScraper(settings)
-    page = scraper._parse_discovery_page(_load_fixture("listing_missing_branch.json"), 1)
+    scraper = BaankNetScraper(settings, source_config=source_config)
+    page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
@@ -255,14 +242,11 @@ def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_p
 
 
 def test_detail_enrichment_disabled_skips_fetch(tmp_path):
-    settings = Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_fetch_detail=False,
-        _env_file=None,
-    )
-    scraper = BaankNetScraper(settings)
+    settings = Settings(scraper_requests_per_second=100.0, _env_file=None)
+    source_config = BaankNetConfig(_env_file=None, fetch_detail=False)
+    scraper = BaankNetScraper(settings, source_config=source_config)
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
-        page = scraper._parse_discovery_page(_load_fixture("listing_missing_branch.json"), 1)
+        page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
         auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
@@ -270,11 +254,13 @@ def test_detail_enrichment_disabled_skips_fetch(tmp_path):
     mock_fetch.assert_not_called()
 
 
-def test_mixed_page_keeps_valid_and_records_mapping_errors(baank_settings, tmp_path):
-    scraper = BaankNetScraper(baank_settings)
+def test_mixed_page_keeps_valid_and_records_mapping_errors(
+    baank_settings, baank_source_config, tmp_path
+):
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     output_path = tmp_path / "out.json"
     scraper.output_file = str(output_path)
-    normal = _load_fixture("listing_normal.json")["data"]["data"][0]
+    normal = load_fixture("listing_normal.json")["data"]["data"][0]
     invalid = {
         "_id": "bad",
         "_source": {
@@ -308,16 +294,18 @@ def test_mixed_page_keeps_valid_and_records_mapping_errors(baank_settings, tmp_p
     assert payload["count"] == 2
 
 
-def test_image_document_ids_available_for_listing_hash(baank_settings, tmp_path):
+def test_image_document_ids_available_for_listing_hash(
+    baank_settings, baank_source_config, tmp_path
+):
     from ingestion.v1.hashes import listing_hash
 
-    scraper = BaankNetScraper(baank_settings)
+    scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
     auctions = scraper.parse_response(
         HttpResponse(
             status_code=200,
             text="",
-            body=_load_fixture("listing_builtup_area.json"),
+            body=load_fixture("listing_builtup_area.json"),
         )
     )
     auction = auctions[0]

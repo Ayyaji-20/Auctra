@@ -14,8 +14,7 @@ from utils.rate_limiter import RateLimiter
 
 
 class BaseScraper(ABC):
-    # Shared auth, rate limiting, HTTP, logging, and validation for all scrapers.
-    # Children set scraper_name + endpoint and implement parse_response.
+    # Shared scraper pipeline and HTTP behavior.
 
     scraper_name: ClassVar[str]
     endpoint: ClassVar[str]
@@ -43,9 +42,7 @@ class BaseScraper(ABC):
                 f"Set {self.scraper_name.upper()}_API_KEY in the environment or .env."
             )
 
-        self.rate_limiter = RateLimiter(
-            settings.get_requests_per_second(self.scraper_name)
-        )
+        self.rate_limiter = RateLimiter(self.resolve_requests_per_second(settings))
 
         self.http = HttpClient(
             base_url=self.endpoint,
@@ -53,6 +50,10 @@ class BaseScraper(ABC):
             retries=settings.http_retries,
             logger=self.logger,
         )
+
+    def resolve_requests_per_second(self, settings: Settings) -> float:
+        # Sources may override the app-level rate.
+        return settings.get_requests_per_second(self.scraper_name)
 
     def build_headers(self) -> dict[str, str]:
         # Default: Bearer token. Override for other auth styles.

@@ -11,7 +11,13 @@ import pytest
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.sources.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from tests.scrapers.sources.baank_net.helpers import (
+    LocalOnlySink,
+    load_fixture,
+    make_settings,
+    make_source_config,
+)
 from tests.services.auctra_api.conftest import (
     BASE_URL,
     CREDENTIAL,
@@ -21,29 +27,36 @@ from tests.services.auctra_api.conftest import (
     success_envelope,
 )
 
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
 CRAWL_RUN_ID = "00000000-0000-4000-8000-0000000000ff"
-
-
-def _load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
 def _http_settings(tmp_path, **overrides) -> Settings:
     defaults = {
-        "scraper_requests_per_second": 100.0,
-        "baank_net_limit": 2,
-        "baank_net_page_limit": 1,
-        "baank_net_fetch_detail": False,
         "ingestion_batch_size": 1,
         "ingestion_sink": "http",
         "auctra_api_base_url": BASE_URL,
-        "baank_net_scraper_credential": CREDENTIAL,
         "scraper_version": "test-sha",
         "ingestion_batch_output_dir": str(tmp_path / "batches"),
         "ingestion_checkpoint_dir": str(tmp_path / "checkpoints"),
     }
-    return Settings(_env_file=None, **{**defaults, **overrides})
+    return make_settings(**{**defaults, **overrides})
+
+
+def _http_source_config(**overrides) -> BaankNetConfig:
+    defaults = {
+        "limit": 2,
+        "page_limit": 1,
+        "fetch_detail": False,
+        "scraper_credential": CREDENTIAL,
+    }
+    return make_source_config(**{**defaults, **overrides})
+
+
+def _make_http_scraper(tmp_path, *, app_overrides=None, source_overrides=None) -> BaankNetScraper:
+    return BaankNetScraper(
+        _http_settings(tmp_path, **(app_overrides or {})),
+        source_config=_http_source_config(**(source_overrides or {})),
+    )
 
 
 def _run_start_envelope(
@@ -99,12 +112,11 @@ def _complete_envelope(*, is_complete: bool = False) -> bytes:
 
 
 def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
-    settings = _http_settings(tmp_path)
-    scraper = BaankNetScraper(settings)
+    scraper = _make_http_scraper(tmp_path)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(Path(scraper.settings.ingestion_checkpoint_dir))
 
-    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     calls: list[str] = []
     sequence = iter(range(1, 100))
 
@@ -165,7 +177,7 @@ class _FakeServerBoundSink:
 def test_effective_batch_size_takes_the_stricter_limit(
     tmp_path, configured, server_limit, expected
 ):
-    scraper = BaankNetScraper(_http_settings(tmp_path, ingestion_batch_size=configured))
+    scraper = _make_http_scraper(tmp_path, app_overrides={"ingestion_batch_size": configured})
 
     assert (
         scraper._effective_batch_size(_FakeServerBoundSink(server_limit)) == expected
@@ -173,23 +185,15 @@ def test_effective_batch_size_takes_the_stricter_limit(
 
 
 def test_effective_batch_size_ignores_local_sink(tmp_path):
-    scraper = BaankNetScraper(_http_settings(tmp_path, ingestion_batch_size=7))
+    scraper = _make_http_scraper(tmp_path, app_overrides={"ingestion_batch_size": 7})
 
-    class _LocalOnlySink:
-        def accept_batch(self, batch, *, meta):  # pragma: no cover - not called
-            raise AssertionError
-
-        def write_run_summary(self, summary):  # pragma: no cover - not called
-            raise AssertionError
-
-    assert scraper._effective_batch_size(_LocalOnlySink()) == 7
+    assert scraper._effective_batch_size(LocalOnlySink()) == 7
 
 
 def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
-    settings = _http_settings(tmp_path)
-    scraper = BaankNetScraper(settings)
+    scraper = _make_http_scraper(tmp_path)
     scraper.output_file = str(tmp_path / "discovery.json")
-    store = LocalFileCheckpointStore(Path(settings.ingestion_checkpoint_dir))
+    store = LocalFileCheckpointStore(Path(scraper.settings.ingestion_checkpoint_dir))
 
     with patch(
         "utils.http_client.urlopen",
@@ -205,23 +209,23 @@ def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
 
 
 def test_missing_credential_reports_env_var(tmp_path):
-    settings = _http_settings(tmp_path, baank_net_scraper_credential="")
-    scraper = BaankNetScraper(settings)
+    scraper = _make_http_scraper(tmp_path, source_overrides={"scraper_credential": None})
 
     with pytest.raises(ScrapeError, match="BAANK_NET_SCRAPER_CREDENTIAL"):
         scraper.scrape()
 
 
 def test_batch_handoff_failure_does_not_complete_run(tmp_path):
-    settings = _http_settings(
+    scraper = _make_http_scraper(
         tmp_path,
-        ingestion_handoff_max_attempts=1,
-        ingestion_handoff_base_delay_seconds=0.001,
-        ingestion_handoff_max_delay_seconds=0.001,
+        app_overrides={
+            "ingestion_handoff_max_attempts": 1,
+            "ingestion_handoff_base_delay_seconds": 0.001,
+            "ingestion_handoff_max_delay_seconds": 0.001,
+        },
     )
-    scraper = BaankNetScraper(settings)
     scraper.output_file = str(tmp_path / "discovery.json")
-    page1 = json.dumps(_load_fixture("listing_page1_envelope.json")).encode()
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
 
     def urlopen_side_effect(request, *_args, **_kwargs):
         url = request.full_url

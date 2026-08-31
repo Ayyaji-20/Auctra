@@ -10,56 +10,50 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net import BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from tests.ingestion.v1.conftest import validate_against_schema
-from utils.http_client import HttpResponse
-
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet"
-
-
-def _load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-
-
-def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
-    from unittest.mock import MagicMock
-
-    mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
-    mock_response.__exit__ = MagicMock(return_value=False)
-    mock_response.status = status
-    mock_response.read.return_value = body
-    mock_response.headers = {"Content-Type": "application/json"}
-    return mock_response
+from tests.scrapers.sources.baank_net.helpers import (
+    LocalOnlySink,
+    load_fixture,
+    make_scraper,
+    make_settings,
+    make_source_config,
+    mock_urlopen_response,
+)
 
 
 @pytest.fixture
 def batch_settings(tmp_path) -> Settings:
-    return Settings(
-        scraper_requests_per_second=100.0,
-        baank_net_limit=2,
-        baank_net_page_limit=1,
-        baank_net_fetch_detail=False,
+    return make_settings(
         ingestion_batch_size=1,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
-        _env_file=None,
     )
+
+
+@pytest.fixture
+def batch_source_config() -> BaankNetConfig:
+    return make_source_config(limit=2, page_limit=1, fetch_detail=False)
+
+
+def _make_scraper(settings: Settings, source_config: BaankNetConfig) -> BaankNetScraper:
+    return BaankNetScraper(settings, source_config=source_config)
 
 
 def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     batch_settings,
+    batch_source_config,
     batch_request_schema,
     tmp_path,
 ):
-    page1 = _load_fixture("listing_page1_envelope.json")
+    page1 = load_fixture("listing_page1_envelope.json")
     responses = [json.dumps(page1).encode("utf-8")]
 
-    scraper = BaankNetScraper(batch_settings)
+    scraper = _make_scraper(batch_settings, batch_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[_mock_urlopen_response(body=b) for b in responses],
+        side_effect=[mock_urlopen_response(body=b) for b in responses],
     ):
         auctions = scraper.run()
 
@@ -87,24 +81,27 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
 
 
 def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
-    empty_page = _load_fixture("listing_empty_past_end.json")
+    empty_page = load_fixture("listing_empty_past_end.json")
     empty_page["data"]["currentPage"] = 1
     empty_page["data"]["totalPages"] = 1
     settings = Settings(
         scraper_requests_per_second=100.0,
-        baank_net_limit=10,
-        baank_net_page_limit=1,
-        baank_net_fetch_detail=False,
         ingestion_batch_size=10,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
     )
-    scraper = BaankNetScraper(settings)
+    source_config = BaankNetConfig(
+        _env_file=None,
+        limit=10,
+        page_limit=1,
+        fetch_detail=False,
+    )
+    scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=_mock_urlopen_response(body=json.dumps(empty_page).encode("utf-8")),
+        return_value=mock_urlopen_response(body=json.dumps(empty_page).encode("utf-8")),
     ):
         auctions = scraper.run()
 
@@ -119,29 +116,32 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     assert summary["runState"] == "complete"
 
 
-def test_batch_size_respects_per_scraper_override_and_contract_cap(monkeypatch):
+def test_batch_size_respects_source_override_and_contract_cap(monkeypatch):
     monkeypatch.setenv("BAANK_NET_BATCH_SIZE", "250")
-    settings = Settings(_env_file=None)
-    assert settings.get_batch_size("baank_net") == 100
+    scraper = make_scraper(app_settings=make_settings(ingestion_batch_size=10))
+    assert scraper._effective_batch_size(LocalOnlySink()) == 100
 
     monkeypatch.delenv("BAANK_NET_BATCH_SIZE", raising=False)
-    settings = Settings(ingestion_batch_size=10, _env_file=None)
-    assert settings.get_batch_size("baank_net") == 10
+    scraper = make_scraper(app_settings=make_settings(ingestion_batch_size=10))
+    assert scraper._effective_batch_size(LocalOnlySink()) == 10
 
 
 def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
-    page1 = _load_fixture("listing_page1_envelope.json")
-    bad_page = _load_fixture("listing_empty_past_end.json")
+    page1 = load_fixture("listing_page1_envelope.json")
+    bad_page = load_fixture("listing_empty_past_end.json")
     settings = Settings(
         scraper_requests_per_second=100.0,
-        baank_net_limit=2,
-        baank_net_page_limit=None,
-        baank_net_fetch_detail=False,
         ingestion_batch_size=1,
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
     )
-    scraper = BaankNetScraper(settings)
+    source_config = BaankNetConfig(
+        _env_file=None,
+        limit=2,
+        page_limit=None,
+        fetch_detail=False,
+    )
+    scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
     responses = [
         json.dumps(page1).encode("utf-8"),
@@ -150,7 +150,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[_mock_urlopen_response(body=b) for b in responses],
+        side_effect=[mock_urlopen_response(body=b) for b in responses],
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
             scraper.run()
