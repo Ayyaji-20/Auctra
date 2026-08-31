@@ -15,7 +15,8 @@ dependencies = [
 [project.scripts]
 auctra-run = "scrapers.dispatch:main"
 baank-net = "scrapers.sources.baank_net.cli:main"
+checkpointctl = "tools.checkpoints:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["config*", "models*", "scrapers*", "ingestion*", "services*", "utils*"]
+include = ["config*", "models*", "scrapers*", "ingestion*", "services*", "tools*", "utils*"]

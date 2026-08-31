@@ -39,6 +39,6 @@ class LocalFileCheckpointStore:
         atomic_write_json(self.path_for(checkpoint.client_run_id), checkpoint.to_wire())
 
     def finalize(self, client_run_id: str) -> None:
-        path = self.path_for(client_run_id)
-        if path.exists():
-            path.unlink()
+        checkpoint = self.load(client_run_id)
+        if checkpoint is not None:
+            self.save(checkpoint.mark_completed())

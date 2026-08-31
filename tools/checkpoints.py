@@ -1,0 +1,475 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from config.settings import Settings
+from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
+from scrapers.dispatch import dispatch
+
+_DURATION_RE = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>[mhdw])$")
+_DURATION_UNITS = {
+    "m": "minutes",
+    "h": "hours",
+    "d": "days",
+    "w": "weeks",
+}
+
+
+@dataclass(frozen=True)
+class CheckpointEntry:
+    path: Path
+    checkpoint: CrawlCheckpoint | None
+    error: str | None = None
+
+    @property
+    def run_id(self) -> str:
+        return self.path.stem
+
+    @property
+    def updated_at(self) -> datetime | None:
+        if self.checkpoint is None:
+            return None
+        return _parse_timestamp(self.checkpoint.updated_at)
+
+
+def checkpoint_entries(checkpoint_dir: Path) -> list[CheckpointEntry]:
+    if not checkpoint_dir.exists():
+        return []
+
+    entries: list[CheckpointEntry] = []
+    for path in sorted(checkpoint_dir.glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise CheckpointError("checkpoint must contain a JSON object")
+            checkpoint = CrawlCheckpoint.from_wire(payload)
+            _parse_timestamp(checkpoint.updated_at)
+            entries.append(CheckpointEntry(path, checkpoint))
+        except (OSError, json.JSONDecodeError, CheckpointError, TypeError, ValueError) as exc:
+            entries.append(CheckpointEntry(path, None, str(exc)))
+    return entries
+
+
+def select_entries(
+    entries: Iterable[CheckpointEntry],
+    *,
+    run_id: str | None = None,
+    source: str | None = None,
+    statuses: set[str] | None = None,
+    older_than: timedelta | None = None,
+    before: datetime | None = None,
+) -> list[CheckpointEntry]:
+    cutoff = _now() - older_than if older_than is not None else None
+    selected: list[CheckpointEntry] = []
+    for entry in entries:
+        checkpoint = entry.checkpoint
+        if run_id is not None and entry.run_id != run_id:
+            continue
+        if checkpoint is None:
+            continue
+        if source is not None and checkpoint.source_name.lower() != source.lower():
+            continue
+        if statuses is not None and checkpoint.status not in statuses:
+            continue
+        updated_at = entry.updated_at
+        if cutoff is not None and (updated_at is None or updated_at >= cutoff):
+            continue
+        if before is not None and (updated_at is None or updated_at >= before):
+            continue
+        selected.append(entry)
+    return selected
+
+
+def parse_duration(value: str) -> timedelta:
+    match = _DURATION_RE.fullmatch(value.strip().lower())
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            "duration must look like 30d, 12h, 45m, or 2w"
+        )
+    amount = float(match.group("value"))
+    unit = _DURATION_UNITS[match.group("unit")]
+    return timedelta(**{unit: amount})
+
+
+def parse_timestamp(value: str) -> datetime:
+    try:
+        return _parse_timestamp(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "timestamp must be ISO-8601, for example 2026-08-01T00:00:00Z"
+        ) from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.handler(args))
+    except (OSError, ValueError, CheckpointError) as exc:
+        parser.error(str(exc))
+        return 2
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="checkpointctl",
+        description="Inspect, resume, archive, and safely clean crawl checkpoints.",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=None,
+        help="checkpoint directory (defaults to INGESTION_CHECKPOINT_DIR)",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    list_parser = subparsers.add_parser("list", help="list checkpoint files")
+    list_parser.add_argument("--source")
+    list_parser.add_argument("--status", help="comma-separated: active,completed")
+    list_parser.set_defaults(handler=_list)
+
+    inspect_parser = subparsers.add_parser("inspect", help="show one checkpoint")
+    inspect_parser.add_argument("--run-id", required=True)
+    inspect_parser.set_defaults(handler=_inspect)
+
+    validate_parser = subparsers.add_parser("validate", help="validate checkpoint JSON")
+    validate_parser.set_defaults(handler=_validate)
+
+    quarantine_parser = subparsers.add_parser(
+        "quarantine", help="move invalid checkpoint files aside"
+    )
+    quarantine_parser.add_argument("--apply", action="store_true")
+    quarantine_parser.set_defaults(handler=_quarantine)
+
+    delete_parser = subparsers.add_parser("delete", help="delete one checkpoint")
+    delete_parser.add_argument("--run-id", required=True)
+    delete_parser.add_argument("--apply", action="store_true")
+    delete_parser.set_defaults(handler=_delete)
+
+    purge_parser = subparsers.add_parser("purge", help="delete checkpoints by filters")
+    _add_filter_arguments(purge_parser)
+    purge_parser.add_argument("--apply", action="store_true")
+    purge_parser.set_defaults(handler=_purge)
+
+    purge_all_parser = subparsers.add_parser(
+        "purge-all", help="delete all checkpoint JSON files"
+    )
+    purge_all_parser.add_argument("--apply", action="store_true")
+    purge_all_parser.set_defaults(handler=_purge_all)
+
+    archive_parser = subparsers.add_parser("archive", help="archive checkpoints and batches")
+    archive_parser.add_argument("--run-id", required=True)
+    archive_parser.add_argument("--archive-dir", type=Path, default=None)
+    archive_parser.add_argument("--batch-dir", type=Path, default=None)
+    archive_parser.add_argument("--apply", action="store_true")
+    archive_parser.set_defaults(handler=_archive)
+
+    restore_parser = subparsers.add_parser("restore", help="restore an archive")
+    restore_parser.add_argument("--archive", required=True, type=Path)
+    restore_parser.add_argument("--output-dir", type=Path, default=Path("."))
+    restore_parser.add_argument("--overwrite", action="store_true")
+    restore_parser.add_argument("--apply", action="store_true")
+    restore_parser.set_defaults(handler=_restore)
+
+    temp_parser = subparsers.add_parser(
+        "cleanup-temp", help="remove stale atomic-write temporary files"
+    )
+    temp_parser.add_argument("--older-than", type=parse_duration, default=timedelta(hours=1))
+    temp_parser.add_argument("--apply", action="store_true")
+    temp_parser.set_defaults(handler=_cleanup_temp)
+
+    stats_parser = subparsers.add_parser("stats", help="show checkpoint counts and size")
+    stats_parser.set_defaults(handler=_stats)
+
+    resume_parser = subparsers.add_parser("resume", help="resume a checkpointed source")
+    resume_parser.add_argument("--run-id", required=True)
+    resume_parser.add_argument("--source", required=True)
+    resume_parser.set_defaults(handler=_resume)
+    return parser
+
+
+def _add_filter_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--source")
+    parser.add_argument("--status", help="comma-separated: active,completed")
+    parser.add_argument("--older-than", type=parse_duration)
+    parser.add_argument("--before", type=parse_timestamp)
+
+
+def _settings_and_dir(args: argparse.Namespace) -> tuple[Settings, Path]:
+    settings = Settings()
+    checkpoint_dir = args.checkpoint_dir or Path(settings.ingestion_checkpoint_dir)
+    return settings, checkpoint_dir
+
+
+def _list(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entries = select_entries(
+        checkpoint_entries(checkpoint_dir),
+        source=args.source,
+        statuses=_statuses(args.status),
+    )
+    print("run_id | source | status | next_page | updated_at")
+    for entry in entries:
+        checkpoint = entry.checkpoint
+        assert checkpoint is not None
+        print(
+            f"{entry.run_id} | {checkpoint.source_name} | {checkpoint.status} | "
+            f"{checkpoint.next_page} | {checkpoint.updated_at}"
+        )
+    invalid = sum(entry.checkpoint is None for entry in checkpoint_entries(checkpoint_dir))
+    if invalid:
+        print(f"Invalid files: {invalid}", file=sys.stderr)
+    return 0
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entry = next(
+        (item for item in checkpoint_entries(checkpoint_dir) if item.run_id == args.run_id),
+        None,
+    )
+    if entry is None:
+        raise ValueError(f"checkpoint not found: {args.run_id}")
+    if entry.checkpoint is None:
+        raise CheckpointError(f"{entry.path.name}: {entry.error}")
+    print(json.dumps(entry.checkpoint.to_wire(), indent=2, ensure_ascii=False))
+    return 0
+
+
+def _validate(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entries = checkpoint_entries(checkpoint_dir)
+    invalid = [entry for entry in entries if entry.checkpoint is None]
+    for entry in entries:
+        if entry.checkpoint is not None:
+            print(f"OK {entry.path.name}")
+    for entry in invalid:
+        print(f"INVALID {entry.path.name}: {entry.error}", file=sys.stderr)
+    return 1 if invalid else 0
+
+
+def _quarantine(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    invalid = [
+        entry for entry in checkpoint_entries(checkpoint_dir) if entry.checkpoint is None
+    ]
+    quarantine_dir = checkpoint_dir / "quarantine"
+    for entry in invalid:
+        destination = quarantine_dir / entry.path.name
+        print(
+            f"{'QUARANTINE' if args.apply else 'DRY RUN'} "
+            f"{entry.path} -> {destination}"
+        )
+        if args.apply:
+            quarantine_dir.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                raise FileExistsError(f"quarantine file already exists: {destination}")
+            entry.path.replace(destination)
+    if not args.apply and invalid:
+        print("No files changed. Re-run with --apply to execute.")
+    return 1 if invalid else 0
+
+
+def _delete(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entry = _find_entry(checkpoint_entries(checkpoint_dir), args.run_id)
+    if entry.checkpoint is None:
+        raise CheckpointError(f"{entry.path.name}: {entry.error}")
+    _show_plan([entry], apply=args.apply)
+    if args.apply:
+        entry.path.unlink()
+    return 0
+
+
+def _purge(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entries = select_entries(
+        checkpoint_entries(checkpoint_dir),
+        source=args.source,
+        statuses=_statuses(args.status),
+        older_than=args.older_than,
+        before=args.before,
+    )
+    _show_plan(entries, apply=args.apply)
+    if args.apply:
+        for entry in entries:
+            entry.path.unlink()
+    return 0
+
+
+def _purge_all(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entries = [
+        CheckpointEntry(path, None)
+        for path in sorted(checkpoint_dir.glob("*.json"))
+    ] if checkpoint_dir.exists() else []
+    _show_plan(entries, apply=args.apply)
+    if args.apply:
+        for entry in entries:
+            entry.path.unlink()
+    return 0
+
+
+def _archive(args: argparse.Namespace) -> int:
+    settings, checkpoint_dir = _settings_and_dir(args)
+    entry = _find_entry(checkpoint_entries(checkpoint_dir), args.run_id)
+    if entry.checkpoint is None:
+        raise CheckpointError(f"{entry.path.name}: {entry.error}")
+
+    archive_dir = args.archive_dir or Path("output/archives")
+    batch_dir = args.batch_dir or Path(settings.ingestion_batch_output_dir)
+    archive_path = archive_dir / f"{args.run_id}.zip"
+    print(f"{'ARCHIVE' if args.apply else 'DRY RUN'} {entry.path} -> {archive_path}")
+    if not args.apply:
+        return 0
+    if archive_path.exists():
+        raise FileExistsError(f"archive already exists: {archive_path}")
+
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    temporary_path = archive_path.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(entry.path, f"checkpoints/{entry.path.name}")
+        run_batch_dir = batch_dir / args.run_id
+        if run_batch_dir.exists():
+            for path in run_batch_dir.rglob("*"):
+                if path.is_file():
+                    archive.write(path, f"batches/{args.run_id}/{path.relative_to(run_batch_dir)}")
+    temporary_path.replace(archive_path)
+    return 0
+
+
+def _restore(args: argparse.Namespace) -> int:
+    if not args.archive.is_file():
+        raise ValueError(f"archive not found: {args.archive}")
+
+    with zipfile.ZipFile(args.archive) as archive:
+        members = archive.namelist()
+        for member in members:
+            _safe_archive_member(member)
+            print(f"{'RESTORE' if args.apply else 'DRY RUN'} {member}")
+        if not args.apply:
+            print("No files changed. Re-run with --apply to execute.")
+            return 0
+
+        for member in members:
+            destination = args.output_dir / member
+            if destination.exists() and not args.overwrite:
+                raise FileExistsError(
+                    f"restore target already exists: {destination}; use --overwrite"
+                )
+        for member in members:
+            destination = args.output_dir / member
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as source, destination.open("wb") as target:
+                target.write(source.read())
+    return 0
+
+
+def _cleanup_temp(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    cutoff = _now() - args.older_than
+    candidates = [
+        path
+        for path in checkpoint_dir.glob("*.tmp")
+        if path.is_file() and datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff
+    ] if checkpoint_dir.exists() else []
+    for path in candidates:
+        print(f"{'DELETE' if args.apply else 'DRY RUN'} {path}")
+        if args.apply:
+            path.unlink()
+    if not args.apply and candidates:
+        print("No files changed. Re-run with --apply to execute.")
+    return 0
+
+
+def _stats(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entries = checkpoint_entries(checkpoint_dir)
+    counts: dict[str, int] = {"active": 0, "completed": 0, "invalid": 0}
+    total_bytes = 0
+    for entry in entries:
+        total_bytes += entry.path.stat().st_size
+        if entry.checkpoint is None:
+            counts["invalid"] += 1
+        else:
+            counts[entry.checkpoint.status] = counts.get(entry.checkpoint.status, 0) + 1
+    print(f"directory: {checkpoint_dir}")
+    print(f"active: {counts['active']}")
+    print(f"completed: {counts['completed']}")
+    print(f"invalid: {counts['invalid']}")
+    print(f"bytes: {total_bytes}")
+    return 0
+
+
+def _resume(args: argparse.Namespace) -> int:
+    _, checkpoint_dir = _settings_and_dir(args)
+    entry = _find_entry(checkpoint_entries(checkpoint_dir), args.run_id)
+    if entry.checkpoint is None:
+        raise CheckpointError(f"{entry.path.name}: {entry.error}")
+    if entry.checkpoint.status != "active":
+        raise ValueError(f"checkpoint is not resumable: {entry.checkpoint.status}")
+    import os
+
+    os.environ["INGESTION_RESUME_CLIENT_RUN_ID"] = args.run_id
+    dispatch(args.source)
+    return 0
+
+
+def _show_plan(entries: list[CheckpointEntry], *, apply: bool) -> None:
+    action = "DELETE" if apply else "DRY RUN"
+    if not entries:
+        print("No matching checkpoints.")
+        return
+    for entry in entries:
+        print(f"{action} {entry.path}")
+    if not apply:
+        print("No files changed. Re-run with --apply to execute.")
+
+
+def _safe_archive_member(member: str) -> None:
+    path = Path(member)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"unsafe archive member: {member}")
+
+
+def _find_entry(entries: list[CheckpointEntry], run_id: str) -> CheckpointEntry:
+    for entry in entries:
+        if entry.run_id == run_id:
+            return entry
+    raise ValueError(f"checkpoint not found: {run_id}")
+
+
+def _statuses(raw: str | None) -> set[str] | None:
+    if raw is None:
+        return None
+    statuses = {value.strip().lower() for value in raw.split(",") if value.strip()}
+    invalid = statuses - {"active", "completed"}
+    if invalid:
+        raise ValueError(f"invalid status: {', '.join(sorted(invalid))}")
+    return statuses
+
+
+def _parse_timestamp(value: str) -> datetime:
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    timestamp = datetime.fromisoformat(normalized)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

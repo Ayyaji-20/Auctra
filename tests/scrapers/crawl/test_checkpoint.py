@@ -51,6 +51,22 @@ def test_crawl_checkpoint_after_page_accepted():
     assert updated.status == "active"
 
 
+def test_crawl_checkpoint_can_be_marked_completed():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+
+    completed = checkpoint.mark_completed()
+
+    assert completed.status == "completed"
+    assert completed.client_run_id == checkpoint.client_run_id
+    assert completed.run_started_at == checkpoint.run_started_at
+
+
 def test_validate_for_resume_rejects_completed_status():
     checkpoint = CrawlCheckpoint.new_run(
         client_run_id="run-1",
@@ -167,8 +183,10 @@ def test_local_file_checkpoint_store_save_load_finalize(tmp_path):
     assert loaded == checkpoint
 
     store.finalize("run-abc")
-    assert not path.exists()
-    assert store.load("run-abc") is None
+    assert path.exists()
+    finalized = store.load("run-abc")
+    assert finalized is not None
+    assert finalized.status == "completed"
 
 
 def test_local_file_checkpoint_store_rejects_invalid_json(tmp_path):

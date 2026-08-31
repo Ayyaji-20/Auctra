@@ -66,8 +66,10 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
 
     assert scraper.last_batch_run is not None
     run_id = scraper.last_batch_run.client_run_id
-    assert store.load(run_id) is None
-    assert not store.path_for(run_id).exists()
+    finalized = store.load(run_id)
+    assert finalized is not None
+    assert finalized.status == "completed"
+    assert store.path_for(run_id).exists()
 
 
 def test_scrape_keeps_checkpoint_when_discovery_fails(
@@ -96,6 +98,13 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
     assert checkpoint.last_completed_page == 1
     assert checkpoint.next_page == 2
     assert checkpoint.last_accepted_batch_sequence == 2
+    discovery = json.loads(
+        Path(scraper.output_file).read_text(encoding="utf-8")
+    )
+    assert discovery["runState"] == "failed"
+    assert discovery["isComplete"] is False
+    assert discovery["pagesVisited"] == 1
+    assert discovery["count"] == 2
 
 
 def test_resume_continues_from_saved_checkpoint(
@@ -135,7 +144,9 @@ def test_resume_continues_from_saved_checkpoint(
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.client_run_id == run_id
     assert scraper.last_batch_run.batch_sequences == [3, 4]
-    assert store.load(run_id) is None
+    finalized = store.load(run_id)
+    assert finalized is not None
+    assert finalized.status == "completed"
 
 
 def test_resume_rejects_missing_checkpoint(
@@ -225,6 +236,14 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
     )
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["runState"] == "aborted"
+    discovery = json.loads(
+        Path(scraper.output_file).read_text(encoding="utf-8")
+    )
+    assert discovery["runState"] == "aborted"
+    assert discovery["runMode"] == "ABORTED"
+    assert discovery["isComplete"] is False
+    assert discovery["pagesVisited"] == 1
+    assert discovery["count"] == 2
 
 
 def test_resume_replays_same_page_with_original_batch_sequences(

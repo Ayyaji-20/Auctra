@@ -6,7 +6,7 @@ from typing import Literal
 
 from utils.json_types import JsonValue
 
-RunState = Literal["complete", "limited", "failed"]
+RunState = Literal["running", "complete", "limited", "failed", "aborted"]
 
 
 @dataclass(frozen=True)

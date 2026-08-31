@@ -198,10 +198,12 @@ py scrapers\sources\baank_net\run.py
 
 ### Output
 
-- Default output file: `baank_net_properties.json` (gitignored)
+- Default output file: `baank_net_properties.json` (gitignored); updated atomically after every accepted page
 - Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
+- `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
 - Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
 - Local/dev with `BAANK_NET_PAGE_LIMIT` set → `LIMITED` / `isComplete: false`
+- Interrupted or failed crawls retain the last accepted pages in the output JSON
 - Full crawl (page limit unset) until source termination → `COMPLETE` / `isComplete: true`
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
 
@@ -229,7 +231,7 @@ from the environment with the `BAANK_NET_` prefix.
 Example: local trial of one page of 5 listings:
 
 ```bash
-BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
+BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
 ```
 
 ## Bounded batches and local sink (issue #6)
@@ -262,12 +264,12 @@ Effective batch size is `min(configured, 100)` — the frozen v1 contract limit 
 Example: two batches of 5 from a 10-record page:
 
 ```bash
-INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
+INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
 ```
 
 ## Crawl checkpoints and resume (issue #10)
 
-During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are durably accepted. Checkpoints survive process crashes; on success the checkpoint file is removed so the next run starts fresh. **Ctrl+C / kill** leaves the checkpoint in place with `runState: aborted` in the batch run summary so you can resume with the same `clientRunId`.
+During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are durably accepted. Checkpoints survive process crashes; on success the checkpoint is retained with `status: completed` for audit and cleanup. **Ctrl+C / kill** leaves the checkpoint active so you can resume with the same `clientRunId`.
 
 ### Checkpoint layout
 
@@ -289,12 +291,33 @@ Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, 
 Example: start a limited run, note the `clientRunId` from batch output or logs, then resume after an interrupt:
 
 ```bash
-BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
+BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
 # interrupt or let it finish page 1 only with a failure on page 2, then:
-INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py scrapers/sources/baank_net/run.py
+INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py run.py baanknet
 ```
 
 Inject a custom store in tests via `BaankNetScraper(settings, checkpoint_store_factory=...)`.
+
+### Checkpoint administration
+
+Checkpoint files are retained instead of being deleted automatically. The
+cross-platform `checkpointctl` tool is dry-run by default:
+
+```powershell
+py -m tools.checkpoints list
+py -m tools.checkpoints inspect --run-id <clientRunId>
+py -m tools.checkpoints validate
+py -m tools.checkpoints purge --status completed --older-than 30d
+py -m tools.checkpoints purge --status completed --older-than 30d --apply
+py -m tools.checkpoints archive --run-id <clientRunId> --apply
+py -m tools.checkpoints restore --archive output/archives/<clientRunId>.zip
+py -m tools.checkpoints quarantine --apply
+py -m tools.checkpoints cleanup-temp --older-than 1d --apply
+py -m tools.checkpoints stats
+```
+
+Use `checkpointctl` instead of `py -m tools.checkpoints` after
+`pip install -e .`. Destructive commands require `--apply`.
 
 ## Ingestion API submission (issue #11)
 
@@ -324,7 +347,7 @@ Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `
 INGESTION_SINK=http \
 AUCTRA_API_BASE_URL=http://localhost:3000 \
 BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
-BAANK_NET_PAGE_LIMIT=1 py scrapers/sources/baank_net/run.py
+BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
 ```
 
 Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are shown once. They are never logged: `redact_secrets` masks both `Bearer …` and bare `ak_….…` tokens.

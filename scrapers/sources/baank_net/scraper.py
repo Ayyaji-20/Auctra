@@ -59,6 +59,7 @@ from scrapers.sources.baank_net.parsing import (
     source_continuation_exhausted,
 )
 from services.auctra_api import AuctraApiError
+from utils.atomic_json import atomic_write_json
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
 
@@ -154,6 +155,7 @@ class BaankNetScraper(BaseScraper):
         start_page: int | None = None,
         on_page_listings: Callable[[list[BaankNetListingRef], int], None]
         | None = None,
+        on_page_accepted: Callable[[int], None] | None = None,
     ) -> DiscoveryRunResult:
         """Walk listing pages one at a time and emit listing references."""
         crawl_run = self.crawl_run or self._begin_crawl_run()
@@ -166,6 +168,18 @@ class BaankNetScraper(BaseScraper):
         stop_reason = "source_termination"
         run_state: RunState = "complete"
         is_complete = True
+        self.last_discovery = self._build_discovery_result(
+            pages_visited=0,
+            listing_refs=all_refs,
+            raw_properties=raw_properties,
+            run_state="running",
+            is_complete=False,
+            stop_reason="in_progress",
+            duration_seconds=0.0,
+            crawl_run=crawl_run,
+            start_page=initial_page,
+        )
+        self.save_discovery_summary(self.last_discovery)
 
         try:
             while True:
@@ -185,12 +199,27 @@ class BaankNetScraper(BaseScraper):
                 page_result = self._parse_discovery_page(response.body, current_page)
                 pages_visited += 1
                 admitted = self._admit_listing_refs(crawl_run, page_result.listing_refs)
+                if on_page_listings is not None:
+                    on_page_listings(admitted, current_page)
                 all_refs.extend(admitted)
                 raw_properties.extend(
                     ref.raw_source for ref in admitted if ref.raw_source
                 )
-                if on_page_listings is not None:
-                    on_page_listings(admitted, current_page)
+
+                self.last_discovery = self._build_discovery_result(
+                    pages_visited=pages_visited,
+                    listing_refs=all_refs,
+                    raw_properties=raw_properties,
+                    run_state="running",
+                    is_complete=False,
+                    stop_reason="in_progress",
+                    duration_seconds=_elapsed_seconds(started),
+                    crawl_run=crawl_run,
+                    start_page=initial_page,
+                )
+                self.save_discovery_summary(self.last_discovery)
+                if on_page_accepted is not None:
+                    on_page_accepted(current_page)
 
                 if page_result.continuation_exhausted:
                     stop_reason = "source_termination"
@@ -218,6 +247,7 @@ class BaankNetScraper(BaseScraper):
                 start_page=initial_page,
             )
             self.last_discovery = result
+            self.save_discovery_summary(result)
             self.logger.info(
                 "Discovery finished: state=%s pages=%s refs=%s reason=%s duration=%.3fs",
                 result.run_state,
@@ -269,6 +299,8 @@ class BaankNetScraper(BaseScraper):
                 observed_at=observed_at,
                 page=page,
             )
+
+        def on_page_accepted(page: int) -> None:
             self._advance_checkpoint_after_page(
                 checkpoint_store,
                 client_run_id=client_run_id,
@@ -282,6 +314,7 @@ class BaankNetScraper(BaseScraper):
                 self.discover(
                     start_page=identity.start_page,
                     on_page_listings=on_page_listings,
+                    on_page_accepted=on_page_accepted,
                 )
             except ScrapeError as exc:
                 scrape_error = exc
@@ -304,6 +337,10 @@ class BaankNetScraper(BaseScraper):
                 checkpoint_store.finalize(client_run_id)
                 self.last_checkpoint = None
             if self.last_discovery is not None:
+                if run_aborted:
+                    self.last_discovery.run_state = "aborted"
+                    self.last_discovery.is_complete = False
+                    self.last_discovery.stop_reason = "interrupted"
                 self.last_discovery.duration_seconds = _elapsed_seconds(started)
                 self.save_discovery_summary(self.last_discovery)
 
@@ -715,6 +752,10 @@ class BaankNetScraper(BaseScraper):
             run_mode = "FAILED"
         elif discovery.is_complete:
             run_mode = "COMPLETE"
+        elif discovery.run_state == "aborted":
+            run_mode = "ABORTED"
+        elif discovery.run_state == "running":
+            run_mode = "RUNNING"
         else:
             run_mode = "LIMITED"
         payload = {
@@ -746,10 +787,7 @@ class BaankNetScraper(BaseScraper):
             ],
             "properties": discovery.raw_properties,
         }
-        path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False, default=str),
-            encoding="utf-8",
-        )
+        atomic_write_json(path, payload)
         self.logger.info(
             "Wrote %d listing refs to %s (runState=%s, isComplete=%s)",
             len(discovery.listing_refs),

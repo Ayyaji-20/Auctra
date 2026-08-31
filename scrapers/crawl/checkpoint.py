@@ -109,6 +109,14 @@ class CrawlCheckpoint:
             updated_at=_utc_now_iso(),
         )
 
+    def mark_completed(self) -> CrawlCheckpoint:
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            status="completed",
+            updated_at=_utc_now_iso(),
+        )
+
     def run_started_at_datetime(self) -> datetime:
         return datetime.fromisoformat(self.run_started_at)
 

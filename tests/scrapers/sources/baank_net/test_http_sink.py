@@ -146,9 +146,10 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
         f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/complete"
     )
     assert scraper.last_crawl_run_id == CRAWL_RUN_ID
-    # Success finalizes the checkpoint, so nothing is left to resume.
     assert scraper.last_batch_run is not None
-    assert store.load(scraper.last_batch_run.client_run_id) is None
+    checkpoint = store.load(scraper.last_batch_run.client_run_id)
+    assert checkpoint is not None
+    assert checkpoint.status == "completed"
 
 
 class _FakeServerBoundSink:
