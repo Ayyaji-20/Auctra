@@ -43,6 +43,19 @@ class DiscoveryPageResult:
     continuation_exhausted: bool
 
 
+@dataclass(frozen=True)
+class DiscoveryResumeState:
+    """Prior discovery output reloaded when resuming an interrupted crawl."""
+
+    listing_refs: list[BaankNetListingRef]
+    raw_properties: list[dict[str, JsonValue]]
+    pages_visited: int
+    start_page: int
+    visited_discovery_states: list[int]
+    duplicates_skipped: int
+    pagination_loop_detected: bool
+
+
 @dataclass
 class DiscoveryRunResult:
     """Outcome of a full discovery walk across listing pages."""

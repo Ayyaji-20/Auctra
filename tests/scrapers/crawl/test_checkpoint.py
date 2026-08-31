@@ -21,6 +21,20 @@ SCOPE = {
 }
 
 
+def test_with_last_accepted_batch_sequence_updates_sequence_only():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=3,
+        contract_version=CONTRACT_VERSION,
+    )
+    updated = checkpoint.with_last_accepted_batch_sequence(4)
+    assert updated.next_page == 3
+    assert updated.last_completed_page is None
+    assert updated.last_accepted_batch_sequence == 4
+
+
 def test_crawl_checkpoint_round_trip_wire():
     checkpoint = CrawlCheckpoint.new_run(
         client_run_id="run-1",

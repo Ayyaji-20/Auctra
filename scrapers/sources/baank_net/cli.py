@@ -9,9 +9,14 @@ from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from utils.logger import get_logger
 
 
-def main() -> None:
+def main(*, resume_client_run_id: str | None = None) -> None:
     logger = get_logger("baank_net")
-    scraper = BaankNetScraper(Settings(), source_config=BaankNetConfig())
+    settings = Settings()
+    if resume_client_run_id:
+        settings = settings.model_copy(
+            update={"ingestion_resume_client_run_id": resume_client_run_id}
+        )
+    scraper = BaankNetScraper(settings, source_config=BaankNetConfig())
 
     try:
         auctions = scraper.run()

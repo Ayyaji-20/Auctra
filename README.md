@@ -265,6 +265,8 @@ Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, b
 
 Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).
 
+After each discovery page, any **partial batch** (fewer than `INGESTION_BATCH_SIZE` records) is flushed and submitted before the checkpoint advances, so records are not held only in memory until the buffer fills. On resume, the scraper aligns its next batch sequence with the API's `lastAcceptedSequence` when the server is ahead of the local checkpoint.
+
 Example: two batches of 5 from a 10-record page:
 
 ```bash
@@ -292,12 +294,23 @@ Each file records `nextPage`, `lastCompletedPage`, `lastAcceptedBatchSequence`, 
 | `INGESTION_CHECKPOINT_DIR` | `output/checkpoints` | Root directory for checkpoint JSON files |
 | `INGESTION_RESUME_CLIENT_RUN_ID` | unset | Resume a partial run with the same run id and batch idempotency keys |
 
-Example: start a limited run, note the `clientRunId` from batch output or logs, then resume after an interrupt:
+**Resume a partial run** (pass the `clientRunId` from logs or the checkpoint file):
 
-```bash
-BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
-# interrupt or let it finish page 1 only with a failure on page 2, then:
-INGESTION_RESUME_CLIENT_RUN_ID=<clientRunId> py run.py baanknet
+```powershell
+py run.py baanknet fca08d73-4c94-4227-a289-070b15111262
+```
+
+Or use the checkpoint tool:
+
+```powershell
+py -m tools.checkpoints resume --run-id <clientRunId> --source baanknet
+```
+
+For a **new run**, omit the id (and clear any leftover env var):
+
+```powershell
+Remove-Item Env:INGESTION_RESUME_CLIENT_RUN_ID -ErrorAction SilentlyContinue
+py run.py baanknet
 ```
 
 Inject a custom store in tests via `BaankNetScraper(settings, checkpoint_store_factory=...)`.

@@ -416,10 +416,8 @@ def _resume(args: argparse.Namespace) -> int:
         raise CheckpointError(f"{entry.path.name}: {entry.error}")
     if entry.checkpoint.status != "active":
         raise ValueError(f"checkpoint is not resumable: {entry.checkpoint.status}")
-    import os
 
-    os.environ["INGESTION_RESUME_CLIENT_RUN_ID"] = args.run_id
-    dispatch(args.source)
+    dispatch(args.source, resume_client_run_id=args.run_id)
     return 0
 
 

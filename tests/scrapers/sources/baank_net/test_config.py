@@ -14,7 +14,7 @@ def test_baank_net_defaults():
     assert config.limit == 10
     assert config.page_limit is None
     assert config.fetch_detail is True
-    assert config.request_delay_seconds == 2.0
+    assert config.request_delay_seconds == 6.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None

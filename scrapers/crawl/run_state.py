@@ -42,6 +42,21 @@ class CrawlRunState:
         self._emitted_listing_identities.add(identity)
         return True
 
+    def restore_prior_progress(
+        self,
+        *,
+        visited_discovery_states: list[int],
+        emitted_external_ids: list[str],
+        duplicates_skipped: int = 0,
+        pagination_loop_detected: bool = False,
+    ) -> None:
+        """Restore in-memory dedupe and pagination state from a prior discovery JSON."""
+        self._visited_discovery_states.update(visited_discovery_states)
+        for external_id in emitted_external_ids:
+            self._emitted_listing_identities.add(self.listing_identity(external_id))
+        self.duplicates_skipped = duplicates_skipped
+        self.pagination_loop_detected = pagination_loop_detected
+
     def _fail_pagination_loop(self, state: int) -> None:
         self.pagination_loop_detected = True
         raise ScrapeError(

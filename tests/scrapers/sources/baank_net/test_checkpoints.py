@@ -246,6 +246,56 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
     assert discovery["count"] == 2
 
 
+def test_resume_accumulates_discovery_json_count(
+    checkpoint_settings, checkpoint_source_config, tmp_path
+):
+    page1 = load_fixture("listing_page1_envelope.json")
+    page2 = load_fixture("listing_last_short_page.json")
+    output_file = tmp_path / "discovery.json"
+
+    call_count = 0
+
+    def urlopen_side_effect(*_args, **_kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return mock_urlopen_response(body=json.dumps(page1).encode())
+        raise KeyboardInterrupt()
+
+    scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
+    scraper.output_file = str(output_file)
+
+    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
+        with pytest.raises(KeyboardInterrupt):
+            scraper.scrape()
+
+    assert scraper.last_batch_run is not None
+    run_id = scraper.last_batch_run.client_run_id
+    interrupted = json.loads(output_file.read_text(encoding="utf-8"))
+    assert interrupted["count"] == 2
+    assert interrupted["clientRunId"] == run_id
+
+    resume_settings = checkpoint_settings.model_copy(
+        update={"ingestion_resume_client_run_id": run_id}
+    )
+    resume_scraper = BaankNetScraper(
+        resume_settings, source_config=checkpoint_source_config
+    )
+    resume_scraper.output_file = str(output_file)
+
+    with patch(
+        "utils.http_client.urlopen",
+        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
+    ):
+        resume_scraper.run()
+
+    merged = json.loads(output_file.read_text(encoding="utf-8"))
+    assert merged["count"] == 4
+    assert len(merged["properties"]) == 4
+    assert merged["clientRunId"] == run_id
+    assert merged["pagesVisited"] == 2
+
+
 def test_resume_replays_same_page_with_original_batch_sequences(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):

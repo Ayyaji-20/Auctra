@@ -109,6 +109,17 @@ class CrawlCheckpoint:
             updated_at=_utc_now_iso(),
         )
 
+    def with_last_accepted_batch_sequence(
+        self,
+        last_accepted_batch_sequence: int,
+    ) -> CrawlCheckpoint:
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            last_accepted_batch_sequence=last_accepted_batch_sequence,
+            updated_at=_utc_now_iso(),
+        )
+
     def mark_completed(self) -> CrawlCheckpoint:
         return replace(
             self,

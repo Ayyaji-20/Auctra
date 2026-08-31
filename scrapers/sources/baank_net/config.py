@@ -15,7 +15,7 @@ class BaankNetConfig(BaseSettings):
     page_limit: int | None = None
 
     fetch_detail: bool = True
-    request_delay_seconds: float = 2.0
+    request_delay_seconds: float = 6.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
 
