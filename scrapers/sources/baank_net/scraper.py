@@ -100,6 +100,33 @@ class BaankNetScraper(BaseScraper):
         self._checkpoint_store_factory = checkpoint_store_factory
         self._active_client_run_id: str | None = None
 
+    def _configure_run_output_file(self, client_run_id: str) -> None:
+        """Use one discovery file per run unless a caller explicitly supplied a path."""
+        if self.output_file != OUTPUT_FILE:
+            return
+
+        run_path = Path(self.source_config.output_dir) / f"{client_run_id}.json"
+        resume_id = self.settings.ingestion_resume_client_run_id
+        legacy_path = Path(OUTPUT_FILE)
+
+        # Keep compatibility with the old fixed file when it belongs to this
+        # resumed run. Future runs use the per-run directory and never overwrite it.
+        if resume_id and legacy_path.is_file() and not run_path.is_file():
+            try:
+                legacy_payload = json.loads(
+                    legacy_path.read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError):
+                legacy_payload = None
+            if (
+                isinstance(legacy_payload, dict)
+                and legacy_payload.get("clientRunId") == client_run_id
+            ):
+                self.output_file = str(legacy_path)
+                return
+
+        self.output_file = str(run_path)
+
     def resolve_request_delay_seconds(self, settings: Settings) -> float:
         return self.source_config.request_delay_seconds
 
@@ -308,6 +335,7 @@ class BaankNetScraper(BaseScraper):
         auctions: list[AuctionSubmission] = []
         checkpoint_store = self._create_checkpoint_store()
         identity = self._resolve_run_identity(checkpoint_store)
+        self._configure_run_output_file(identity.client_run_id)
         observed_at = datetime.now(timezone.utc)
         batch_sink = self._create_batch_sink(identity)
         self._bind_server_crawl_run(checkpoint_store, batch_sink)

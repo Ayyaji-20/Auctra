@@ -15,11 +15,13 @@ class BaankNetConfig(BaseSettings):
     page_limit: int | None = None
 
     fetch_detail: bool = True
-    request_delay_seconds: float = 6.0
+    request_delay_seconds: float = 10.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
 
     batch_size: int | None = None
+
+    output_dir: str = "output/discoveries/baank_net"
 
     scraper_credential: str | None = None
 

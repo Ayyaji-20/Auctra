@@ -198,7 +198,8 @@ py scrapers\sources\baank_net\run.py
 
 ### Output
 
-- Default output file: `baank_net_properties.json` (gitignored); updated atomically after every accepted page
+- Per-run output file: `output/discoveries/baank_net/{clientRunId}.json` (gitignored); updated atomically after every accepted page
+- Resuming a run reuses that run's JSON file; starting a new run creates a new file and preserves previous run output
 - Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
 - `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
 - Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
@@ -230,6 +231,7 @@ from the environment with the `BAANK_NET_` prefix.
 
 Effective pause per request: `REQUEST_DELAY_SECONDS` + random(`JITTER_MIN`, `JITTER_MAX`) — default roughly **2.3–3.2s**.
 | `BAANK_NET_BATCH_SIZE` | unset (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
+| `BAANK_NET_OUTPUT_DIR` | `output/discoveries/baank_net` | Directory for per-run discovery JSON files |
 | `BAANK_NET_SCRAPER_CREDENTIAL` | unset | Ingestion credential; required when `INGESTION_SINK=http` |
 
 Example: local trial of one page of 5 listings:

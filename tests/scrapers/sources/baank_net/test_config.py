@@ -14,10 +14,11 @@ def test_baank_net_defaults():
     assert config.limit == 10
     assert config.page_limit is None
     assert config.fetch_detail is True
-    assert config.request_delay_seconds == 6.0
+    assert config.request_delay_seconds == 10.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
+    assert config.output_dir == "output/discoveries/baank_net"
     assert config.scraper_credential is None
 
 
@@ -51,9 +52,11 @@ def test_invalid_baank_net_page_limit_raises():
 
 def test_baank_net_batch_size_and_credential_from_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("BAANK_NET_BATCH_SIZE", "25")
+    monkeypatch.setenv("BAANK_NET_OUTPUT_DIR", "output/custom-discoveries")
     monkeypatch.setenv("BAANK_NET_SCRAPER_CREDENTIAL", "ak_key.secret")
     config = BaankNetConfig(_env_file=None)
     assert config.batch_size == 25
+    assert config.output_dir == "output/custom-discoveries"
     assert config.scraper_credential == "ak_key.secret"
 
 

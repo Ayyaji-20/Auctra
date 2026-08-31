@@ -17,6 +17,34 @@ from tests.scrapers.sources.baank_net.helpers import (
 from utils.http_client import HttpResponse
 
 
+def test_run_output_file_is_unique_per_client_run(tmp_path):
+    source_config = make_source_config(output_dir=str(tmp_path / "discoveries"))
+    scraper = BaankNetScraper(
+        make_settings(),
+        source_config=source_config,
+    )
+
+    scraper._configure_run_output_file("run-one")
+
+    assert scraper.output_file == str(
+        tmp_path / "discoveries" / "run-one.json"
+    )
+
+
+def test_explicit_output_file_is_preserved(tmp_path):
+    source_config = make_source_config(output_dir=str(tmp_path / "discoveries"))
+    scraper = BaankNetScraper(
+        make_settings(),
+        source_config=source_config,
+    )
+    explicit_path = tmp_path / "custom.json"
+    scraper.output_file = str(explicit_path)
+
+    scraper._configure_run_output_file("run-one")
+
+    assert scraper.output_file == str(explicit_path)
+
+
 def _sample_property(
     *,
     property_detail_id: int = 1001,
