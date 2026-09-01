@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ingestion.v1.identity import namespaced_source_id
 from scrapers.base.exceptions import ScrapeError
 
 
@@ -16,8 +17,7 @@ class CrawlRunState:
     _emitted_listing_identities: set[str] = field(default_factory=set, repr=False)
 
     def listing_identity(self, external_id: str) -> str:
-        normalized_source = self.source_name.replace("_", "").upper()
-        return f"{normalized_source}:{external_id}"
+        return namespaced_source_id(self.source_name, external_id)
 
     @property
     def visited_discovery_states(self) -> list[int]:

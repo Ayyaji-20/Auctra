@@ -11,6 +11,7 @@ from ingestion.v1.constants import (
 )
 from ingestion.v1.formats import decimal_string, to_utc_z
 from ingestion.v1.hashes import record_hashes
+from ingestion.v1.identity import resolve_listing_identity
 
 
 def _money(amount: float, currency: str) -> dict[str, str]:
@@ -53,16 +54,17 @@ def serialize_record(
 
     prop = auction.property
     addr = prop.address
+    identity = resolve_listing_identity(auction)
     return {
-        "recordKey": f"{auction.source_name}:{auction.external_id}",
-        "sourceRecordId": auction.external_id,
+        "recordKey": identity.record_key,
+        "sourceRecordId": identity.source_record_id,
         "sourcePropertyId": auction.external_property_id,
         "sourceUrl": auction.source_url,
         "observedAt": to_utc_z(observed_at),
         "identity": {
-            "strategy": "SOURCE_ID",
-            "fallbackFingerprint": None,
-            "fingerprintVersion": None,
+            "strategy": identity.strategy,
+            "fallbackFingerprint": identity.fallback_fingerprint,
+            "fingerprintVersion": identity.fingerprint_version,
         },
         "hashes": record_hashes(auction, image_ids=image_ids),
         "property": {
