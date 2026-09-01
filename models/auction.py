@@ -70,6 +70,9 @@ class AuctionSubmission:
     inspection_at: datetime | date | None = None
     reserve_price: float | None = None
     emd_amount: float | None = None
+    source_auction_id: str | None = None
+    source_auction_status: str | None = None
+    is_auction_available: bool | None = None
     indicative_market_value: float | None = None
     currency: str = "INR"
     possession_status: str | None = None

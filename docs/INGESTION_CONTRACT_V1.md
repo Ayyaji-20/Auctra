@@ -124,8 +124,8 @@ on any machine:
 | Images    | Sorted identifiers, so ordering changes are not changes                     |
 
 Timestamps must never be normalized through the local timezone, and money must never round
-differently from the payload, or a digest would describe values the API never received. `#14` owns
-the full change-detection implementation and must keep these rules or bump `hashVersion`.
+differently from the payload, or a digest would describe values the API never received. Full
+field manifest and version rules: [`CHANGE_HASHES_V1.md`](CHANGE_HASHES_V1.md).
 
 ### Idempotent replay
 

@@ -426,6 +426,8 @@ The following distinctions must be preserved:
 
 Key: `BAANKNET:{propertyDetailId}` via [`ingestion/v1/identity.py`](../ingestion/v1/identity.py) (`SOURCE_ID` strategy).
 
+Change-hash field manifest: [`CHANGE_HASHES_V1.md`](CHANGE_HASHES_V1.md).
+
 No fallback fingerprint is used for production BAANKNET crawl because `propertyDetailId` is a required field. The `FINGERPRINT` path is implemented for contract completeness and future sources without stable IDs.
 
 Maintain a run-scoped **seen set** keyed by that identity.

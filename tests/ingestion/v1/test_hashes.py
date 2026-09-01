@@ -5,6 +5,7 @@ import pytest
 
 from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.hashes import auction_hash, listing_hash, record_hashes
+from ingestion.v1.identity import resolve_listing_identity
 from ingestion.v1.serializer import serialize_record
 from models.auction import Address, AuctionSubmission, PropertySubmission
 
@@ -14,7 +15,7 @@ OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 # Digests are pinned so an accidental change to normalization fails loudly instead
 # of silently invalidating every stored hash.
 EXPECTED_LISTING_HASH = "2b59bd16f3354872b4a28643422d8ca057742a2f5a0ad6bece5ba6f641ad8f6a"
-EXPECTED_AUCTION_HASH = "b3720ae49e490efd1ef2c6e981a8a5e35f6f63d359027d0e6ecff205b28a1b60"
+EXPECTED_AUCTION_HASH = "b751c5b0e0a6e54688bf35a032015c516a194043620409ec2e42b0fbb46b03bb"
 
 
 def build_auction(tz: timezone = timezone.utc) -> AuctionSubmission:
@@ -60,8 +61,6 @@ def test_hashes_match_pinned_digests(auction):
 
 
 def test_same_instant_in_different_offsets_hashes_identically():
-    # The same moment written as +00:00 and +05:30 must not look like a change,
-    # and the digest must not depend on the machine's local timezone.
     utc_auction = build_auction(timezone.utc)
     ist_auction = replace(
         utc_auction,
@@ -88,11 +87,53 @@ def test_sub_second_jitter_is_not_a_change(auction):
     assert auction_hash(jittered) == auction_hash(auction)
 
 
+def test_listing_whitespace_formatting_is_not_a_change(auction):
+    spaced = replace(
+        auction,
+        property=replace(
+            auction.property,
+            title="  Plot at Uttarahalli  ",
+            address=replace(
+                auction.property.address,
+                line1="  UTTARAHALLI  ",
+                city="  Bengaluru ",
+            ),
+        ),
+    )
+
+    assert listing_hash(spaced) == listing_hash(auction)
+
+
 def test_changed_auction_field_changes_only_auction_hash(auction):
     repriced = replace(auction, reserve_price=6400000.0)
 
     assert auction_hash(repriced) != auction_hash(auction)
     assert listing_hash(repriced) == listing_hash(auction)
+
+
+def test_emd_change_changes_only_auction_hash(auction):
+    changed = replace(auction, emd_amount=700000.0)
+
+    assert auction_hash(changed) != auction_hash(auction)
+    assert listing_hash(changed) == listing_hash(auction)
+
+
+def test_auction_status_change_changes_only_auction_hash(auction):
+    scheduled = replace(
+        auction,
+        source_auction_id="339016",
+        source_auction_status="1",
+        is_auction_available=True,
+    )
+    unscheduled = replace(
+        scheduled,
+        source_auction_id=None,
+        source_auction_status=None,
+        is_auction_available=False,
+    )
+
+    assert auction_hash(scheduled) != auction_hash(unscheduled)
+    assert listing_hash(scheduled) == listing_hash(unscheduled)
 
 
 def test_changed_listing_field_changes_only_listing_hash(auction):
@@ -108,6 +149,21 @@ def test_changed_listing_field_changes_only_listing_hash(auction):
     assert auction_hash(moved) == auction_hash(auction)
 
 
+def test_hash_change_does_not_change_listing_identity(auction):
+    repriced = replace(auction, reserve_price=6400000.0)
+    moved = replace(
+        auction,
+        property=replace(
+            auction.property,
+            address=replace(auction.property.address, line1="KENGERI"),
+        ),
+    )
+
+    base_key = resolve_listing_identity(auction).record_key
+    assert resolve_listing_identity(repriced).record_key == base_key
+    assert resolve_listing_identity(moved).record_key == base_key
+
+
 def test_image_order_does_not_affect_listing_hash(auction):
     forward = listing_hash(auction, image_ids=["img-1", "img-2"])
     reversed_order = listing_hash(auction, image_ids=["img-2", "img-1"])
@@ -116,10 +172,33 @@ def test_image_order_does_not_affect_listing_hash(auction):
 
 
 def test_hash_rounding_agrees_with_serialized_amount():
-    # A hash that rounds differently from the wire payload would describe a price
-    # the API never received.
     auction = replace(build_auction(), reserve_price=12.345, emd_amount=None)
     wire = serialize_record(auction, observed_at=OBSERVED_AT)
 
     assert wire["auction"]["reservePrice"]["amount"] == "12.35"
     assert auction_hash(auction) == auction_hash(replace(auction, reserve_price=12.35))
+
+
+def test_baanknet_fixture_maps_auction_fields_for_hash(tmp_path):
+    from scrapers.sources.baank_net import BaankNetScraper
+    from tests.scrapers.sources.baank_net.helpers import (
+        load_fixture,
+        make_settings,
+        make_source_config,
+    )
+    from utils.http_client import HttpResponse
+
+    scraper = BaankNetScraper(
+        make_settings(),
+        source_config=make_source_config(fetch_detail=False),
+    )
+    scraper.output_file = str(tmp_path / "out.json")
+    auctions = scraper.parse_response(
+        HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
+    )
+    auction = auctions[0]
+
+    assert auction.source_auction_id == "339016"
+    assert auction.source_auction_status == "1"
+    assert auction.is_auction_available is True
+    assert auction_hash(auction) != auction_hash(build_auction())

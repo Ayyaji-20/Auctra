@@ -1325,6 +1325,17 @@ class BaankNetScraper(BaseScraper):
             ),
             reserve_price=listing_reserve_price,
             emd_amount=None,  # not present on listing `_source`
+            source_auction_id=optional_id(item.get("auctionId")),
+            source_auction_status=(
+                str(item["auctionStatus"])
+                if item.get("auctionStatus") is not None
+                else None
+            ),
+            is_auction_available=(
+                bool(item["isAuctionAvailable"])
+                if item.get("isAuctionAvailable") is not None
+                else None
+            ),
             currency="INR",
             source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
             auction_start_at=auction_start,

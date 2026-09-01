@@ -9,6 +9,7 @@ from models.auction import AuctionSubmission
 
 from ingestion.v1.constants import FINGERPRINT_VERSION
 from ingestion.v1.formats import decimal_string
+from ingestion.v1.normalize import normalize_text
 
 IdentityStrategy = Literal["SOURCE_ID", "FINGERPRINT"]
 
@@ -28,9 +29,7 @@ def normalize_source_name(source_name: str) -> str:
 
 
 def normalize_identity_text(value: str | None) -> str:
-    if value is None:
-        return ""
-    return " ".join(value.strip().split())
+    return normalize_text(value)
 
 
 def namespaced_source_id(source_name: str, external_id: str) -> str:
