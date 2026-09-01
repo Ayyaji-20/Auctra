@@ -178,6 +178,12 @@ pytest -m integration
 
 Set `BAANK_NET_SCRAPER_CREDENTIAL` in `.env` before running integration tests.
 
+Crash/replay/recovery integration tests (issue #15; mocked HTTP, no live BAANKNET):
+
+```bash
+pytest tests/scrapers/sources/baank_net/test_recovery_integration.py -q
+```
+
 ## BaankNet discovery (issues #2 / #8)
 
 Scraper that walks [baanknet.com](https://baanknet.com) listing pages and writes a discovery summary JSON locally.
