@@ -176,7 +176,7 @@ AUCTRA_API_BASE_URL=http://localhost:3000 \
 pytest -m integration
 ```
 
-Set `scraper_credential` in `scrapers/sources/baank_net/config.py` before running integration tests.
+Set `BAANK_NET_SCRAPER_CREDENTIAL` in `.env` before running integration tests.
 
 ## BaankNet discovery (issues #2 / #8)
 
@@ -229,7 +229,8 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 | `jitter_max_seconds` | `1.2` | Upper bound for the random pause |
 | `batch_size` | `None` (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
 | `output_dir` | `"output/baank_net"` | Root directory for all BaankNet artifacts |
-| `scraper_credential` | `None` | Ingestion credential; required when `INGESTION_SINK=http` |
+
+Secrets (`BAANK_NET_SCRAPER_CREDENTIAL`) stay in `.env`, not in this file.
 
 Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **6.3–7.2s**.
 
@@ -359,6 +360,7 @@ Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `
 |---|---|---|
 | `INGESTION_SINK` | `local` | `local` JSON files or `http` API submission |
 | `AUCTRA_API_BASE_URL` | unset | API base URL; required for `http` |
+| `BAANK_NET_SCRAPER_CREDENTIAL` | unset | BaankNet ingestion key; required for `http` |
 | `INGESTION_RUN_MODE` | `TARGETED` | `INVENTORY`, `TARGETED`, or `DEVELOPMENT` |
 | `SCRAPER_VERSION` | `dev` | Reported as `scraperVersion` on run start |
 | `HTTP_TIMEOUT` / `HTTP_RETRIES` | `30.0` / `4` | Applied to API calls; only 408/425/429/5xx are retried |
@@ -369,7 +371,7 @@ AUCTRA_API_BASE_URL=http://localhost:3000 \
 py run.py baanknet
 ```
 
-Set `scraper_credential` in `scrapers/sources/baank_net/config.py` when using `INGESTION_SINK=http`.
+Set `BAANK_NET_SCRAPER_CREDENTIAL` in `.env` when using `INGESTION_SINK=http`.
 
 Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are shown once. They are never logged: `redact_secrets` masks both `Bearer …` and bare `ak_….…` tokens.
 

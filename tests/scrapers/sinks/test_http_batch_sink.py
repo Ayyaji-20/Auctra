@@ -299,7 +299,7 @@ def test_factory_builds_http_sink_and_starts_run(mock_urlopen, tmp_path):
     ("overrides", "match"),
     [
         ({}, "AUCTRA_API_BASE_URL"),
-        ({"auctra_api_base_url": BASE_URL}, "scraper_credential must be set"),
+        ({"auctra_api_base_url": BASE_URL}, "BAANK_NET_SCRAPER_CREDENTIAL"),
     ],
 )
 def test_factory_reports_missing_http_configuration(tmp_path, overrides, match):

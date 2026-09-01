@@ -30,6 +30,14 @@ from tests.services.auctra_api.conftest import (
 CRAWL_RUN_ID = "00000000-0000-4000-8000-0000000000ff"
 
 
+@pytest.fixture(autouse=True)
+def _baank_net_scraper_credential(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
+    if request.node.name == "test_missing_credential_reports_env_var":
+        monkeypatch.delenv("BAANK_NET_SCRAPER_CREDENTIAL", raising=False)
+        return
+    monkeypatch.setenv("BAANK_NET_SCRAPER_CREDENTIAL", CREDENTIAL)
+
+
 def _http_settings(tmp_path, **overrides) -> Settings:
     defaults = {
         "ingestion_batch_size": 1,
@@ -47,7 +55,6 @@ def _http_source_config(**overrides) -> BaankNetConfig:
         "limit": 2,
         "page_limit": 1,
         "fetch_detail": False,
-        "scraper_credential": CREDENTIAL,
     }
     return make_source_config(**{**defaults, **overrides})
 
@@ -213,10 +220,10 @@ def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
     assert checkpoint.status == "active"
 
 
-def test_missing_credential_reports_source_config(tmp_path):
-    scraper = _make_http_scraper(tmp_path, source_overrides={"scraper_credential": None})
+def test_missing_credential_reports_env_var(tmp_path):
+    scraper = _make_http_scraper(tmp_path)
 
-    with pytest.raises(ScrapeError, match="scraper_credential must be set"):
+    with pytest.raises(ScrapeError, match="BAANK_NET_SCRAPER_CREDENTIAL"):
         scraper.scrape()
 
 

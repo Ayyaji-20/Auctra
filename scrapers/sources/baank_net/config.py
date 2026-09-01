@@ -22,7 +22,6 @@ class BaankNetConfig(BaseModel):
 
     batch_size: int | None = None
     output_dir: str = "output/baank_net"
-    scraper_credential: str | None = None
 
     @field_validator("city_id", "bank_id", mode="before")
     @classmethod
@@ -48,7 +47,6 @@ class BaankNetConfig(BaseModel):
     @field_validator(
         "page_limit",
         "batch_size",
-        "scraper_credential",
         "city_name",
         "bank_name",
         mode="before",

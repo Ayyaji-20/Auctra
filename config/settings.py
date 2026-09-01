@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     def get_api_key(self, scraper_name: str) -> str | None:
         return self._lookup(f"{scraper_name.lower()}_api_key")
 
+    def get_scraper_credential(self, scraper_name: str) -> str | None:
+        return self._lookup(f"{scraper_name.lower()}_scraper_credential")
+
     def get_request_delay_seconds(self, scraper_name: str) -> float:
         raw = self._lookup(f"{scraper_name.lower()}_request_delay_seconds")
         if raw is None:

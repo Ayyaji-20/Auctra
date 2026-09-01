@@ -19,7 +19,6 @@ def test_baank_net_defaults():
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
     assert config.output_dir == "output/baank_net"
-    assert config.scraper_credential is None
 
 
 def test_baank_net_no_filters_when_ids_cleared():
@@ -58,15 +57,13 @@ def test_invalid_baank_net_page_limit_raises():
         BaankNetConfig(page_limit=0)
 
 
-def test_baank_net_batch_size_and_credential_from_constructor():
+def test_baank_net_batch_size_and_output_dir_from_constructor():
     config = BaankNetConfig(
         batch_size=25,
         output_dir="output/custom-discoveries",
-        scraper_credential="ak_key.secret",
     )
     assert config.batch_size == 25
     assert config.output_dir == "output/custom-discoveries"
-    assert config.scraper_credential == "ak_key.secret"
 
 
 def test_invalid_baank_net_batch_size_raises():

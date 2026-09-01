@@ -583,6 +583,9 @@ class BaankNetScraper(BaseScraper):
             )
         return negotiated
 
+    def _resolve_scraper_credential(self) -> str | None:
+        return self.settings.get_scraper_credential(self.scraper_name)
+
     def _create_batch_sink(self, identity: CrawlRunIdentity) -> BatchSink:
         if self._batch_sink_factory is not None:
             return self._batch_sink_factory(identity.client_run_id)
@@ -591,7 +594,7 @@ class BaankNetScraper(BaseScraper):
                 self.settings,
                 client_run_id=identity.client_run_id,
                 scraper_name=self.scraper_name,
-                scraper_credential=self.source_config.scraper_credential,
+                scraper_credential=self._resolve_scraper_credential(),
                 batch_output_dir=self.batch_output_dir,
                 run_start=RunStartSpec(
                     mode=self.settings.ingestion_run_mode,

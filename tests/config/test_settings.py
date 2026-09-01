@@ -32,6 +32,17 @@ def test_get_api_key_missing_returns_none():
     assert settings.get_api_key("unknown_bank") is None
 
 
+def test_get_scraper_credential_from_os_environ(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("BAANK_NET_SCRAPER_CREDENTIAL", "ak_key.secret")
+    settings = Settings(_env_file=None)
+    assert settings.get_scraper_credential("baank_net") == "ak_key.secret"
+
+
+def test_get_scraper_credential_missing_returns_none():
+    settings = Settings(_env_file=None)
+    assert settings.get_scraper_credential("baank_net") is None
+
+
 def test_per_scraper_request_delay_seconds_override(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("BANK_A_REQUEST_DELAY_SECONDS", "4.0")
     settings = Settings(scraper_request_delay_seconds=1.0, _env_file=None)
