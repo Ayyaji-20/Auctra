@@ -192,7 +192,9 @@ Scraper implementation (issue #10): local JSON checkpoint files under `INGESTION
 
 ## 5. Complete-run, failed-run, and partial-run reporting
 
-Issue #12 uses three outcome classes. The table below maps each to the scraper action.
+Issue #12 uses three outcome classes. Stale-listing inventory rules: [`STALE_LISTING_INVENTORY.md`](STALE_LISTING_INVENTORY.md).
+
+The table below maps each outcome class to the scraper action.
 
 
 | Outcome class | When | Action |

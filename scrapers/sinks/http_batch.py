@@ -153,11 +153,14 @@ class HttpBatchSink:
 
     def write_run_summary(self, summary: BatchRunSummary) -> None:
         self._logger.info(
-            "Run summary clientRunId=%s crawlRunId=%s batches=%d submitted=%d state=%s%s",
+            "Run summary clientRunId=%s crawlRunId=%s batches=%d submitted=%d "
+            "discovered=%d isComplete=%s state=%s%s",
             summary.client_run_id,
             self.crawl_run_id,
             summary.batch_count,
             summary.submitted_record_count,
+            summary.discovered_count,
+            summary.is_complete,
             summary.run_state,
             f" error={redact_secrets(summary.error)}" if summary.error else "",
         )

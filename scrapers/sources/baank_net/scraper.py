@@ -11,7 +11,15 @@ from typing import Any, ClassVar
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.constants import CONTRACT_VERSION
-from ingestion.v1.envelope import build_complete_request
+from ingestion.v1.envelope import build_run_start_request
+from ingestion.v1.inventory import (
+    DiscoveryInventory,
+    build_run_complete_request,
+    discovery_inventory,
+    may_report_run_complete,
+    resolve_is_complete,
+)
+from ingestion.v1.identity import namespaced_source_id
 from ingestion.v1.serializer import serialize_record
 from models.auction import Address, AuctionSubmission, PropertySubmission
 from scrapers.base.base_scraper import BaseScraper
@@ -755,34 +763,45 @@ class BaankNetScraper(BaseScraper):
             run_state = self._batch_run_state()
             error = None
 
+        inventory = self._discovery_inventory()
+
         self.last_batch_run = batch_buffer.run_summary(
             locally_rejected_count=len(self.mapping_errors),
             run_state=run_state,
             error=error,
+            is_complete=resolve_is_complete(inventory),
+            discovered_count=inventory.discovered_count if inventory else 0,
         )
-        if (
-            scrape_error is None
-            and not run_aborted
-            and isinstance(batch_sink, HttpBatchSink)
+        if may_report_run_complete(
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+            http_sink=isinstance(batch_sink, HttpBatchSink),
         ):
-            self._report_run_complete(batch_sink, self.last_batch_run)
+            self._report_run_complete(batch_sink, self.last_batch_run, inventory)
         batch_sink.write_run_summary(self.last_batch_run)
+
+    def _discovery_inventory(self) -> DiscoveryInventory | None:
+        discovery = self.last_discovery
+        if discovery is None:
+            return None
+        return discovery_inventory(
+            run_state=discovery.run_state,
+            is_complete=discovery.is_complete,
+            discovered_count=len(discovery.listing_refs),
+        )
 
     def _report_run_complete(
         self,
         sink: HttpBatchSink,
         summary: BatchRunSummary,
+        inventory: DiscoveryInventory | None,
     ) -> None:
-        discovery = self.last_discovery
         try:
             sink.complete_run(
-                build_complete_request(
+                build_run_complete_request(
                     ended_at=datetime.now(timezone.utc).replace(microsecond=0),
-                    last_sequence=summary.last_sequence,
-                    discovered_count=len(discovery.listing_refs) if discovery else 0,
-                    submitted_record_count=summary.submitted_record_count,
-                    locally_rejected_count=summary.locally_rejected_count,
-                    is_complete=discovery.is_complete if discovery else True,
+                    summary=summary,
+                    inventory=inventory,
                 ),
                 idempotency_key=f"{summary.client_run_id}:complete",
             )
@@ -1095,6 +1114,7 @@ class BaankNetScraper(BaseScraper):
             "pagesVisited": discovery.pages_visited,
             "filters": discovery.filters,
             "count": len(discovery.listing_refs),
+            "uniqueDiscoveredCount": len(discovery.listing_refs),
             "error": discovery.error,
             "duplicatesSkipped": discovery.duplicates_skipped,
             "visitedDiscoveryStates": discovery.visited_discovery_states,
@@ -1103,6 +1123,10 @@ class BaankNetScraper(BaseScraper):
             "listingRefs": [
                 {
                     "propertyDetailId": ref.property_detail_id,
+                    "recordKey": namespaced_source_id(
+                        SOURCE_LISTING_PREFIX,
+                        ref.property_detail_id,
+                    ),
                     "sourceUrl": ref.source_url,
                     "discoveredOnPage": ref.discovered_on_page,
                     "auctionId": ref.auction_id,

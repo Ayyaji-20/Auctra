@@ -54,6 +54,8 @@ def test_discover_reports_same_page_duplicate_count(
 
     payload = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     assert payload["duplicatesSkipped"] == 1
+    assert payload["uniqueDiscoveredCount"] == 2
+    assert payload["listingRefs"][0]["recordKey"] == "BAANKNET:1001"
     assert payload["visitedDiscoveryStates"] == [1]
     assert payload["paginationLoopDetected"] is False
 

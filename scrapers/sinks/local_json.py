@@ -59,6 +59,8 @@ class LocalJsonBatchSink:
             "batchSequences": summary.batch_sequences,
             "runState": summary.run_state,
             "error": summary.error,
+            "isComplete": summary.is_complete,
+            "discoveredCount": summary.discovered_count,
             "contractVersion": _contract_version_from_manifest(),
             "batchPaths": [
                 str(item.path.relative_to(self._run_dir))

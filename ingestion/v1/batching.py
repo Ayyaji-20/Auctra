@@ -31,6 +31,8 @@ class BatchRunSummary:
     batch_sequences: list[int] = field(default_factory=list)
     run_state: str = "complete"
     error: str | None = None
+    is_complete: bool = False
+    discovered_count: int = 0
 
 
 def estimate_body_bytes(batch_request: dict[str, Any]) -> int:
@@ -122,6 +124,8 @@ class BatchBuffer:
         locally_rejected_count: int = 0,
         run_state: str = "complete",
         error: str | None = None,
+        is_complete: bool = False,
+        discovered_count: int = 0,
     ) -> BatchRunSummary:
         return BatchRunSummary(
             client_run_id=self._client_run_id,
@@ -134,6 +138,8 @@ class BatchBuffer:
             batch_sequences=list(self._batch_sequences),
             run_state=run_state,
             error=error,
+            is_complete=is_complete,
+            discovered_count=discovered_count,
         )
 
     def _prepare_batch(self) -> tuple[dict[str, Any], BatchMeta]:

@@ -181,6 +181,8 @@ def test_scrape_writes_discovery_summary(
     assert payload["paginationLoopDetected"] is False
     assert len(payload["listingRefs"]) == 4
     assert payload["listingRefs"][0]["propertyDetailId"] == "1001"
+    assert payload["listingRefs"][0]["recordKey"] == "BAANKNET:1001"
+    assert payload["uniqueDiscoveredCount"] == 4
     assert len(auctions) == 4
 
 
