@@ -27,12 +27,23 @@ def mock_urlopen_response(status: int = 200, body: bytes = b"{}") -> MagicMock:
 
 
 def make_settings(**overrides: object) -> Settings:
-    # Tests never wait on the app-level rate limiter.
     return Settings(scraper_request_delay_seconds=0.01, _env_file=None, **overrides)
 
 
 def make_source_config(**overrides: object) -> BaankNetConfig:
-    return BaankNetConfig(_env_file=None, **overrides)
+    return BaankNetConfig(**overrides)
+
+
+def make_unfiltered_source_config(**overrides: object) -> BaankNetConfig:
+    return BaankNetConfig(
+        **{
+            "city_id": None,
+            "city_name": None,
+            "bank_id": None,
+            "bank_name": None,
+            **overrides,
+        }
+    )
 
 
 class LocalOnlySink:

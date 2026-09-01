@@ -29,14 +29,16 @@ def api_client_config(
     scraper_name: str,
     scraper_credential: str | None,
 ) -> ApiClientConfig:
-    """Build API client config. The credential is owned by the source config."""
+    """Build API client config."""
     base_url = settings.auctra_api_base_url
     if not base_url:
         raise ValueError("AUCTRA_API_BASE_URL is required for the http ingestion sink")
 
     if not scraper_credential:
-        env_key = f"{scraper_name}_scraper_credential".upper()
-        raise ValueError(f"{env_key} is required for the http ingestion sink")
+        raise ValueError(
+            f"scraper_credential must be set in scrapers/sources/{scraper_name}/config.py "
+            "when using the http ingestion sink"
+        )
 
     return ApiClientConfig(
         base_url=base_url,

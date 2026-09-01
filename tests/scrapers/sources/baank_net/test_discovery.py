@@ -132,7 +132,7 @@ def test_discover_walks_pages_until_source_termination(
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_page_limit(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(_env_file=None, limit=2, page_limit=1)
+    source_config = BaankNetConfig(limit=2, page_limit=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
@@ -187,7 +187,6 @@ def test_scrape_writes_discovery_summary(
 def test_parse_response_empty_hits_is_not_error(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=2,
         page=3,
         page_limit=None,
@@ -216,7 +215,6 @@ def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=2,
         page_limit=None,
     )

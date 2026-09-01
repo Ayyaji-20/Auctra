@@ -12,6 +12,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_scraper,
     make_settings,
     make_source_config,
+    make_unfiltered_source_config,
     mock_urlopen_response,
 )
 from utils.http_client import HttpResponse
@@ -231,6 +232,24 @@ def test_build_payload_uses_source_config_overrides():
     assert payload["search"] == {"cityId": 9999, "bankId": 22}
     assert payload["page"] == 2
     assert payload["limit"] == 5
+
+
+def test_build_payload_omits_launch_filters_when_unconfigured():
+    scraper = make_scraper(source_config=make_unfiltered_source_config())
+
+    payload = scraper.build_payload()
+
+    assert payload["search"] == {}
+
+
+def test_build_payload_omits_launch_filters_when_only_city_is_set():
+    scraper = make_scraper(
+        source_config=make_unfiltered_source_config(city_id=3974, city_name="Bengaluru"),
+    )
+
+    payload = scraper.build_payload()
+
+    assert payload["search"] == {}
 
 
 def test_save_raw_json_includes_limited_run_metadata(

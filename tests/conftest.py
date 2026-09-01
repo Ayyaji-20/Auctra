@@ -9,7 +9,7 @@ pytest_plugins = ["tests.ingestion.v1.conftest"]
 
 @pytest.fixture(autouse=True)
 def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
-    """Prevent local shell/.env BAANK_NET_* and INGESTION_* vars from affecting tests."""
+    """Prevent local shell env vars from affecting tests."""
     for key in list(os.environ):
         upper = key.upper()
         if upper.endswith("_API_KEY") or upper.endswith("_REQUEST_DELAY_SECONDS"):

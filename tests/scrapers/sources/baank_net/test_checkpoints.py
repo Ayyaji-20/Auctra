@@ -322,8 +322,7 @@ def test_resume_replays_same_page_with_original_batch_sequences(
     settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
     )
-    source_config = BaankNetConfig(
-        _env_file=None,
+    source_config = make_source_config(
         limit=2,
         page_limit=1,
         fetch_detail=False,

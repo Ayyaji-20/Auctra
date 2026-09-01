@@ -136,19 +136,15 @@ def test_resume_aligns_starting_sequence_with_server(
     from scrapers.crawl.checkpoint import CrawlCheckpoint
     from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 
+    scope_scraper = BaankNetScraper(
+        flush_settings,
+        source_config=flush_source_config,
+    )
     store.save(
         CrawlCheckpoint(
             client_run_id=run_id,
             source_name=SOURCE_LISTING_PREFIX,
-            crawl_scope={
-                "cityId": 3974,
-                "cityName": "Bengaluru",
-                "bankId": 11,
-                "bankName": "Union Bank of India",
-                "pageSize": 2,
-                "pageLimit": 1,
-                "startPage": 1,
-            },
+            crawl_scope=scope_scraper._batch_crawl_scope(),
             next_page=2,
             last_completed_page=1,
             last_accepted_batch_sequence=0,

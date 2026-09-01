@@ -45,7 +45,6 @@ def test_baank_net_scraper_applies_source_jitter(settings):
     scraper = BaankNetScraper(
         Settings(scraper_request_delay_seconds=0.01, _env_file=None),
         source_config=BaankNetConfig(
-            _env_file=None,
             request_delay_seconds=2.0,
             jitter_min_seconds=0.3,
             jitter_max_seconds=1.2,

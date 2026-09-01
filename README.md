@@ -35,7 +35,7 @@ auctra-scrapers/
 | Path | Purpose |
 |------|---------|
 | `config/settings.py` | Source-agnostic app settings (.env): HTTP, ingestion, checkpoints |
-| `scrapers/sources/baank_net/config.py` | BaankNet launch scope, pagination, pacing, and credential (`BAANK_NET_*`) |
+| `scrapers/sources/baank_net/config.py` | BaankNet launch scope, pagination, pacing, and credential (edit in file) |
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
 | `scrapers/sources/` | One package per source; each owns its config, parsing, and mapping |
@@ -139,7 +139,7 @@ py -m scrapers.sources.baank_net
 ```
 
 `run.py` and `cli.py` live with the source; `scraper.py` is the scraper class only.
-Environment variables control the run (for example `BAANK_NET_PAGE_LIMIT=1` for a one-page test).
+BaankNet settings are in `scrapers/sources/baank_net/config.py`.
 
 ### Running tests
 
@@ -173,13 +173,14 @@ Live API tests are opt-in and skipped by default:
 
 ```bash
 AUCTRA_API_BASE_URL=http://localhost:3000 \
-BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
 pytest -m integration
 ```
 
+Set `scraper_credential` in `scrapers/sources/baank_net/config.py` before running integration tests.
+
 ## BaankNet discovery (issues #2 / #8)
 
-Scraper that walks [baanknet.com](https://baanknet.com) listing pages for the launch scope (Bengaluru + Union Bank) and writes a discovery summary JSON locally.
+Scraper that walks [baanknet.com](https://baanknet.com) listing pages and writes a discovery summary JSON locally.
 
 ### Run the scraper
 
@@ -204,41 +205,38 @@ py scrapers\sources\baank_net\run.py
 - Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
 - `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
 - Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
-- Local/dev with `BAANK_NET_PAGE_LIMIT` set → `LIMITED` / `isComplete: false`
+- Local/dev with `page_limit` set in source config → `LIMITED` / `isComplete: false`
 - Interrupted or failed crawls retain the last accepted pages in the output JSON
 - Full crawl (page limit unset) until source termination → `COMPLETE` / `isComplete: true`
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
 
 ### Configuration
 
-Launch scope, pagination, and pacing belong to the source, not to central app
-settings: they are declared in `scrapers/sources/baank_net/config.py`
-(`BaankNetConfig`). Defaults live in that file; every field can be overridden
-from the environment with the `BAANK_NET_` prefix.
+All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetConfig`).
 
-| Variable | Default | Meaning |
+| Field | Default | Meaning |
 |---|---|---|
-| `BAANK_NET_CITY_ID` | `3974` | City filter (Bengaluru) |
-| `BAANK_NET_CITY_NAME` | `Bengaluru` | Label written to raw JSON metadata |
-| `BAANK_NET_BANK_ID` | `11` | Bank filter (Union Bank of India) |
-| `BAANK_NET_BANK_NAME` | `Union Bank of India` | Label written to raw JSON metadata |
-| `BAANK_NET_PAGE` | `1` | Start page (1-based) |
-| `BAANK_NET_LIMIT` | `10` | Page size per listing API request |
-| `BAANK_NET_PAGE_LIMIT` | unset | Max pages to visit; set for local (e.g. `1`), omit for full crawl |
-| `BAANK_NET_FETCH_DETAIL` | `true` | On-demand detail GET when listing omits branch, bank property id, or description; set `false` to disable |
-| `BAANK_NET_REQUEST_DELAY_SECONDS` | `10.0` | Minimum pause between requests; jitter is added on top |
-| `BAANK_NET_JITTER_MIN_SECONDS` | `0.3` | Extra random pause added on top of the base delay |
-| `BAANK_NET_JITTER_MAX_SECONDS` | `1.2` | Upper bound for the random pause |
+| `city_id` | `3974` | City filter (`None` = no city filter) |
+| `city_name` | `"Bengaluru"` | Label in discovery JSON / run-start scope |
+| `bank_id` | `11` | Bank filter (`None` = no bank filter) |
+| `bank_name` | `"Union Bank of India"` | Label in discovery JSON / run-start scope |
+| `page` | `1` | Start page (1-based) |
+| `limit` | `10` | Page size per listing API request |
+| `page_limit` | `None` | Max pages to visit; set to `1` for local trial, `None` for full crawl |
+| `fetch_detail` | `True` | On-demand detail GET when listing omits branch, bank property id, or description |
+| `request_delay_seconds` | `6.0` | Minimum pause between requests; jitter is added on top |
+| `jitter_min_seconds` | `0.3` | Extra random pause added on top of the base delay |
+| `jitter_max_seconds` | `1.2` | Upper bound for the random pause |
+| `batch_size` | `None` (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
+| `output_dir` | `"output/baank_net"` | Root directory for all BaankNet artifacts |
+| `scraper_credential` | `None` | Ingestion credential; required when `INGESTION_SINK=http` |
 
-Effective pause per request: `REQUEST_DELAY_SECONDS` + random(`JITTER_MIN`, `JITTER_MAX`) — default roughly **10.3–11.2s**.
-| `BAANK_NET_BATCH_SIZE` | unset (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
-| `BAANK_NET_OUTPUT_DIR` | `output/baank_net` | Root directory for all BaankNet artifacts |
-| `BAANK_NET_SCRAPER_CREDENTIAL` | unset | Ingestion credential; required when `INGESTION_SINK=http` |
+Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **6.3–7.2s**.
 
-Example: local trial of one page of 5 listings:
+Example: local trial of one page of 5 listings — set `limit=5` and `page_limit=1` in `config.py`, then:
 
 ```bash
-BAANK_NET_LIMIT=5 BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
+py run.py baanknet
 ```
 
 ## Bounded batches and local sink (issue #6)
@@ -263,7 +261,7 @@ Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, b
 | Variable | Default | Meaning |
 |---|---|---|
 | `INGESTION_BATCH_SIZE` | `10` | App-wide default batch size (local/dev) |
-| `BAANK_NET_BATCH_SIZE` | unset | Source-owned override (`BaankNetConfig.batch_size`) |
+| `BAANK_NET_BATCH_SIZE` | unset | Source-owned override (`BaankNetConfig.batch_size` in `config.py`) |
 | `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Default root for sources without a source-owned output directory |
 
 Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).
@@ -273,7 +271,10 @@ After each discovery page, any **partial batch** (fewer than `INGESTION_BATCH_SI
 Example: two batches of 5 from a 10-record page:
 
 ```bash
-INGESTION_BATCH_SIZE=5 BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
+Set `limit=10`, `page_limit=1`, and `batch_size=5` in `scrapers/sources/baank_net/config.py`, then:
+
+```bash
+INGESTION_BATCH_SIZE=5 py run.py baanknet
 ```
 
 ## Crawl checkpoints and resume (issue #10)
@@ -358,7 +359,6 @@ Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `
 |---|---|---|
 | `INGESTION_SINK` | `local` | `local` JSON files or `http` API submission |
 | `AUCTRA_API_BASE_URL` | unset | API base URL; required for `http` |
-| `BAANK_NET_SCRAPER_CREDENTIAL` | unset | `ak_<keyId>.<secret>`; required for `http` |
 | `INGESTION_RUN_MODE` | `TARGETED` | `INVENTORY`, `TARGETED`, or `DEVELOPMENT` |
 | `SCRAPER_VERSION` | `dev` | Reported as `scraperVersion` on run start |
 | `HTTP_TIMEOUT` / `HTTP_RETRIES` | `30.0` / `4` | Applied to API calls; only 408/425/429/5xx are retried |
@@ -366,9 +366,10 @@ Batch size is the stricter of `INGESTION_BATCH_SIZE` and the server-advertised `
 ```bash
 INGESTION_SINK=http \
 AUCTRA_API_BASE_URL=http://localhost:3000 \
-BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret> \
-BAANK_NET_PAGE_LIMIT=1 py run.py baanknet
+py run.py baanknet
 ```
+
+Set `scraper_credential` in `scrapers/sources/baank_net/config.py` when using `INGESTION_SINK=http`.
 
 Credentials come from `POST /api/v1/scrapers` on the API (admin only) and are shown once. They are never logged: `redact_secrets` masks both `Bearer …` and bare `ak_….…` tokens.
 
@@ -394,7 +395,7 @@ Handoff retries are separate from low-level `HTTP_RETRIES` on the transport; bot
 | `INGESTION_HANDOFF_BASE_DELAY_SECONDS` | `1.0` | Initial backoff delay between handoff retries |
 | `INGESTION_HANDOFF_MAX_DELAY_SECONDS` | `30.0` | Cap on backoff delay |
 
-Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` for `BAANK_NET_PAGE_LIMIT` runs). Terminal handoff failures use `fail_run`.
+Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` when `page_limit` is set in source config). Terminal handoff failures use `fail_run`.
 
 ## Architecture
 

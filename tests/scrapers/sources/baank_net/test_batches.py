@@ -96,7 +96,6 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=10,
         page_limit=1,
         fetch_detail=False,
@@ -122,12 +121,13 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     assert summary["runState"] == "complete"
 
 
-def test_batch_size_respects_source_override_and_contract_cap(monkeypatch):
-    monkeypatch.setenv("BAANK_NET_BATCH_SIZE", "250")
-    scraper = make_scraper(app_settings=make_settings(ingestion_batch_size=10))
+def test_batch_size_respects_source_override_and_contract_cap():
+    scraper = make_scraper(
+        app_settings=make_settings(ingestion_batch_size=10),
+        source_config=BaankNetConfig(batch_size=250),
+    )
     assert scraper._effective_batch_size(LocalOnlySink()) == 100
 
-    monkeypatch.delenv("BAANK_NET_BATCH_SIZE", raising=False)
     scraper = make_scraper(app_settings=make_settings(ingestion_batch_size=10))
     assert scraper._effective_batch_size(LocalOnlySink()) == 10
 
@@ -142,7 +142,6 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=2,
         page_limit=None,
         fetch_detail=False,

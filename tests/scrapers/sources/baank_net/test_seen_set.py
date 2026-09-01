@@ -35,7 +35,6 @@ def test_discover_reports_same_page_duplicate_count(
 ):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=10,
         page_limit=1,
         fetch_detail=False,
@@ -109,7 +108,6 @@ def test_discover_marks_pagination_loop_in_summary(
 def test_next_run_revisits_previously_seen_listings(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=10,
         page_limit=1,
         fetch_detail=False,

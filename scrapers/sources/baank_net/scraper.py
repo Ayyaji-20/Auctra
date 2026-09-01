@@ -185,11 +185,29 @@ class BaankNetScraper(BaseScraper):
             "limit": self.limit,
         }
 
+    def _launch_filters_active(self) -> bool:
+        return self.city_id is not None and self.bank_id is not None
+
     def _launch_scope_filters(self) -> dict[str, JsonValue]:
+        if not self._launch_filters_active():
+            return {}
         return {
             "cityId": self.city_id,
             "bankId": self.bank_id,
         }
+
+    def _discovery_filters(self) -> dict[str, JsonValue]:
+        if not self._launch_filters_active():
+            return {}
+        filters: dict[str, JsonValue] = {
+            "cityId": self.city_id,
+            "bankId": self.bank_id,
+        }
+        if self.city_name is not None:
+            filters["cityName"] = self.city_name
+        if self.bank_name is not None:
+            filters["bankName"] = self.bank_name
+        return filters
 
     def discover(
         self,
@@ -783,21 +801,21 @@ class BaankNetScraper(BaseScraper):
         return "complete"
 
     def _batch_crawl_scope(self) -> dict[str, JsonValue]:
-        return {
-            "cityId": self.city_id,
-            "cityName": self.city_name,
-            "bankId": self.bank_id,
-            "bankName": self.bank_name,
+        scope: dict[str, JsonValue] = {
             "pageSize": self.limit,
             "pageLimit": self.page_limit,
             "startPage": self.page,
         }
+        scope.update(self._discovery_filters())
+        return scope
 
     def _run_start_scope(self) -> dict[str, JsonValue]:
-        scope: dict[str, JsonValue] = {
-            "city": self.city_name,
-            "bank": self.bank_name,
-        }
+        scope: dict[str, JsonValue] = {}
+        if self._launch_filters_active():
+            if self.city_name is not None:
+                scope["city"] = self.city_name
+            if self.bank_name is not None:
+                scope["bank"] = self.bank_name
         if self.page_limit is not None:
             scope["pageLimit"] = self.page_limit
         return scope
@@ -898,12 +916,7 @@ class BaankNetScraper(BaseScraper):
     ) -> DiscoveryRunResult:
         run = crawl_run or self.crawl_run
         return DiscoveryRunResult(
-            filters={
-                "cityId": self.city_id,
-                "cityName": self.city_name,
-                "bankId": self.bank_id,
-                "bankName": self.bank_name,
-            },
+            filters=self._discovery_filters(),
             page_size=self.limit,
             page_limit=self.page_limit,
             start_page=self.page if start_page is None else start_page,
@@ -996,10 +1009,7 @@ class BaankNetScraper(BaseScraper):
             return None
 
         saved_filters = payload.get("filters")
-        if isinstance(saved_filters, dict) and (
-            saved_filters.get("cityId") != self.city_id
-            or saved_filters.get("bankId") != self.bank_id
-        ):
+        if isinstance(saved_filters, dict) and saved_filters != self._discovery_filters():
             self.logger.warning(
                 "Skipping discovery merge: saved crawl filters differ from current scope"
             )

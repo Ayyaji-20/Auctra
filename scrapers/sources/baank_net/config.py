@@ -1,43 +1,41 @@
 from __future__ import annotations
 
-from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
-class BaankNetConfig(BaseSettings):
-    city_id: int = 3974
-    city_name: str = "Bengaluru"
-    bank_id: int = 11
-    bank_name: str = "Union Bank of India"
+class BaankNetConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    city_id: int | None = 3974
+    city_name: str | None = "Bengaluru"
+    bank_id: int | None = 11
+    bank_name: str | None = "Union Bank of India"
 
     page: int = 1
     limit: int = 10
     page_limit: int | None = None
 
     fetch_detail: bool = True
-    request_delay_seconds: float = 10.0
+    request_delay_seconds: float = 6.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
 
     batch_size: int | None = None
-
-    # All BaankNet artifacts are kept below this source-owned directory.
     output_dir: str = "output/baank_net"
-
     scraper_credential: str | None = None
 
-    model_config = SettingsConfigDict(
-        env_prefix="BAANK_NET_",
-        env_file=".env",
-        env_file_encoding="utf-8",
-        extra="ignore",
-    )
+    @field_validator("city_id", "bank_id", mode="before")
+    @classmethod
+    def empty_id_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
 
     @field_validator("city_id", "bank_id")
     @classmethod
-    def ids_must_be_positive(cls, value: int) -> int:
-        if value <= 0:
-            raise ValueError("city_id and bank_id must be greater than 0")
+    def ids_must_be_positive_when_set(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("city_id and bank_id must be greater than 0 when set")
         return value
 
     @field_validator("page", "limit")
@@ -47,7 +45,14 @@ class BaankNetConfig(BaseSettings):
             raise ValueError("page and limit must be greater than 0")
         return value
 
-    @field_validator("page_limit", "batch_size", "scraper_credential", mode="before")
+    @field_validator(
+        "page_limit",
+        "batch_size",
+        "scraper_credential",
+        "city_name",
+        "bank_name",
+        mode="before",
+    )
     @classmethod
     def empty_is_none(cls, value: object) -> object:
         if value is None or value == "":

@@ -213,10 +213,10 @@ def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
     assert checkpoint.status == "active"
 
 
-def test_missing_credential_reports_env_var(tmp_path):
+def test_missing_credential_reports_source_config(tmp_path):
     scraper = _make_http_scraper(tmp_path, source_overrides={"scraper_credential": None})
 
-    with pytest.raises(ScrapeError, match="BAANK_NET_SCRAPER_CREDENTIAL"):
+    with pytest.raises(ScrapeError, match="scraper_credential must be set"):
         scraper.scrape()
 
 

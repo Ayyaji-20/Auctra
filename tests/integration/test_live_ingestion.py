@@ -1,9 +1,9 @@
 """Opt-in smoke test against a live Auctra API.
 
-Skipped unless both are exported before pytest starts:
+Skipped unless both are available before pytest starts:
 
     AUCTRA_API_BASE_URL=http://localhost:3000
-    BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret>
+    scraper_credential set in scrapers/sources/baank_net/config.py
 
 Run with: pytest -m integration
 """
@@ -20,17 +20,21 @@ import pytest
 
 from ingestion.v1.envelope import build_run_start_request
 from ingestion.v1.paths import api_contracts_root
+from scrapers.sources.baank_net import BaankNetConfig
 from services.auctra_api import ApiClientConfig, IngestionService
 
-# Read at import time: the env isolation fixture clears these before tests run.
+# Read at import time: the env isolation fixture clears AUCTRA_API_BASE_URL before tests run.
 BASE_URL = os.environ.get("AUCTRA_API_BASE_URL")
-CREDENTIAL = os.environ.get("BAANK_NET_SCRAPER_CREDENTIAL")
+CREDENTIAL = BaankNetConfig().scraper_credential
 
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
         not BASE_URL or not CREDENTIAL,
-        reason="set AUCTRA_API_BASE_URL and BAANK_NET_SCRAPER_CREDENTIAL to run",
+        reason=(
+            "set AUCTRA_API_BASE_URL and scraper_credential in "
+            "scrapers/sources/baank_net/config.py to run"
+        ),
     ),
 ]
 

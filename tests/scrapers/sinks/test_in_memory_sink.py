@@ -39,7 +39,6 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        _env_file=None,
         limit=2,
         page_limit=1,
         fetch_detail=False,
