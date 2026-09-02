@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from ingestion.v1.paths import api_contracts_root
 from ingestion.v1.validation import validate_batch_request
 from utils.atomic_json import atomic_write_json
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,12 @@ class LocalJsonBatchSink:
         path = self._run_dir / f"batch-{meta.sequence:04d}.json"
         atomic_write_json(path, envelope)
         self._written.append(LocalBatchFile(sequence=meta.sequence, path=path))
+        logger.info(
+            "Wrote local batch seq=%d records=%d -> %s",
+            meta.sequence,
+            meta.record_count,
+            path,
+        )
 
     def write_run_summary(self, summary: BatchRunSummary) -> None:
         payload = {
@@ -67,7 +76,16 @@ class LocalJsonBatchSink:
                 for item in sorted(self._written, key=lambda b: b.sequence)
             ],
         }
-        atomic_write_json(self._run_dir / "run-summary.json", payload)
+        summary_path = self._run_dir / "run-summary.json"
+        atomic_write_json(summary_path, payload)
+        logger.info(
+            "Wrote run summary clientRunId=%s batches=%d submitted=%d locallyRejected=%d -> %s",
+            summary.client_run_id,
+            summary.batch_count,
+            summary.submitted_record_count,
+            summary.locally_rejected_count,
+            summary_path,
+        )
 
 
 def _contract_version_from_manifest() -> str:

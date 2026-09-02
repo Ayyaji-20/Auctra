@@ -23,11 +23,13 @@ def main(*, resume_client_run_id: str | None = None) -> None:
         discovery = scraper.last_discovery
         if discovery is not None:
             logger.info(
-                "Done: %d auctions from %d pages (%s, isComplete=%s, %.3fs) -> %s",
+                "Done: %d auctions from %d pages (%s, isComplete=%s, "
+                "duplicatesSkipped=%d, %.3fs) -> %s",
                 len(auctions),
                 discovery.pages_visited,
                 discovery.run_state,
                 discovery.is_complete,
+                discovery.duplicates_skipped,
                 discovery.duration_seconds,
                 scraper.output_file,
             )
@@ -42,11 +44,13 @@ def main(*, resume_client_run_id: str | None = None) -> None:
                 scraper.last_crawl_run_id or "local",
             )
             logger.info(
-                "Batches: %d files (%d records, lastSequence=%d, runState=%s) -> %s/%s",
+                "Batches: %d files (%d records, lastSequence=%d, runState=%s, "
+                "locallyRejected=%d) -> %s/%s",
                 batch_run.batch_count,
                 batch_run.submitted_record_count,
                 batch_run.last_sequence,
                 batch_run.run_state,
+                batch_run.locally_rejected_count,
                 scraper.batch_output_dir,
                 batch_run.client_run_id,
             )

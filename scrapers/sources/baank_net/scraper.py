@@ -290,6 +290,16 @@ class BaankNetScraper(BaseScraper):
                 admitted = self._admit_listing_refs(crawl_run, page_result.listing_refs)
                 if on_page_listings is not None:
                     on_page_listings(admitted, current_page)
+                page_duplicates = len(page_result.listing_refs) - len(admitted)
+                page_rejected = len(self.mapping_errors) if on_page_listings is not None else 0
+                self.logger.info(
+                    "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
+                    current_page,
+                    len(page_result.listing_refs),
+                    len(admitted),
+                    page_duplicates,
+                    page_rejected,
+                )
                 all_refs.extend(admitted)
                 raw_properties.extend(
                     ref.raw_source for ref in admitted if ref.raw_source
@@ -371,6 +381,8 @@ class BaankNetScraper(BaseScraper):
         self._configure_run_output_file(identity.client_run_id)
         observed_at = datetime.now(timezone.utc)
         batch_sink = self._create_batch_sink(identity)
+        sink_kind = "http" if isinstance(batch_sink, HttpBatchSink) else "local-json"
+        self.logger.info("Ingestion sink: %s", sink_kind)
         self._bind_server_crawl_run(checkpoint_store, batch_sink)
         starting_batch_sequence = self._resolve_starting_batch_sequence(
             checkpoint_store,
@@ -501,6 +513,7 @@ class BaankNetScraper(BaseScraper):
                 checkpoint.next_page,
                 checkpoint.last_accepted_batch_sequence,
             )
+            self._log_crawl_scope()
             return CrawlRunIdentity(
                 client_run_id=checkpoint.client_run_id,
                 start_page=checkpoint.next_page,
@@ -524,6 +537,7 @@ class BaankNetScraper(BaseScraper):
             client_run_id,
             self.page,
         )
+        self._log_crawl_scope()
         return CrawlRunIdentity(
             client_run_id=client_run_id,
             start_page=self.page,
@@ -778,7 +792,92 @@ class BaankNetScraper(BaseScraper):
             http_sink=isinstance(batch_sink, HttpBatchSink),
         ):
             self._report_run_complete(batch_sink, self.last_batch_run, inventory)
+        else:
+            self._log_run_complete_skipped(
+                client_run_id=client_run_id,
+                scrape_error=scrape_error,
+                run_aborted=run_aborted,
+                http_sink=isinstance(batch_sink, HttpBatchSink),
+            )
         batch_sink.write_run_summary(self.last_batch_run)
+        self._log_run_outcome_summary(self.last_batch_run, inventory)
+
+    def _describe_crawl_scope(self) -> str:
+        filters = self._discovery_filters()
+        if not filters:
+            return "unfiltered (no city/bank filters)"
+        parts: list[str] = []
+        for key in ("cityId", "cityName", "bankId", "bankName"):
+            value = filters.get(key)
+            if value is not None:
+                parts.append(f"{key}={value!r}" if isinstance(value, str) else f"{key}={value}")
+        return ", ".join(parts)
+
+    def _log_crawl_scope(self) -> None:
+        self.logger.info(
+            "Crawl scope: %s (pageSize=%s, pageLimit=%s, fetchDetail=%s)",
+            self._describe_crawl_scope(),
+            self.limit,
+            self.page_limit,
+            self.detail_enrichment_enabled,
+        )
+
+    def _log_run_complete_skipped(
+        self,
+        *,
+        client_run_id: str | None,
+        scrape_error: ScrapeError | None,
+        run_aborted: bool,
+        http_sink: bool,
+    ) -> None:
+        reasons: list[str] = []
+        if scrape_error is not None:
+            reasons.append(f"error={type(scrape_error).__name__}")
+        if run_aborted:
+            reasons.append("runAborted")
+        if not http_sink:
+            reasons.append("localSink")
+        reason_text = ", ".join(reasons) if reasons else "preconditionsNotMet"
+        self.logger.info(
+            "Skipping run-complete report for clientRunId=%s (%s)",
+            client_run_id or "unknown",
+            reason_text,
+        )
+
+    def _log_run_outcome_summary(
+        self,
+        summary: BatchRunSummary,
+        inventory: DiscoveryInventory | None,
+    ) -> None:
+        discovery = self.last_discovery
+        duplicates_skipped = discovery.duplicates_skipped if discovery else 0
+        pages_visited = discovery.pages_visited if discovery else 0
+        discovery_complete = discovery.is_complete if discovery else False
+        report_is_complete = resolve_is_complete(inventory)
+        self.logger.info(
+            "Run outcome clientRunId=%s: pages=%d discovered=%d submitted=%d "
+            "locallyRejected=%d duplicatesSkipped=%d discoveryComplete=%s "
+            "reportIsComplete=%s runState=%s",
+            summary.client_run_id,
+            pages_visited,
+            summary.discovered_count,
+            summary.submitted_record_count,
+            summary.locally_rejected_count,
+            duplicates_skipped,
+            discovery_complete,
+            report_is_complete,
+            summary.run_state,
+        )
+        if report_is_complete:
+            self.logger.info(
+                "Run reported isComplete=true; stale-listing review applies only after "
+                "API run status is COMPLETED"
+            )
+        elif discovery is not None and not discovery_complete:
+            self.logger.info(
+                "Run is not a complete inventory scope (discovery isComplete=false); "
+                "stale-listing review must not use this run"
+            )
 
     def _discovery_inventory(self) -> DiscoveryInventory | None:
         discovery = self.last_discovery
@@ -804,6 +903,12 @@ class BaankNetScraper(BaseScraper):
                     inventory=inventory,
                 ),
                 idempotency_key=f"{summary.client_run_id}:complete",
+            )
+            report_is_complete = resolve_is_complete(inventory)
+            self.logger.info(
+                "Run-complete request sent for clientRunId=%s (reportIsComplete=%s)",
+                summary.client_run_id,
+                report_is_complete,
             )
         except Exception:
             self.logger.warning(
