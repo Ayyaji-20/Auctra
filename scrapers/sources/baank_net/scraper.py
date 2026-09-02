@@ -106,6 +106,8 @@ class BaankNetScraper(BaseScraper):
         self.last_crawl_run_id: str | None = None
         self.last_handoff_failure: HandoffFailure | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
+        self.local_skip_count = 0
+        self._last_page_map_skips = 0
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
         self._checkpoint_store_factory = checkpoint_store_factory
@@ -254,6 +256,7 @@ class BaankNetScraper(BaseScraper):
             raw_properties = []
             pages_visited = 0
             metadata_start_page = initial_page
+            self.local_skip_count = 0
         stop_reason = "source_termination"
         run_state: RunState = "complete"
         is_complete = True
@@ -291,7 +294,7 @@ class BaankNetScraper(BaseScraper):
                 if on_page_listings is not None:
                     on_page_listings(admitted, current_page)
                 page_duplicates = len(page_result.listing_refs) - len(admitted)
-                page_rejected = len(self.mapping_errors) if on_page_listings is not None else 0
+                page_rejected = self._last_page_map_skips if on_page_listings is not None else 0
                 self.logger.info(
                     "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
                     current_page,
@@ -780,7 +783,7 @@ class BaankNetScraper(BaseScraper):
         inventory = self._discovery_inventory()
 
         self.last_batch_run = batch_buffer.run_summary(
-            locally_rejected_count=len(self.mapping_errors),
+            locally_rejected_count=self.local_skip_count,
             run_state=run_state,
             error=error,
             is_complete=resolve_is_complete(inventory),
@@ -815,11 +818,13 @@ class BaankNetScraper(BaseScraper):
 
     def _log_crawl_scope(self) -> None:
         self.logger.info(
-            "Crawl scope: %s (pageSize=%s, pageLimit=%s, fetchDetail=%s)",
+            "Crawl scope: %s (pageSize=%s, pageLimit=%s, fetchDetail=%s, "
+            "submitIncomplete=%s)",
             self._describe_crawl_scope(),
             self.limit,
             self.page_limit,
             self.detail_enrichment_enabled,
+            self.source_config.submit_incomplete_records,
         )
 
     def _log_run_complete_skipped(
@@ -963,6 +968,7 @@ class BaankNetScraper(BaseScraper):
                 auction,
                 observed_at=observed_at,
                 image_ids=auction.image_document_ids(),
+                lenient=self.source_config.submit_incomplete_records,
             )
             pending.extend(batch_buffer.add(wire))
 
@@ -1013,13 +1019,18 @@ class BaankNetScraper(BaseScraper):
     ) -> list[AuctionSubmission]:
         auctions: list[AuctionSubmission] = []
         self.mapping_errors = []
+        page_skips = 0
         for ref in listing_refs:
             mapped = self._try_map_item(ref.raw_source)
             if mapped is None:
+                page_skips += 1
                 continue
             if self.detail_enrichment_enabled:
                 mapped = self._enrich_from_detail(mapped, ref.property_detail_id)
             auctions.append(mapped)
+
+        self._last_page_map_skips = page_skips
+        self.local_skip_count += page_skips
 
         if listing_refs and not auctions:
             raise ScrapeError(
@@ -1406,7 +1417,8 @@ class BaankNetScraper(BaseScraper):
                 reason="missing required fields",
                 fields=missing,
             )
-            return None
+            if not self.source_config.submit_incomplete_records:
+                return None
 
         area_value, area_unit = map_area(item)
         possession = normalize_name(non_empty_str(item.get("propertyPossessionType")))
@@ -1554,12 +1566,12 @@ class BaankNetScraper(BaseScraper):
             "fields": fields,
         }
         self.mapping_errors.append(entry)
-        self.logger.warning(
-            "Skipping BaankNet property %s: %s (%s)",
-            property_detail_id or "unknown",
-            reason,
-            ", ".join(fields),
-        )
+        detail_id = property_detail_id or "unknown"
+        if self.source_config.submit_incomplete_records and property_detail_id is not None:
+            message = "Incomplete BaankNet property %s: %s (%s); submitting for API validation"
+        else:
+            message = "Skipping BaankNet property %s: %s (%s)"
+        self.logger.warning(message, detail_id, reason, ", ".join(fields))
 
 
 def _elapsed_seconds(started: float) -> float:

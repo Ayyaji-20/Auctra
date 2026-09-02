@@ -31,18 +31,18 @@ def make_settings(**overrides: object) -> Settings:
 
 
 def make_source_config(**overrides: object) -> BaankNetConfig:
+    """Build config from config.py defaults; pass overrides only when a test needs them."""
     return BaankNetConfig(**overrides)
 
 
-def make_unfiltered_source_config(**overrides: object) -> BaankNetConfig:
+def make_filtered_source_config(**overrides: object) -> BaankNetConfig:
+    """Scoped config for tests that assert city/bank filter behavior."""
     return BaankNetConfig(
-        **{
-            "city_id": None,
-            "city_name": None,
-            "bank_id": None,
-            "bank_name": None,
-            **overrides,
-        }
+        city_id=3974,
+        city_name="Bengaluru",
+        bank_id=11,
+        bank_name="Union Bank of India",
+        **overrides,
     )
 
 

@@ -78,6 +78,16 @@ def test_batch_envelope_validates(batch_request_schema, record_schema):
     validate_against_schema(batch, batch_request_schema)
 
 
+def test_lenient_serialize_omits_missing_line1():
+    auction = _auction_from_listing_fixture("listing_normal.json")
+    auction.property.address.line1 = None
+
+    wire = serialize_record(auction, observed_at=OBSERVED_AT, lenient=True)
+
+    assert "line1" not in wire["property"]["address"]
+    assert wire["property"]["address"]["city"] == "Bengaluru"
+
+
 def test_run_complete_fail_envelopes_validate(
     run_start_request_schema,
     complete_request_schema,

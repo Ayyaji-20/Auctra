@@ -12,7 +12,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_scraper,
     make_settings,
     make_source_config,
-    make_unfiltered_source_config,
+    make_filtered_source_config,
     mock_urlopen_response,
 )
 from utils.http_client import HttpResponse
@@ -93,7 +93,7 @@ def baank_settings() -> Settings:
 
 @pytest.fixture
 def baank_source_config() -> BaankNetConfig:
-    return make_source_config()
+    return make_filtered_source_config(submit_incomplete_records=False)
 
 
 def test_extract_properties_parses_source_envelope(baank_settings, baank_source_config):
@@ -222,6 +222,8 @@ def test_build_payload_uses_source_config_overrides():
     source_config = make_source_config(
         city_id=9999,
         bank_id=22,
+        city_name="Test City",
+        bank_name="Test Bank",
         page=2,
         limit=5,
     )
@@ -235,7 +237,7 @@ def test_build_payload_uses_source_config_overrides():
 
 
 def test_build_payload_omits_launch_filters_when_unconfigured():
-    scraper = make_scraper(source_config=make_unfiltered_source_config())
+    scraper = make_scraper(source_config=make_source_config())
 
     payload = scraper.build_payload()
 
@@ -244,7 +246,7 @@ def test_build_payload_omits_launch_filters_when_unconfigured():
 
 def test_build_payload_omits_launch_filters_when_only_city_is_set():
     scraper = make_scraper(
-        source_config=make_unfiltered_source_config(city_id=3974, city_name="Bengaluru"),
+        source_config=make_source_config(city_id=3974, city_name="Bengaluru"),
     )
 
     payload = scraper.build_payload()

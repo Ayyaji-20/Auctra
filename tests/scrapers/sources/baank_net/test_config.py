@@ -6,15 +6,16 @@ from scrapers.sources.baank_net import BaankNetConfig
 
 def test_baank_net_defaults():
     config = BaankNetConfig()
-    assert config.city_id == 3974
-    assert config.city_name == "Bengaluru"
-    assert config.bank_id == 11
-    assert config.bank_name == "Union Bank of India"
+    assert config.city_id is None
+    assert config.city_name is None
+    assert config.bank_id is None
+    assert config.bank_name is None
     assert config.page == 1
-    assert config.limit == 10
+    assert config.limit == 25
     assert config.page_limit is None
-    assert config.fetch_detail is True
-    assert config.request_delay_seconds == 6.0
+    assert config.fetch_detail is False
+    assert config.submit_incomplete_records is True
+    assert config.request_delay_seconds == 60.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None

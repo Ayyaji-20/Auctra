@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from models.auction import AuctionSubmission
+from models.auction import Address, AuctionSubmission
 
 from ingestion.v1.constants import (
     INTERNAL_TO_WIRE_AREA_UNIT,
@@ -41,20 +41,93 @@ def _auction_starts_at(auction: AuctionSubmission, observed_at: datetime) -> str
     return to_utc_z(observed_at)
 
 
+def _wire_address(addr: Address, *, lenient: bool) -> dict[str, Any]:
+    if not lenient:
+        if not addr.line1 or not addr.city or not addr.state:
+            raise ValueError(
+                "address line1, city, and state are required for wire serialization"
+            )
+        return {
+            "line1": addr.line1,
+            "city": addr.city,
+            "state": addr.state,
+            "postalCode": addr.postal_code,
+            "country": addr.country or "IN",
+        }
+
+    address: dict[str, Any] = {"country": addr.country or "IN"}
+    if addr.line1:
+        address["line1"] = addr.line1
+    if addr.city:
+        address["city"] = addr.city
+    if addr.state:
+        address["state"] = addr.state
+    if addr.postal_code:
+        address["postalCode"] = addr.postal_code
+    return address
+
+
+def _wire_auction_block(
+    auction: AuctionSubmission,
+    *,
+    observed_at: datetime,
+    lenient: bool,
+) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "auctionStartsAt": _auction_starts_at(auction, observed_at),
+        "status": _auction_status(auction),
+    }
+
+    if not lenient:
+        if auction.reserve_price is None:
+            raise ValueError("reserve_price is required for wire serialization")
+        if not auction.bank_name:
+            raise ValueError("bank_name is required for wire serialization")
+        block.update(
+            {
+                "bankName": auction.bank_name,
+                "bankBranch": auction.bank_branch,
+                "reservePrice": _money(auction.reserve_price, auction.currency),
+                "emdAmount": (
+                    _money(auction.emd_amount, auction.currency)
+                    if auction.emd_amount is not None
+                    else None
+                ),
+                "auctionEndsAt": (
+                    to_utc_z(auction.auction_end_at)
+                    if auction.auction_end_at is not None
+                    else None
+                ),
+            }
+        )
+        return block
+
+    if auction.bank_name:
+        block["bankName"] = auction.bank_name
+    if auction.bank_branch:
+        block["bankBranch"] = auction.bank_branch
+    if auction.reserve_price is not None:
+        block["reservePrice"] = _money(auction.reserve_price, auction.currency)
+    if auction.emd_amount is not None:
+        block["emdAmount"] = _money(auction.emd_amount, auction.currency)
+    if auction.auction_end_at is not None:
+        block["auctionEndsAt"] = to_utc_z(auction.auction_end_at)
+    return block
+
+
 def serialize_record(
     auction: AuctionSubmission,
     *,
     observed_at: datetime,
     image_ids: list[str] | None = None,
+    lenient: bool = False,
 ) -> dict[str, Any]:
     if not auction.source_url:
         raise ValueError("source_url is required for wire serialization")
-    if auction.reserve_price is None:
-        raise ValueError("reserve_price is required for wire serialization")
 
     prop = auction.property
-    addr = prop.address
     identity = resolve_listing_identity(auction)
+
     return {
         "recordKey": identity.record_key,
         "sourceRecordId": identity.source_record_id,
@@ -71,36 +144,18 @@ def serialize_record(
             "propertyType": _wire_property_type(prop.property_type),
             "title": prop.title,
             "description": prop.description,
-            "address": {
-                "line1": addr.line1,
-                "city": addr.city,
-                "state": addr.state,
-                "postalCode": addr.postal_code,
-                "country": addr.country or "IN",
-            },
+            "address": _wire_address(prop.address, lenient=lenient),
             "area": (
                 _area(prop.area_value, prop.area_unit)
                 if prop.area_value is not None and prop.area_unit is not None
                 else None
             ),
         },
-        "auction": {
-            "bankName": auction.bank_name,
-            "bankBranch": auction.bank_branch,
-            "reservePrice": _money(auction.reserve_price, auction.currency),
-            "emdAmount": (
-                _money(auction.emd_amount, auction.currency)
-                if auction.emd_amount is not None
-                else None
-            ),
-            "auctionStartsAt": _auction_starts_at(auction, observed_at),
-            "auctionEndsAt": (
-                to_utc_z(auction.auction_end_at)
-                if auction.auction_end_at is not None
-                else None
-            ),
-            "status": _auction_status(auction),
-        },
+        "auction": _wire_auction_block(
+            auction,
+            observed_at=observed_at,
+            lenient=lenient,
+        ),
         "documents": [],
     }
 

@@ -22,9 +22,9 @@ AreaUnit = Literal["SQFT", "SQM", "ACRE", "HECTARE"]
 @dataclass
 class Address:
     # Property address.
-    line1: str
-    city: str
-    state: str
+    line1: str | None = None
+    city: str | None = None
+    state: str | None = None
     line2: str | None = None
     postal_code: str | None = None
     country: str = "IN"
@@ -58,7 +58,7 @@ class AuctionSubmission:
     # One auction listing, normalized from a source.
     source_name: str
     external_id: str
-    bank_name: str
+    bank_name: str | None
     property: PropertySubmission
 
     external_property_id: str | None = None

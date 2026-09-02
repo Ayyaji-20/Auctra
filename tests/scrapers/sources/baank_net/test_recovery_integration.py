@@ -492,10 +492,17 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
     recovery_settings, recovery_source_config, tmp_path
 ):
     page = _mixed_valid_invalid_page()
+    source_config = make_source_config(
+        limit=2,
+        page_limit=None,
+        fetch_detail=False,
+        output_dir=str(tmp_path / "baank_net"),
+        submit_incomplete_records=True,
+    )
     sink = IdempotencyRecordingSink()
     scraper = BaankNetScraper(
         recovery_settings,
-        source_config=recovery_source_config,
+        source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
     scraper.output_file = str(tmp_path / "discovery.json")
@@ -506,9 +513,10 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
     ):
         scraper.run()
 
-    assert len(sink.submissions) == 1
-    assert sink.submissions[0][3] == 1
-    assert scraper.last_batch_run.locally_rejected_count == 1
+    assert len(sink.submissions) == 2
+    assert {submission[3] for submission in sink.submissions} == {1}
+    assert scraper.last_batch_run.locally_rejected_count == 0
+    assert scraper.last_batch_run.submitted_record_count == 2
     payload = json.loads(Path(scraper.output_file).read_text(encoding="utf-8"))
     assert payload["count"] == 2
     assert len(payload["mappingErrors"]) == 1

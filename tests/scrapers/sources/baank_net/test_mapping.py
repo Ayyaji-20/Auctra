@@ -15,7 +15,6 @@ from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
     make_source_config,
-    make_source_config,
     mock_urlopen_response,
 )
 from utils.http_client import HttpResponse
@@ -28,18 +27,7 @@ def baank_settings() -> Settings:
 
 @pytest.fixture
 def baank_source_config() -> BaankNetConfig:
-    return make_source_config(fetch_detail=False)
-
-
-def _make_scraper(
-    settings: Settings,
-    *,
-    source_config: BaankNetConfig | None = None,
-) -> BaankNetScraper:
-    return BaankNetScraper(
-        settings,
-        source_config=source_config or make_source_config(fetch_detail=False),
-    )
+    return make_source_config(fetch_detail=False, submit_incomplete_records=False)
 
 
 def test_listing_normal_maps_listing_and_auction_fields(
@@ -211,7 +199,10 @@ def test_listing_wins_over_detail_branch(tmp_path):
 
 def test_required_missing_does_not_call_detail(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = BaankNetConfig(
+        fetch_detail=True,
+        submit_incomplete_records=False,
+    )
     scraper = BaankNetScraper(settings, source_config=source_config)
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
         page = scraper._parse_discovery_page(
@@ -227,7 +218,7 @@ def test_required_missing_does_not_call_detail(tmp_path):
 def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_path):
     """Default source config fetches detail only when listing omits optional fields."""
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = BaankNetConfig()
+    source_config = BaankNetConfig(fetch_detail=True)
     assert source_config.fetch_detail is True
     mock_urlopen.return_value = mock_urlopen_response(
         body=json.dumps(load_fixture("detail_normal.json")).encode()

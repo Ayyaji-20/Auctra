@@ -23,10 +23,6 @@ from tests.scrapers.sources.baank_net.helpers import (
 )
 
 SCOPE = {
-    "cityId": 3974,
-    "cityName": "Bengaluru",
-    "bankId": 11,
-    "bankName": "Union Bank of India",
     "pageSize": 2,
     "pageLimit": None,
     "startPage": 1,

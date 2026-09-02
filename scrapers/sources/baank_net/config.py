@@ -6,17 +6,18 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 class BaankNetConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    city_id: int | None = 3974
-    city_name: str | None = "Bengaluru"
-    bank_id: int | None = 11
-    bank_name: str | None = "Union Bank of India"
+    city_id: int | None = None
+    city_name: str | None = None
+    bank_id: int | None = None
+    bank_name: str | None = None
 
     page: int = 1
-    limit: int = 10
+    limit: int = 25
     page_limit: int | None = None
 
-    fetch_detail: bool = True
-    request_delay_seconds: float = 6.0
+    fetch_detail: bool = False
+    submit_incomplete_records: bool = True
+    request_delay_seconds: float = 60.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
 
