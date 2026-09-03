@@ -26,7 +26,7 @@ def seen_settings() -> Settings:
 
 @pytest.fixture
 def seen_source_config() -> BaankNetConfig:
-    return make_source_config(limit=2, page_limit=None, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=None, fetch_detail=False)
 
 
 @patch("utils.http_client.urlopen")
@@ -35,8 +35,8 @@ def test_discover_reports_same_page_duplicate_count(
 ):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        limit=10,
-        page_limit=1,
+        page_size=10,
+        max_pages=1,
         fetch_detail=False,
     )
     body = json.dumps(load_fixture("listing_page1_duplicate_hit.json")).encode()
@@ -110,8 +110,8 @@ def test_discover_marks_pagination_loop_in_summary(
 def test_next_run_revisits_previously_seen_listings(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        limit=10,
-        page_limit=1,
+        page_size=10,
+        max_pages=1,
         fetch_detail=False,
     )
     body = json.dumps(load_fixture("listing_page1_envelope.json")).encode()

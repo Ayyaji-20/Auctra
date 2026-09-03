@@ -24,13 +24,13 @@ Stale/absence inference is allowed only when **both** are true:
 1. API crawl run status is `COMPLETED` (scraper called `/complete` successfully)
 2. `isComplete=true` on the complete payload
 
-For BAANKNET launch crawl that means: paginate until source termination with **no** `page_limit` in source config.
+For BAANKNET launch crawl that means: paginate until source termination with **no** `end_page` or `max_pages` in source config.
 
 ## When stale review is never allowed
 
 | Run outcome | Scraper behavior | Stale signal |
 | ----------- | ---------------- | ------------ |
-| `page_limit` set (POC / dev) | `/complete` with `isComplete=false` | No |
+| Page bound set (`end_page` or `max_pages`; POC / dev) | `/complete` with `isComplete=false` | No |
 | Discovery failed | No `/complete`; checkpoint may remain | No |
 | Handoff permanently failed | `/fail`, no `/complete` | No |
 | Ctrl+C / abort with resume planned | No `/complete`; run stays open on API | No |

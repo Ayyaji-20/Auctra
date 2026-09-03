@@ -10,12 +10,13 @@ def test_baank_net_defaults():
     assert config.city_name is None
     assert config.bank_id is None
     assert config.bank_name is None
-    assert config.page == 1
-    assert config.limit == 25
-    assert config.page_limit is None
+    assert config.start_page == 1
+    assert config.page_size == 25
+    assert config.end_page is None
+    assert config.max_pages is None
     assert config.fetch_detail is False
     assert config.submit_incomplete_records is True
-    assert config.request_delay_seconds == 60.0
+    assert config.request_delay_seconds == 1.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
@@ -39,23 +40,55 @@ def test_baank_net_settings_from_constructor_overrides():
     config = BaankNetConfig(
         city_id=5000,
         bank_id=99,
-        limit=3,
-        page_limit=2,
+        page_size=3,
+        max_pages=2,
     )
     assert config.city_id == 5000
     assert config.bank_id == 99
-    assert config.limit == 3
-    assert config.page_limit == 2
+    assert config.page_size == 3
+    assert config.max_pages == 2
 
 
-def test_invalid_baank_net_limit_raises():
-    with pytest.raises(ValidationError, match="page and limit"):
-        BaankNetConfig(limit=0)
+def test_effective_end_page_from_end_page():
+    config = BaankNetConfig(start_page=5, end_page=10)
+    assert config.effective_end_page() == 10
+    assert config.is_page_bounded() is True
 
 
-def test_invalid_baank_net_page_limit_raises():
-    with pytest.raises(ValidationError, match="page_limit"):
-        BaankNetConfig(page_limit=0)
+def test_effective_end_page_from_max_pages():
+    config = BaankNetConfig(start_page=5, max_pages=6)
+    assert config.effective_end_page() == 10
+
+
+def test_unbounded_crawl_has_no_effective_end_page():
+    config = BaankNetConfig()
+    assert config.effective_end_page() is None
+    assert config.is_page_bounded() is False
+
+
+def test_end_page_and_max_pages_are_mutually_exclusive():
+    with pytest.raises(ValidationError, match="end_page or max_pages"):
+        BaankNetConfig(end_page=10, max_pages=5)
+
+
+def test_end_page_must_be_gte_start_page():
+    with pytest.raises(ValidationError, match="end_page"):
+        BaankNetConfig(start_page=10, end_page=5)
+
+
+def test_invalid_baank_net_page_size_raises():
+    with pytest.raises(ValidationError, match="start_page and page_size"):
+        BaankNetConfig(page_size=0)
+
+
+def test_invalid_baank_net_max_pages_raises():
+    with pytest.raises(ValidationError, match="max_pages"):
+        BaankNetConfig(max_pages=0)
+
+
+def test_invalid_baank_net_end_page_raises():
+    with pytest.raises(ValidationError, match="end_page"):
+        BaankNetConfig(end_page=0)
 
 
 def test_baank_net_batch_size_and_output_dir_from_constructor():

@@ -16,7 +16,6 @@ SCOPE = {
     "bankId": 11,
     "bankName": "Union Bank of India",
     "pageSize": 10,
-    "pageLimit": None,
     "startPage": 1,
 }
 

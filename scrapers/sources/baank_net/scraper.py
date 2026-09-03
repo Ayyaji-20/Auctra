@@ -96,9 +96,10 @@ class BaankNetScraper(BaseScraper):
         self.city_name = self.source_config.city_name
         self.bank_id = self.source_config.bank_id
         self.bank_name = self.source_config.bank_name
-        self.page = self.source_config.page
-        self.limit = self.source_config.limit
-        self.page_limit = self.source_config.page_limit
+        self.start_page = self.source_config.start_page
+        self.page_size = self.source_config.page_size
+        self.end_page = self.source_config.end_page
+        self.max_pages = self.source_config.max_pages
         self.detail_enrichment_enabled = self.source_config.fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
         self.last_batch_run: BatchRunSummary | None = None
@@ -191,8 +192,8 @@ class BaankNetScraper(BaseScraper):
             "search": self._launch_scope_filters(),
             "range": {},
             "sort": {"type": "mostrecent", "postedSince": ""},
-            "page": self.page if page is None else page,
-            "limit": self.limit,
+            "page": self.start_page if page is None else page,
+            "limit": self.page_size,
         }
 
     def _launch_filters_active(self) -> bool:
@@ -230,9 +231,9 @@ class BaankNetScraper(BaseScraper):
         """Walk listing pages one at a time and emit listing references."""
         crawl_run = self.crawl_run or self._begin_crawl_run()
         started = time.monotonic()
-        initial_page = self.page if start_page is None else start_page
+        initial_page = self.start_page if start_page is None else start_page
         current_page = initial_page
-        is_resume = start_page is not None and start_page != self.page
+        is_resume = start_page is not None and start_page != self.start_page
         resume_state = (
             self._load_discovery_state_for_resume(self._active_client_run_id)
             if is_resume and self._active_client_run_id
@@ -278,10 +279,11 @@ class BaankNetScraper(BaseScraper):
                 crawl_run.begin_discovery_state(current_page)
 
                 self.logger.info(
-                    "Discovering BaankNet page %s (page_size=%s, page_limit=%s)",
+                    "Discovering BaankNet page %s (page_size=%s, end_page=%s, max_pages=%s)",
                     current_page,
-                    self.limit,
-                    self.page_limit,
+                    self.page_size,
+                    self.end_page,
+                    self.max_pages,
                 )
                 response = self.fetch(
                     LISTING_PATH,
@@ -323,16 +325,17 @@ class BaankNetScraper(BaseScraper):
                 if on_page_accepted is not None:
                     on_page_accepted(current_page)
 
+                effective_end = self.source_config.effective_end_page()
+                if effective_end is not None and current_page >= effective_end:
+                    stop_reason = "page_limit"
+                    run_state = "limited"
+                    is_complete = False
+                    break
+
                 if page_result.continuation_exhausted:
                     stop_reason = "source_termination"
                     run_state = "complete"
                     is_complete = True
-                    break
-
-                if self.page_limit is not None and pages_visited >= self.page_limit:
-                    stop_reason = "page_limit"
-                    run_state = "limited"
-                    is_complete = False
                     break
 
                 current_page = crawl_run.next_discovery_page(current_page)
@@ -529,7 +532,7 @@ class BaankNetScraper(BaseScraper):
             client_run_id=client_run_id,
             source_name=SOURCE_LISTING_PREFIX,
             crawl_scope=scope,
-            start_page=self.page,
+            start_page=self.start_page,
             contract_version=CONTRACT_VERSION,
         )
         checkpoint_store.save(initial)
@@ -538,12 +541,12 @@ class BaankNetScraper(BaseScraper):
         self.logger.info(
             "Started BaankNet crawl run %s at page %s",
             client_run_id,
-            self.page,
+            self.start_page,
         )
         self._log_crawl_scope()
         return CrawlRunIdentity(
             client_run_id=client_run_id,
-            start_page=self.page,
+            start_page=self.start_page,
             starting_batch_sequence=1,
             run_started_at=initial.run_started_at_datetime(),
         )
@@ -818,11 +821,12 @@ class BaankNetScraper(BaseScraper):
 
     def _log_crawl_scope(self) -> None:
         self.logger.info(
-            "Crawl scope: %s (pageSize=%s, pageLimit=%s, fetchDetail=%s, "
+            "Crawl scope: %s (pageSize=%s, endPage=%s, maxPages=%s, fetchDetail=%s, "
             "submitIncomplete=%s)",
             self._describe_crawl_scope(),
-            self.limit,
-            self.page_limit,
+            self.page_size,
+            self.end_page,
+            self.max_pages,
             self.detail_enrichment_enabled,
             self.source_config.submit_incomplete_records,
         )
@@ -934,10 +938,13 @@ class BaankNetScraper(BaseScraper):
 
     def _batch_crawl_scope(self) -> dict[str, JsonValue]:
         scope: dict[str, JsonValue] = {
-            "pageSize": self.limit,
-            "pageLimit": self.page_limit,
-            "startPage": self.page,
+            "pageSize": self.page_size,
+            "startPage": self.start_page,
         }
+        if self.max_pages is not None:
+            scope["maxPages"] = self.max_pages
+        if self.end_page is not None:
+            scope["endPage"] = self.end_page
         scope.update(self._discovery_filters())
         return scope
 
@@ -948,8 +955,10 @@ class BaankNetScraper(BaseScraper):
                 scope["city"] = self.city_name
             if self.bank_name is not None:
                 scope["bank"] = self.bank_name
-        if self.page_limit is not None:
-            scope["pageLimit"] = self.page_limit
+        if self.max_pages is not None:
+            scope["pageLimit"] = self.max_pages
+        if self.end_page is not None:
+            scope["endPage"] = self.end_page
         return scope
 
     def _emit_auctions_to_batches(
@@ -986,8 +995,8 @@ class BaankNetScraper(BaseScraper):
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         crawl_run = self._begin_crawl_run()
         started = time.monotonic()
-        crawl_run.begin_discovery_state(self.page)
-        page = self._parse_discovery_page(response.body, self.page)
+        crawl_run.begin_discovery_state(self.start_page)
+        page = self._parse_discovery_page(response.body, self.start_page)
         admitted_refs = self._admit_listing_refs(crawl_run, page.listing_refs)
         result = self._build_discovery_result(
             pages_visited=1,
@@ -995,10 +1004,13 @@ class BaankNetScraper(BaseScraper):
             raw_properties=[
                 ref.raw_source for ref in admitted_refs if ref.raw_source
             ],
-            run_state="limited" if self.page_limit is not None else "complete",
-            is_complete=self.page_limit is None and page.continuation_exhausted,
+            run_state="limited" if self.source_config.is_page_bounded() else "complete",
+            is_complete=not self.source_config.is_page_bounded()
+            and page.continuation_exhausted,
             stop_reason=(
-                "page_limit" if self.page_limit is not None else "source_termination"
+                "page_limit"
+                if self.source_config.is_page_bounded()
+                else "source_termination"
             ),
             duration_seconds=_elapsed_seconds(started),
             crawl_run=crawl_run,
@@ -1055,9 +1067,10 @@ class BaankNetScraper(BaseScraper):
         run = crawl_run or self.crawl_run
         return DiscoveryRunResult(
             filters=self._discovery_filters(),
-            page_size=self.limit,
-            page_limit=self.page_limit,
-            start_page=self.page if start_page is None else start_page,
+            page_size=self.page_size,
+            max_pages=self.max_pages,
+            end_page=self.end_page,
+            start_page=self.start_page if start_page is None else start_page,
             pages_visited=pages_visited,
             listing_refs=listing_refs,
             run_state=run_state,
@@ -1169,7 +1182,7 @@ class BaankNetScraper(BaseScraper):
 
         start_page = payload.get("startPage")
         if not isinstance(start_page, int) or start_page <= 0:
-            start_page = self.page
+            start_page = self.start_page
 
         visited_discovery_states = payload.get("visitedDiscoveryStates")
         if not isinstance(visited_discovery_states, list):
@@ -1226,7 +1239,8 @@ class BaankNetScraper(BaseScraper):
             "durationSeconds": discovery.duration_seconds,
             "startPage": discovery.start_page,
             "pageSize": discovery.page_size,
-            "pageLimit": discovery.page_limit,
+            "maxPages": discovery.max_pages,
+            "endPage": discovery.end_page,
             "pagesVisited": discovery.pages_visited,
             "filters": discovery.filters,
             "count": len(discovery.listing_refs),
@@ -1268,7 +1282,7 @@ class BaankNetScraper(BaseScraper):
                 source_url=SOURCE_DETAIL_URL.format(
                     property_detail_id=item.get("propertyDetailId")
                 ),
-                discovered_on_page=self.page,
+                discovered_on_page=self.start_page,
                 auction_id=optional_id(item.get("auctionId")),
                 raw_source=item,
             )
@@ -1276,7 +1290,7 @@ class BaankNetScraper(BaseScraper):
             if item.get("propertyDetailId") is not None
         ]
         crawl_run = self._begin_crawl_run()
-        crawl_run.begin_discovery_state(self.page)
+        crawl_run.begin_discovery_state(self.start_page)
         admitted_refs = self._admit_listing_refs(crawl_run, refs)
         return self.save_discovery_summary(
             self._build_discovery_result(
@@ -1285,7 +1299,11 @@ class BaankNetScraper(BaseScraper):
                 raw_properties=properties,
                 run_state="limited",
                 is_complete=False,
-                stop_reason="page_limit" if self.page_limit is not None else "manual",
+                stop_reason=(
+                    "page_limit"
+                    if self.source_config.is_page_bounded()
+                    else "manual"
+                ),
                 duration_seconds=0.0,
                 crawl_run=crawl_run,
             )
@@ -1328,7 +1346,7 @@ class BaankNetScraper(BaseScraper):
             current_page=current_page,
             total_pages=total_pages,
             hit_count=len(hits),
-            page_size=self.limit,
+            page_size=self.page_size,
         )
         return DiscoveryPageResult(
             requested_page=requested_page,

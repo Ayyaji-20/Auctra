@@ -173,9 +173,9 @@ Default target unless configuration overrides it:
 | Override             | configuration may replace `cityId` and/or `bankId`                                                                                                                                                                                                |
 | Override keys        | numeric IDs only, never `bankName` / `cityName`                                                                                                                                                                                                   |
 | Invalid override     | fail before crawl starts                                                                                                                                                                                                                          |
-| Page / record cap    | If set, the run is `limited` and `isComplete=false`. Stops after the configured page or record count.                                                                                                                                             |
+| Page / record cap    | If set (`end_page` or `max_pages`), the run is `limited` and `isComplete=false`. `end_page` is the inclusive last page number; `max_pages` is a count from `start_page`. Set one bound, not both. |
 | No page / record cap | Crawl **all listings matching the configured filters** (`cityId` + `bankId`): loop `page=1..totalPages` until section 4 termination. Run state `complete`, `isComplete=true`. This is **not** the entire BAANKNET site — only the filtered scope. |
-| Settings placement   | Source-owned config in `scrapers/sources/baank_net/config.py` (`BaankNetConfig`); overridable via `BAANK_NET_*` env vars such as `BAANK_NET_CITY_ID`, `BAANK_NET_BANK_ID`, `BAANK_NET_PAGE`, `BAANK_NET_LIMIT`                                                                 |
+| Settings placement   | Source-owned config in `scrapers/sources/baank_net/config.py` (`BaankNetConfig`): `start_page`, `page_size`, `end_page`, `max_pages`. |
 
 
 Removing the cap does **not** remove the filters. Default filters still restrict to Bengaluru + Union Bank.

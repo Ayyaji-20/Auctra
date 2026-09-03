@@ -147,7 +147,7 @@ def test_parse_response_keeps_all_page_hits(baank_settings, baank_source_config,
     # LIMIT is page size for the API request, not a post-parse truncate cap.
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "baank_net_properties.json")
-    limit = baank_source_config.limit
+    limit = baank_source_config.page_size
     properties = [
         _sample_property(property_detail_id=1000 + index)
         for index in range(limit + 3)
@@ -214,8 +214,8 @@ def test_build_payload_includes_launch_scope_filters(
         "cityId": baank_source_config.city_id,
         "bankId": baank_source_config.bank_id,
     }
-    assert payload["page"] == baank_source_config.page
-    assert payload["limit"] == baank_source_config.limit
+    assert payload["page"] == baank_source_config.start_page
+    assert payload["limit"] == baank_source_config.page_size
 
 
 def test_build_payload_uses_source_config_overrides():
@@ -224,8 +224,8 @@ def test_build_payload_uses_source_config_overrides():
         bank_id=22,
         city_name="Test City",
         bank_name="Test Bank",
-        page=2,
-        limit=5,
+        start_page=2,
+        page_size=5,
     )
     scraper = make_scraper(source_config=source_config)
 
@@ -268,7 +268,7 @@ def test_save_raw_json_includes_limited_run_metadata(
     assert payload["runMode"] == "LIMITED"
     assert payload["runState"] == "limited"
     assert payload["isComplete"] is False
-    assert payload["pageSize"] == baank_source_config.limit
+    assert payload["pageSize"] == baank_source_config.page_size
     assert payload["filters"]["cityName"] == baank_source_config.city_name
     assert payload["filters"]["bankName"] == baank_source_config.bank_name
     assert payload["count"] == 1

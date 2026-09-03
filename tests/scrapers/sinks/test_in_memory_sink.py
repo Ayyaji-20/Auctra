@@ -39,8 +39,8 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
     )
     scraper = BaankNetScraper(

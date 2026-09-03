@@ -62,7 +62,8 @@ class DiscoveryRunResult:
 
     filters: dict[str, JsonValue]
     page_size: int
-    page_limit: int | None
+    max_pages: int | None
+    end_page: int | None
     start_page: int
     pages_visited: int
     listing_refs: list[BaankNetListingRef]

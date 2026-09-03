@@ -211,9 +211,9 @@ py scrapers\sources\baank_net\run.py
 - Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
 - `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
 - Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
-- Local/dev with `page_limit` set in source config → `LIMITED` / `isComplete: false`
+- Local/dev with a page bound (`end_page` or `max_pages`) in source config → `LIMITED` / `isComplete: false`
 - Interrupted or failed crawls retain the last accepted pages in the output JSON
-- Full crawl (page limit unset) until source termination → `COMPLETE` / `isComplete: true`
+- Full crawl (no `end_page` or `max_pages`) until source termination → `COMPLETE` / `isComplete: true`
 - Also returns normalized `AuctionSubmission` objects through `BaseScraper.run()` for validation
 
 ### Configuration
@@ -226,9 +226,10 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 | `city_name` | `"Bengaluru"` | Label in discovery JSON / run-start scope |
 | `bank_id` | `11` | Bank filter (`None` = no bank filter) |
 | `bank_name` | `"Union Bank of India"` | Label in discovery JSON / run-start scope |
-| `page` | `1` | Start page (1-based) |
-| `limit` | `10` | Page size per listing API request |
-| `page_limit` | `None` | Max pages to visit; set to `1` for local trial, `None` for full crawl |
+| `start_page` | `1` | **Start page** (1-based). First listing page to request. |
+| `page_size` | `25` | **Listings per page**. |
+| `end_page` | `None` | **End page** (inclusive). Stop after this page number. Prefer this for “pages 1–10” style runs. |
+| `max_pages` | `None` | **Max pages to visit** from `start_page` (count-based cap). Set `end_page` *or* `max_pages`, not both. |
 | `fetch_detail` | `True` | On-demand detail GET when listing omits branch, bank property id, or description |
 | `request_delay_seconds` | `6.0` | Minimum pause between requests; jitter is added on top |
 | `jitter_min_seconds` | `0.3` | Extra random pause added on top of the base delay |
@@ -236,11 +237,20 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 | `batch_size` | `None` (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
 | `output_dir` | `"output/baank_net"` | Root directory for all BaankNet artifacts |
 
+**Pagination examples** (in `config.py`):
+
+| Goal | Config |
+|---|---|
+| Pages 1–10, 25 listings per page | `start_page=1`, `end_page=10`, `page_size=25` |
+| Start at page 5, stop at page 10 | `start_page=5`, `end_page=10`, `page_size=25` |
+| Visit only the first page (dev trial) | `start_page=1`, `max_pages=1`, `page_size=5` |
+| Full production crawl | `start_page=1`, `page_size=25` — leave `end_page` and `max_pages` unset |
+
 Secrets (`BAANK_NET_SCRAPER_CREDENTIAL`) stay in `.env`, not in this file.
 
 Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **6.3–7.2s**.
 
-Example: local trial of one page of 5 listings — set `limit=5` and `page_limit=1` in `config.py`, then:
+Example: local trial of one page with 5 listings — set `page_size=5` and `max_pages=1` (or `end_page=1`) in `config.py`, then:
 
 ```bash
 py run.py baanknet
@@ -278,7 +288,7 @@ After each discovery page, any **partial batch** (fewer than `INGESTION_BATCH_SI
 Example: two batches of 5 from a 10-record page:
 
 ```bash
-Set `limit=10`, `page_limit=1`, and `batch_size=5` in `scrapers/sources/baank_net/config.py`, then:
+Set `page_size=10`, `max_pages=1`, and `batch_size=5` in `scrapers/sources/baank_net/config.py`, then:
 
 ```bash
 INGESTION_BATCH_SIZE=5 py run.py baanknet
@@ -403,7 +413,7 @@ Handoff retries are separate from low-level `HTTP_RETRIES` on the transport; bot
 | `INGESTION_HANDOFF_BASE_DELAY_SECONDS` | `1.0` | Initial backoff delay between handoff retries |
 | `INGESTION_HANDOFF_MAX_DELAY_SECONDS` | `30.0` | Cap on backoff delay |
 
-Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` when `page_limit` is set in source config). Terminal handoff failures use `fail_run`.
+Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` when `end_page` or `max_pages` is set in source config). Terminal handoff failures use `fail_run`.
 
 ## Architecture
 

@@ -166,8 +166,8 @@ def recovery_settings(tmp_path) -> Settings:
 @pytest.fixture
 def recovery_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
@@ -184,8 +184,8 @@ def test_crash_after_acceptance_before_page_checkpoint(
     )
     sink = IdempotencyRecordingSink()
     source_config = make_source_config(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
@@ -312,8 +312,8 @@ def test_scrape_retries_timeout_with_same_idempotency_key(
     page1 = load_fixture("listing_page1_envelope.json")
     sink = FlakyTimeoutBatchSink(failures_before_success=1)
     source_config = make_source_config(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
@@ -346,8 +346,8 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
         update={"ingestion_batch_size": 2, "ingestion_handoff_max_attempts": 1},
     )
     source_config = make_source_config(
-        limit=10,
-        page_limit=1,
+        page_size=10,
+        max_pages=1,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
@@ -382,8 +382,8 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
     page1 = load_fixture("listing_page1_envelope.json")
     sink = IdempotencyRecordingSink()
     source_config = make_source_config(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
@@ -460,8 +460,8 @@ def test_scrape_skips_duplicate_listing_in_one_run(
     page = load_fixture("listing_page1_duplicate_hit.json")
     sink = IdempotencyRecordingSink()
     source_config = make_source_config(
-        limit=10,
-        page_limit=1,
+        page_size=10,
+        max_pages=1,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
@@ -493,8 +493,8 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
 ):
     page = _mixed_valid_invalid_page()
     source_config = make_source_config(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
         submit_incomplete_records=True,
@@ -580,8 +580,8 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
     )
     run_id = "00000000-0000-4000-8000-000000000016"
     source_config = make_source_config(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )

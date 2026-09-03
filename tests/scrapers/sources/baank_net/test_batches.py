@@ -33,8 +33,8 @@ def batch_settings(tmp_path) -> Settings:
 @pytest.fixture
 def batch_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
@@ -96,10 +96,10 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        limit=10,
-        page_limit=1,
+        page_size=10,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
+        request_delay_seconds=0.01,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
@@ -142,8 +142,8 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )

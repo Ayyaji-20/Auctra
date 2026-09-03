@@ -58,7 +58,7 @@ def flush_settings(tmp_path) -> Settings:
 
 @pytest.fixture
 def flush_source_config() -> BaankNetConfig:
-    return make_source_config(limit=2, page_limit=1, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=1, fetch_detail=False)
 
 
 def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
@@ -93,7 +93,7 @@ def test_abort_flush_updates_checkpoint_batch_sequence(
 ):
     page1 = load_fixture("listing_page1_envelope.json")
     sink = RecordingBatchSink()
-    source_config = make_source_config(limit=2, page_limit=None, fetch_detail=False)
+    source_config = make_source_config(page_size=2, max_pages=None, fetch_detail=False)
     scraper = BaankNetScraper(
         flush_settings,
         source_config=source_config,

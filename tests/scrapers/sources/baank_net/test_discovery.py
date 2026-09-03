@@ -25,7 +25,7 @@ def discovery_settings() -> Settings:
 
 @pytest.fixture
 def discovery_source_config() -> BaankNetConfig:
-    return make_source_config(limit=2, page_limit=None, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=None, fetch_detail=False)
 
 
 def test_continuation_exhausted_on_last_page():
@@ -130,9 +130,9 @@ def test_discover_walks_pages_until_source_termination(
 
 
 @patch("utils.http_client.urlopen")
-def test_discover_stops_at_page_limit(mock_urlopen, tmp_path):
+def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(limit=2, page_limit=1)
+    source_config = BaankNetConfig(page_size=2, max_pages=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
@@ -146,7 +146,54 @@ def test_discover_stops_at_page_limit(mock_urlopen, tmp_path):
     assert result.run_state == "limited"
     assert result.is_complete is False
     assert result.stop_reason == "page_limit"
+    assert result.max_pages == 1
+    assert result.end_page is None
     assert len(result.listing_refs) == 2
+
+
+@patch("utils.http_client.urlopen")
+def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
+    source_config = BaankNetConfig(start_page=1, page_size=2, end_page=1)
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
+    mock_urlopen.side_effect = [
+        mock_urlopen_response(body=page1),
+        mock_urlopen_response(body=page2),
+    ]
+
+    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper.output_file = str(tmp_path / "out.json")
+
+    result = scraper.discover()
+
+    assert mock_urlopen.call_count == 1
+    assert result.end_page == 1
+    assert result.run_state == "limited"
+    assert result.stop_reason == "page_limit"
+
+
+@patch("utils.http_client.urlopen")
+def test_discover_stops_at_end_page_spanning_multiple_pages(mock_urlopen, tmp_path):
+    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
+    source_config = BaankNetConfig(start_page=1, page_size=2, end_page=2)
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
+    mock_urlopen.side_effect = [
+        mock_urlopen_response(body=page1),
+        mock_urlopen_response(body=page2),
+    ]
+
+    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper.output_file = str(tmp_path / "out.json")
+
+    result = scraper.discover()
+
+    assert mock_urlopen.call_count == 2
+    assert result.pages_visited == 2
+    assert result.end_page == 2
+    assert result.run_state == "limited"
+    assert result.stop_reason == "page_limit"
 
 
 @patch("utils.http_client.urlopen")
@@ -172,7 +219,8 @@ def test_scrape_writes_discovery_summary(
     assert payload["stopReason"] == "source_termination"
     assert payload["pagesVisited"] == 2
     assert payload["pageSize"] == 2
-    assert payload["pageLimit"] is None
+    assert payload["maxPages"] is None
+    assert payload["endPage"] is None
     assert payload["count"] == 4
     assert payload["durationSeconds"] >= 0
     assert payload["error"] is None
@@ -189,9 +237,9 @@ def test_scrape_writes_discovery_summary(
 def test_parse_response_empty_hits_is_not_error(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = BaankNetConfig(
-        limit=2,
-        page=3,
-        page_limit=None,
+        page_size=2,
+        start_page=3,
+        max_pages=None,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
@@ -217,8 +265,8 @@ def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
         _env_file=None,
     )
     source_config = BaankNetConfig(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
     )
     fp = BytesIO(b"internal error")
     mock_urlopen.side_effect = UrllibHTTPError(

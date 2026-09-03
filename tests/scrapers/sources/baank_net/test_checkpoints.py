@@ -24,7 +24,6 @@ from tests.scrapers.sources.baank_net.helpers import (
 
 SCOPE = {
     "pageSize": 2,
-    "pageLimit": None,
     "startPage": 1,
 }
 
@@ -41,8 +40,8 @@ def checkpoint_settings(tmp_path) -> Settings:
 @pytest.fixture
 def checkpoint_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
-        limit=2,
-        page_limit=None,
+        page_size=2,
+        max_pages=None,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
@@ -319,8 +318,8 @@ def test_resume_replays_same_page_with_original_batch_sequences(
         update={"ingestion_resume_client_run_id": run_id}
     )
     source_config = make_source_config(
-        limit=2,
-        page_limit=1,
+        page_size=2,
+        max_pages=1,
         fetch_detail=False,
         output_dir=checkpoint_source_config.output_dir,
     )

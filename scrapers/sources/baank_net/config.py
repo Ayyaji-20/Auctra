@@ -4,6 +4,8 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class BaankNetConfig(BaseModel):
+    """BAANKNET source config; set end_page or max_pages (not both) to cap pagination."""
+
     model_config = ConfigDict(extra="ignore")
 
     city_id: int | None = None
@@ -11,9 +13,10 @@ class BaankNetConfig(BaseModel):
     bank_id: int | None = None
     bank_name: str | None = None
 
-    page: int = 1
-    limit: int = 25
-    page_limit: int | None = None
+    start_page: int = 1
+    page_size: int = 25
+    end_page: int | None = None
+    max_pages: int | None = None
 
     fetch_detail: bool = False
     submit_incomplete_records: bool = True
@@ -38,15 +41,16 @@ class BaankNetConfig(BaseModel):
             raise ValueError("city_id and bank_id must be greater than 0 when set")
         return value
 
-    @field_validator("page", "limit")
+    @field_validator("start_page", "page_size")
     @classmethod
     def pagination_must_be_positive(cls, value: int) -> int:
         if value <= 0:
-            raise ValueError("page and limit must be greater than 0")
+            raise ValueError("start_page and page_size must be greater than 0")
         return value
 
     @field_validator(
-        "page_limit",
+        "end_page",
+        "max_pages",
         "batch_size",
         "city_name",
         "bank_name",
@@ -58,11 +62,11 @@ class BaankNetConfig(BaseModel):
             return None
         return value
 
-    @field_validator("page_limit")
+    @field_validator("end_page", "max_pages")
     @classmethod
-    def page_limit_positive_when_set(cls, value: int | None) -> int | None:
+    def bounded_pagination_positive_when_set(cls, value: int | None) -> int | None:
         if value is not None and value <= 0:
-            raise ValueError("page_limit must be greater than 0 when set")
+            raise ValueError("end_page and max_pages must be greater than 0 when set")
         return value
 
     @field_validator("batch_size")
@@ -87,9 +91,26 @@ class BaankNetConfig(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def jitter_bounds_are_valid(self) -> BaankNetConfig:
+    def pagination_and_jitter_are_valid(self) -> BaankNetConfig:
         if self.jitter_max_seconds < self.jitter_min_seconds:
             raise ValueError(
                 "jitter_max_seconds must be >= jitter_min_seconds"
             )
+        if self.end_page is not None and self.end_page < self.start_page:
+            raise ValueError(
+                f"end_page ({self.end_page}) must be >= start_page ({self.start_page})"
+            )
+        if self.end_page is not None and self.max_pages is not None:
+            raise ValueError("Set end_page or max_pages, not both")
         return self
+
+    def effective_end_page(self) -> int | None:
+        """Inclusive last page to scrape, or None for an unbounded crawl."""
+        if self.end_page is not None:
+            return self.end_page
+        if self.max_pages is not None:
+            return self.start_page + self.max_pages - 1
+        return None
+
+    def is_page_bounded(self) -> bool:
+        return self.effective_end_page() is not None
