@@ -301,6 +301,16 @@ Before any BaankNet HTTP work, the command:
 
 See [docs/BAANKNET_RUN_COMMAND.md](docs/BAANKNET_RUN_COMMAND.md) for operator examples.
 
+### Run summaries
+
+Every crawl emits a start and final summary with the same `clientRunId`:
+
+- **File:** `output/baank_net/runs/{clientRunId}/crawl-run-summary.json`
+- **Logs:** `Run started:` / `Run summary:` one-liners with pages, discovered, submitted, failure category, and checkpoint
+- **Failure categories:** `source`, `parsing`, `validation`, `backend` (or `none` for success/partial)
+
+See [docs/BAANKNET_RUN_SUMMARIES.md](docs/BAANKNET_RUN_SUMMARIES.md).
+
 **Dev vs production:** set `INGESTION_RUN_MODE=DEVELOPMENT` with page caps for POC runs (`isComplete=false`). Production inventory runs use `TARGETED` with no `end_page` / `max_pages` — preflight rejects that mismatch.
 
 ## Production daemon (HTTP sink)

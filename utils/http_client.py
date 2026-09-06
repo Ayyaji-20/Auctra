@@ -6,6 +6,7 @@ import json
 import logging
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -49,6 +50,7 @@ class HttpClient:
         retries: int = 4,
         retryable_status_codes: frozenset[int] = DEFAULT_RETRYABLE_STATUS_CODES,
         logger: logging.Logger | None = None,
+        on_retry: Callable[[], None] | None = None,
     ) -> None:
         if timeout <= 0:
             raise ValueError("timeout must be greater than 0")
@@ -61,6 +63,7 @@ class HttpClient:
         self.retries = retries
         self.retryable_status_codes = retryable_status_codes
         self.logger = logger or get_logger("http_client")
+        self.on_retry = on_retry
 
     def get(
         self,
@@ -192,6 +195,8 @@ class HttpClient:
                 delay=delay,
                 attempt=attempt,
             )
+            if self.on_retry is not None:
+                self.on_retry()
             time.sleep(delay)
 
         raise AssertionError("unreachable")

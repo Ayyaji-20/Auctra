@@ -37,6 +37,7 @@ class PageHandoffCoordinator:
         *,
         sleep: Callable[[float], None] = time.sleep,
         logger: logging.Logger | None = None,
+        on_retry: Callable[[], None] | None = None,
     ) -> None:
         if config.max_attempts <= 0:
             raise ValueError("max_attempts must be greater than 0")
@@ -48,6 +49,7 @@ class PageHandoffCoordinator:
         self._config = config
         self._sleep = sleep
         self._logger = logger or get_logger("handoff")
+        self._on_retry = on_retry
 
     def submit_page_batches(
         self,
@@ -80,6 +82,8 @@ class PageHandoffCoordinator:
         last_failure: HandoffFailure | None = None
 
         for attempt in range(1, self._config.max_attempts + 1):
+            if attempt > 1 and self._on_retry is not None:
+                self._on_retry()
             try:
                 sink.accept_batch(batch, meta=meta)
             except Exception as exc:

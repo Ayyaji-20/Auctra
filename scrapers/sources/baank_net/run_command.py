@@ -29,7 +29,8 @@ from scrapers.sources.baank_net.checkpoint_policy import (
     plan_run_resume,
 )
 from scrapers.sources.baank_net.daemon import build_should_continue
-from scrapers.sources.baank_net.run_outcome import discovery_summary_line, resolve_exit_code
+from scrapers.crawl.run_summary import format_run_summary_line
+from scrapers.sources.baank_net.run_outcome import resolve_exit_code
 from scrapers.sources.baank_net.run_policy import RunStartDecision, evaluate_run_start
 from scrapers.sources.baank_net.run_preflight import PreflightError, validate_run_preflight
 from services.auctra_api.errors import AuctraApiError
@@ -148,30 +149,6 @@ def _log_discovery_outcome(
     )
 
 
-def _log_batch_outcome(logger: logging.Logger, scraper: BaankNetScraper) -> None:
-    batch_run = scraper.last_batch_run
-    if batch_run is None:
-        return
-    logger.info(
-        "clientRunId=%s crawlRunId=%s",
-        batch_run.client_run_id,
-        scraper.last_crawl_run_id or "local",
-    )
-    logger.info(
-        "Batches: %d files (%d records, lastSequence=%d, runState=%s, "
-        "locallyRejected=%d) -> %s/%s",
-        batch_run.batch_count,
-        batch_run.submitted_record_count,
-        batch_run.last_sequence,
-        batch_run.run_state,
-        batch_run.locally_rejected_count,
-        scraper.batch_output_dir,
-        batch_run.client_run_id,
-    )
-    if batch_run.error:
-        logger.warning("Batch handoff error: %s", batch_run.error)
-
-
 def _log_handoff_failure(logger: logging.Logger, exc: HandoffError) -> None:
     failure = exc.failure
     logger.error(
@@ -190,6 +167,17 @@ def _log_handoff_failure(logger: logging.Logger, exc: HandoffError) -> None:
 
 
 def _log_interrupt(logger: logging.Logger, scraper: BaankNetScraper) -> None:
+    summary = scraper.last_run_summary
+    if summary is not None and summary.checkpoint is not None:
+        checkpoint = summary.checkpoint
+        logger.warning(
+            "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s "
+            "(lastBatchSequence=%s)",
+            checkpoint.client_run_id,
+            checkpoint.next_page,
+            checkpoint.last_accepted_batch_sequence,
+        )
+        return
     checkpoint = scraper.last_checkpoint
     if checkpoint is None:
         logger.warning("Run interrupted")
@@ -282,12 +270,16 @@ def run_to_completion(
         return codes.INTERRUPTED
 
     _log_discovery_outcome(logger, scraper, len(auctions))
-    _log_batch_outcome(logger, scraper)
     exit_code = resolve_exit_code(scraper)
+    summary_line = (
+        format_run_summary_line(scraper.last_run_summary)
+        if scraper.last_run_summary is not None
+        else "no run summary"
+    )
     logger.info(
         "Run finished exit=%d (%s); %s",
         exit_code,
         codes.DESCRIPTIONS.get(exit_code, "unknown"),
-        discovery_summary_line(scraper.last_discovery),
+        summary_line,
     )
     return exit_code

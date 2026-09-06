@@ -84,6 +84,17 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     assert summary["submittedRecordCount"] == 2
     assert summary["runState"] == "partial"
 
+    crawl_summary_path = (
+        Path(batch_source_config.output_dir)
+        / "runs"
+        / scraper.last_batch_run.client_run_id
+        / "crawl-run-summary.json"
+    )
+    crawl_summary = json.loads(crawl_summary_path.read_text(encoding="utf-8"))
+    assert crawl_summary["phase"] == "finished"
+    assert crawl_summary["clientRunId"] == scraper.last_batch_run.client_run_id
+    assert crawl_summary["counters"]["submitted"] == 2
+
 
 def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     empty_page = load_fixture("listing_empty_past_end.json")

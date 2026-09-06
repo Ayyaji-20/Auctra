@@ -25,7 +25,9 @@ from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.crawl.run_metrics import RunMetrics, record_handoff_retry, record_source_http_retry
 from scrapers.crawl.run_state import CrawlRunState
+from scrapers.crawl.run_summary import CrawlRunSummary
 from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
@@ -48,6 +50,7 @@ from scrapers.sources.baank_net.discovery_state import (
     read_discovery_payload,
     resume_payload_mismatch,
 )
+from scrapers.sources.baank_net.run_summary import publish_run_final, publish_run_start
 from scrapers.sources.baank_net.mapping import (
     apply_detail_enrichment,
     detail_enrichment_needed,
@@ -144,6 +147,10 @@ class BaankNetScraper(BaseScraper):
         self.last_handoff_failure: HandoffFailure | None = None
         self.mapping_errors: list[dict[str, JsonValue]] = []
         self.local_skip_count = 0
+        self.run_metrics = RunMetrics()
+        self.http.on_retry = lambda: record_source_http_retry(self.run_metrics)
+        self.last_run_summary: CrawlRunSummary | None = None
+        self._run_summary_start: CrawlRunSummary | None = None
         self._last_page_map_skips = 0
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
@@ -637,6 +644,15 @@ class BaankNetScraper(BaseScraper):
             ctx.checkpoint_store.finalize(ctx.client_run_id)
             self.last_checkpoint = None
         self._settle_final_discovery(run_aborted=run_aborted, started=started)
+        publish_run_final(
+            self,
+            self._run_summary_start,
+            logger=self.logger,
+            run_metrics=self.run_metrics,
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+            started_monotonic=started,
+        )
 
     def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
         discovery = self.last_discovery
@@ -662,6 +678,12 @@ class BaankNetScraper(BaseScraper):
         run_aborted = False
 
         self._begin_crawl_run()
+        self._run_summary_start = publish_run_start(
+            self,
+            ctx,
+            logger=self.logger,
+            run_metrics=self.run_metrics,
+        )
         try:
             try:
                 self.discover(
@@ -979,6 +1001,7 @@ class BaankNetScraper(BaseScraper):
                 max_delay_seconds=self.settings.ingestion_handoff_max_delay_seconds,
             ),
             logger=self.logger,
+            on_retry=lambda: record_handoff_retry(self.run_metrics),
         )
 
     def _drain_trailing_batches(
@@ -1071,7 +1094,6 @@ class BaankNetScraper(BaseScraper):
                 http_sink=http_sink,
             )
         batch_sink.write_run_summary(self.last_batch_run)
-        self._log_run_outcome_summary(self.last_batch_run, inventory)
 
     def _describe_crawl_scope(self) -> str:
         filters = self._discovery_filters()
@@ -1117,41 +1139,6 @@ class BaankNetScraper(BaseScraper):
             client_run_id or "unknown",
             reason_text,
         )
-
-    def _log_run_outcome_summary(
-        self,
-        summary: BatchRunSummary,
-        inventory: DiscoveryInventory | None,
-    ) -> None:
-        discovery = self.last_discovery
-        duplicates_skipped = discovery.duplicates_skipped if discovery else 0
-        pages_visited = discovery.pages_visited if discovery else 0
-        discovery_complete = discovery.is_complete if discovery else False
-        report_is_complete = resolve_is_complete(inventory)
-        self.logger.info(
-            "Run outcome clientRunId=%s: pages=%d discovered=%d submitted=%d "
-            "locallyRejected=%d duplicatesSkipped=%d discoveryComplete=%s "
-            "reportIsComplete=%s runState=%s",
-            summary.client_run_id,
-            pages_visited,
-            summary.discovered_count,
-            summary.submitted_record_count,
-            summary.locally_rejected_count,
-            duplicates_skipped,
-            discovery_complete,
-            report_is_complete,
-            summary.run_state,
-        )
-        if report_is_complete:
-            self.logger.info(
-                "Run reported isComplete=true; stale-listing review applies only after "
-                "API run status is COMPLETED"
-            )
-        elif discovery is not None and not discovery_complete:
-            self.logger.info(
-                "Run is not a complete inventory scope (discovery isComplete=false); "
-                "stale-listing review must not use this run"
-            )
 
     def _discovery_inventory(self) -> DiscoveryInventory | None:
         discovery = self.last_discovery

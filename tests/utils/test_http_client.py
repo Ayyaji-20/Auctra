@@ -156,6 +156,27 @@ def test_retryable_http_error_retries_then_raises(mock_urlopen, mock_sleep):
 
 @patch("utils.http_client.time.sleep")
 @patch("utils.http_client.urlopen")
+def test_on_retry_called_for_source_http_retries(mock_urlopen, mock_sleep):
+    mock_urlopen.side_effect = [
+        _make_urllib_http_error(503, "service unavailable"),
+        _mock_urlopen_response(body=b'{"ok": true}'),
+    ]
+    retry_count = 0
+
+    def on_retry() -> None:
+        nonlocal retry_count
+        retry_count += 1
+
+    client = HttpClient("https://api.example.com", retries=2, on_retry=on_retry)
+    response = client.get("/items")
+
+    assert response.status_code == 200
+    assert mock_urlopen.call_count == 2
+    assert retry_count == 1
+
+
+@patch("utils.http_client.time.sleep")
+@patch("utils.http_client.urlopen")
 def test_network_error_retries_then_raises(mock_urlopen, mock_sleep):
     mock_urlopen.side_effect = URLError("connection refused")
 
