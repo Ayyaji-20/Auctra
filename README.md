@@ -311,6 +311,35 @@ Every crawl emits a start and final summary with the same `clientRunId`:
 
 See [docs/BAANKNET_RUN_SUMMARIES.md](docs/BAANKNET_RUN_SUMMARIES.md).
 
+### Operations runbook (#20)
+
+Setup, monitoring, recovery, E2E verification, and troubleshooting:
+
+[docs/BAANKNET_OPERATIONS_RUNBOOK.md](docs/BAANKNET_OPERATIONS_RUNBOOK.md)
+
+**Offline proof (required before live E2E):**
+
+```powershell
+pytest tests/ingestion/v1 -q
+pytest tests/scrapers/sources/baank_net/test_recovery_integration.py -q
+pytest tests/scrapers/sources/baank_net/test_e2e_reconcile.py -q
+```
+
+**Controlled API smoke** (staging credentials; skipped by default):
+
+```powershell
+$env:AUCTRA_API_BASE_URL="http://localhost:3000"
+$env:BAANK_NET_SCRAPER_CREDENTIAL="ak_..."
+pytest -m integration tests/integration/test_live_ingestion.py -q
+```
+
+**Optional live BAANKNET E2E** (never default CI):
+
+```powershell
+$env:BAANKNET_E2E="1"
+pytest -m integration tests/integration/test_baanknet_e2e.py -q
+```
+
 **Dev vs production:** set `INGESTION_RUN_MODE=DEVELOPMENT` with page caps for POC runs (`isComplete=false`). Production inventory runs use `TARGETED` with no `end_page` / `max_pages` — preflight rejects that mismatch.
 
 ## Production daemon (HTTP sink)

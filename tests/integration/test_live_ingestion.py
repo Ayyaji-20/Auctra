@@ -103,3 +103,24 @@ def test_run_start_and_batch_submission_are_idempotent(service, contract_batch):
     status = service.get_run(started.crawl_run_id)
     assert status.crawl_run_id == started.crawl_run_id
     assert status.last_accepted_sequence == 1
+    assert status.received_count == 1
+
+
+def test_get_run_reflects_accepted_sequence(service, contract_batch):
+    client_run_id = f"pytest-{uuid.uuid4()}"
+    request = build_run_start_request(
+        client_run_id=client_run_id,
+        mode="DEVELOPMENT",
+        scope={"city": "Bengaluru", "bank": "Union Bank", "pageLimit": 1},
+        started_at=datetime.now(timezone.utc).replace(microsecond=0),
+        scraper_version="pytest-integration",
+    )
+    started = service.start_run(request, idempotency_key=client_run_id)
+    batch = {**contract_batch, "batchId": f"{client_run_id}:0001", "sequence": 1}
+    service.submit_batch(started.crawl_run_id, batch, idempotency_key=batch["batchId"])
+
+    status = service.get_run(started.crawl_run_id)
+    assert status.last_accepted_sequence == 1
+    assert status.received_count == 1
+    assert status.valid_count == 1
+    assert status.invalid_count == 0
