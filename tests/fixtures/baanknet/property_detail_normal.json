@@ -1,0 +1,26 @@
+{
+  "data": {
+    "propertyDetailId": 295100,
+    "propertyUniqueId": "UBINBLRTEST295100",
+    "bankPropertyId": "UBINBLRTEST295100",
+    "npaAmount": 6300000,
+    "propertyDocuments": [
+      {
+        "documentType": "NOTICE",
+        "url": "https://baanknet.com/files/property/295100/auction-notice.pdf",
+        "fileName": "auction-notice.pdf",
+        "mimeType": "application/pdf",
+        "documentId": "295100:notice"
+      },
+      {
+        "documentType": "PHOTO",
+        "url": "https://baanknet.com/files/property/295100/front.jpg",
+        "fileName": "front.jpg",
+        "mimeType": "image/jpeg",
+        "documentId": "295100:photo1"
+      }
+    ]
+  },
+  "message": "Okay",
+  "status": 200
+}

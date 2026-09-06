@@ -54,7 +54,6 @@ def _http_source_config(**overrides) -> BaankNetConfig:
     defaults = {
         "page_size": 2,
         "max_pages": 1,
-        "fetch_detail": False,
     }
     return make_source_config(**{**defaults, **overrides})
 

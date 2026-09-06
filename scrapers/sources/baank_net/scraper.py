@@ -39,9 +39,16 @@ from scrapers.sources.baank_net.constants import (
     LISTING_PAGE_URL,
     LISTING_PATH,
     OUTPUT_FILE,
+    PROPERTY_DETAIL_PATH,
     SITE_ORIGIN,
     SOURCE_DETAIL_URL,
     SOURCE_LISTING_PREFIX,
+)
+from scrapers.sources.baank_net.detail_enrichment import (
+    detail_record,
+    enrich_from_detail_api,
+    enrich_from_property_detail_api,
+    property_detail_record,
 )
 from scrapers.sources.baank_net.discovery_state import (
     build_resume_state,
@@ -50,12 +57,8 @@ from scrapers.sources.baank_net.discovery_state import (
     read_discovery_payload,
     resume_payload_mismatch,
 )
+from scrapers.sources.baank_net.mapping import optional_id
 from scrapers.sources.baank_net.run_summary import publish_run_final, publish_run_start
-from scrapers.sources.baank_net.mapping import (
-    apply_detail_enrichment,
-    detail_enrichment_needed,
-    optional_id,
-)
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
     CrawlRunIdentity,
@@ -78,8 +81,10 @@ from scrapers.sources.baank_net.parsing import (
 )
 from services.auctra_api import AuctraApiError
 from utils.atomic_json import atomic_write_json
-from utils.http_client import HttpResponse
-from utils.json_types import JsonValue
+from utils.http_client import HttpError, HttpResponse
+from utils.json_types import JsonValue, QueryParamValue
+from utils.logger import redact_url
+from utils.rate_limiter import RequestPace, TieredRateLimiter
 
 
 @dataclass
@@ -156,6 +161,12 @@ class BaankNetScraper(BaseScraper):
         self._batch_sink_factory = batch_sink_factory
         self._checkpoint_store_factory = checkpoint_store_factory
         self._active_client_run_id: str | None = None
+        self._request_pacing = TieredRateLimiter(
+            listing_delay_seconds=self.source_config.listing_request_delay_seconds,
+            detail_delay_seconds=self.source_config.detail_request_delay_seconds,
+            jitter_min_seconds=self.source_config.jitter_min_seconds,
+            jitter_max_seconds=self.source_config.jitter_max_seconds,
+        )
 
     # Crawl scope is owned by source_config; expose it read-only so there is
     # exactly one source of truth for every value below.
@@ -192,9 +203,60 @@ class BaankNetScraper(BaseScraper):
     def max_pages(self) -> int | None:
         return self.source_config.max_pages
 
-    @property
-    def detail_enrichment_enabled(self) -> bool:
-        return self.source_config.fetch_detail
+    def resolve_request_delay_seconds(self, settings: Settings) -> float:
+        return self.source_config.listing_request_delay_seconds
+
+    def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
+        return (
+            self.source_config.jitter_min_seconds,
+            self.source_config.jitter_max_seconds,
+        )
+
+    def fetch(
+        self,
+        path: str = "",
+        *,
+        method: str = "GET",
+        pace: RequestPace = "listing",
+        headers: dict[str, str] | None = None,
+        params: dict[str, QueryParamValue] | None = None,
+        body: JsonValue = None,
+    ) -> HttpResponse:
+        self._request_pacing.wait(
+            pace=pace,
+            should_stop=self.rate_limit_should_stop,
+        )
+
+        req_headers = self.build_headers()
+        if headers:
+            req_headers.update(headers)
+
+        actual_params = self.build_params() if params is None else params
+        if actual_params:
+            from urllib.parse import urlencode
+
+            query_string = urlencode(
+                {key: str(value) for key, value in actual_params.items()}
+            )
+            separator = "&" if "?" in path else "?"
+            path = f"{path}{separator}{query_string}"
+
+        logged_url = redact_url(
+            f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint
+        )
+        self.logger.info("Fetching: %s %s", method, logged_url)
+
+        try:
+            method_upper = method.upper()
+            if method_upper == "GET":
+                return self.http.get(path, headers=req_headers)
+            if method_upper == "POST":
+                actual_body = self.build_payload() if body is None else body
+                return self.http.post(path, body=actual_body, headers=req_headers)
+            raise ValueError(f"Unsupported HTTP method: {method}")
+        except HttpError as exc:
+            self.logger.error("HTTP fetch failed: %s", exc)
+            raise ScrapeError(f"HTTP request failed: {exc}") from exc
 
     def _run_discovery_path(self, client_run_id: str) -> Path:
         return self.output_root / "discoveries" / f"{client_run_id}.json"
@@ -225,15 +287,6 @@ class BaankNetScraper(BaseScraper):
                 return
 
         self.output_file = str(run_path)
-
-    def resolve_request_delay_seconds(self, settings: Settings) -> float:
-        return self.source_config.request_delay_seconds
-
-    def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
-        return (
-            self.source_config.jitter_min_seconds,
-            self.source_config.jitter_max_seconds,
-        )
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
@@ -1108,13 +1161,14 @@ class BaankNetScraper(BaseScraper):
 
     def _log_crawl_scope(self) -> None:
         self.logger.info(
-            "Crawl scope: %s (pageSize=%s, endPage=%s, maxPages=%s, fetchDetail=%s, "
-            "submitIncomplete=%s)",
+            "Crawl scope: %s (pageSize=%s, endPage=%s, maxPages=%s, "
+            "listingDelay=%ss, detailDelay=%ss, submitIncomplete=%s)",
             self._describe_crawl_scope(),
             self.page_size,
             self.end_page,
             self.max_pages,
-            self.detail_enrichment_enabled,
+            self.source_config.listing_request_delay_seconds,
+            self.source_config.detail_request_delay_seconds,
             self.source_config.submit_incomplete_records,
         )
 
@@ -1293,8 +1347,7 @@ class BaankNetScraper(BaseScraper):
             if mapped is None:
                 page_skips += 1
                 continue
-            if self.detail_enrichment_enabled:
-                mapped = self._enrich_from_detail(mapped, ref.property_detail_id)
+            mapped = self._enrich_listing_record(mapped, ref.property_detail_id)
             auctions.append(mapped)
 
         self._last_page_map_skips = page_skips
@@ -1528,23 +1581,22 @@ class BaankNetScraper(BaseScraper):
             self.logger.warning("%s", warning)
         return outcome.auction
 
-    def _enrich_from_detail(
+    def _enrich_listing_record(
         self,
         auction: AuctionSubmission,
         property_detail_id: str,
     ) -> AuctionSubmission:
-        """Fill empty optionals from detail API when listing evidence is incomplete."""
-        if not detail_enrichment_needed(auction):
-            return auction
-
-        self.logger.info(
-            "BaankNet listing %s missing optional fields; fetching detail",
-            property_detail_id,
-        )
-        detail = self._fetch_detail(property_detail_id)
-        if detail is None:
-            return auction
-        return apply_detail_enrichment(auction, detail)
+        detail = self._fetch_detail_record(property_detail_id)
+        if detail is not None:
+            auction = enrich_from_detail_api(auction, detail)
+        property_detail = self._fetch_property_detail_record(property_detail_id)
+        if property_detail is not None:
+            auction = enrich_from_property_detail_api(
+                auction,
+                property_detail,
+                property_detail_id=property_detail_id,
+            )
+        return auction
 
     def _detail_headers(self, property_detail_id: str) -> dict[str, str]:
         return {
@@ -1555,31 +1607,58 @@ class BaankNetScraper(BaseScraper):
             ),
         }
 
-    def _fetch_detail(self, property_detail_id: str) -> dict[str, JsonValue] | None:
-        """Best-effort detail lookup; every failure degrades to None, never raises."""
+    def _fetch_detail_record(
+        self, property_detail_id: str
+    ) -> dict[str, JsonValue] | None:
+        return self._fetch_json_record(
+            DETAIL_PATH.format(property_detail_id=property_detail_id),
+            property_detail_id=property_detail_id,
+            label="detail",
+            parse=detail_record,
+        )
+
+    def _fetch_property_detail_record(
+        self, property_detail_id: str
+    ) -> dict[str, JsonValue] | None:
+        return self._fetch_json_record(
+            PROPERTY_DETAIL_PATH.format(property_detail_id=property_detail_id),
+            property_detail_id=property_detail_id,
+            label="property detail",
+            parse=property_detail_record,
+        )
+
+    def _fetch_json_record(
+        self,
+        path: str,
+        *,
+        property_detail_id: str,
+        label: str,
+        parse: Callable[[JsonValue], dict[str, JsonValue] | None],
+    ) -> dict[str, JsonValue] | None:
         try:
             response = self.fetch(
-                DETAIL_PATH.format(property_detail_id=property_detail_id),
+                path,
                 method="GET",
+                pace="detail",
                 headers=self._detail_headers(property_detail_id),
             )
         except ScrapeError as exc:
             self.logger.warning(
-                "Optional BaankNet detail fetch failed for %s: %s",
+                "Optional BaankNet %s fetch failed for %s: %s",
+                label,
                 property_detail_id,
                 exc,
             )
             return None
 
-        body = response.body
-        data = body.get("data") if isinstance(body, dict) else None
-        if not isinstance(data, dict):
+        record = parse(response.body)
+        if record is None:
             self.logger.warning(
-                "Optional BaankNet detail for %s missing data object",
+                "Optional BaankNet %s for %s missing data object",
+                label,
                 property_detail_id,
             )
-            return None
-        return data
+        return record
 
     def _record_mapping_error(self, issue: MappingIssue) -> None:
         entry: dict[str, JsonValue] = {

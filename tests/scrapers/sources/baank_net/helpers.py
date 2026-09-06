@@ -26,14 +26,37 @@ def mock_urlopen_response(status: int = 200, body: bytes = b"{}") -> MagicMock:
     return response
 
 
+def listing_count_in_page_body(body: bytes | dict) -> int:
+    payload = json.loads(body) if isinstance(body, bytes) else body
+    hits = payload.get("data", {}).get("data", [])
+    return len(hits) if isinstance(hits, list) else 0
+
+
+def mock_detail_urlopen_response() -> MagicMock:
+    stub = json.dumps({"data": {"propertyDocuments": []}}).encode()
+    return mock_urlopen_response(body=stub)
+
+
+def urlopen_side_effect_for_scrape(*page_bodies: bytes) -> list[MagicMock]:
+    """Listing responses plus two no-op detail stubs per admitted listing."""
+    side_effect: list[MagicMock] = []
+    for body in page_bodies:
+        side_effect.append(mock_urlopen_response(body=body))
+        detail_stubs = listing_count_in_page_body(body) * 2
+        side_effect.extend(mock_detail_urlopen_response() for _ in range(detail_stubs))
+    return side_effect
+
+
 def make_settings(**overrides: object) -> Settings:
     return Settings(scraper_request_delay_seconds=0.01, _env_file=None, **overrides)
 
 
-# Production pacing is ~60s per request; tests must never wait for it. Any
-# test asserting the real defaults should build BaankNetConfig() directly.
+# Production pacing is ~60s between listing pages and ~12s between detail calls;
+# tests must never wait for it. Any test asserting real defaults should use
+# BaankNetConfig() directly.
 FAST_PACING: dict[str, object] = {
-    "request_delay_seconds": 0.01,
+    "listing_request_delay_seconds": 0.01,
+    "detail_request_delay_seconds": 0.01,
     "jitter_min_seconds": 0.0,
     "jitter_max_seconds": 0.0,
 }

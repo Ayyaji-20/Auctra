@@ -14,6 +14,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_settings,
     make_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 from utils.http_client import HttpResponse
 
@@ -25,7 +26,7 @@ def discovery_settings() -> Settings:
 
 @pytest.fixture
 def discovery_source_config() -> BaankNetConfig:
-    return make_source_config(page_size=2, max_pages=None, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=None)
 
 
 def test_continuation_exhausted_on_last_page():
@@ -202,10 +203,7 @@ def test_scrape_writes_discovery_summary(
 ):
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
-    mock_urlopen.side_effect = [
-        mock_urlopen_response(body=page1),
-        mock_urlopen_response(body=page2),
-    ]
+    mock_urlopen.side_effect = urlopen_side_effect_for_scrape(page1, page2)
     output_path = tmp_path / "baank_net_properties.json"
 
     scraper = BaankNetScraper(discovery_settings, source_config=discovery_source_config)

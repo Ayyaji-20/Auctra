@@ -20,6 +20,17 @@ from tests.scrapers.sources.baank_net.helpers import (
 from utils.http_client import HttpResponse
 
 
+def _detail_responses():
+    return [
+        mock_urlopen_response(
+            body=json.dumps(load_fixture("detail_normal.json")).encode()
+        ),
+        mock_urlopen_response(
+            body=json.dumps(load_fixture("property_detail_normal.json")).encode()
+        ),
+    ]
+
+
 @pytest.fixture
 def baank_settings() -> Settings:
     return make_settings()
@@ -27,7 +38,7 @@ def baank_settings() -> Settings:
 
 @pytest.fixture
 def baank_source_config() -> BaankNetConfig:
-    return make_source_config(fetch_detail=False, submit_incomplete_records=False)
+    return make_source_config(submit_incomplete_records=False)
 
 
 def test_listing_normal_maps_listing_and_auction_fields(
@@ -35,13 +46,13 @@ def test_listing_normal_maps_listing_and_auction_fields(
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
-    auctions = scraper.parse_response(
-        HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
-    )
+    with patch("utils.http_client.urlopen", side_effect=_detail_responses()):
+        auctions = scraper.parse_response(
+            HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
+        )
 
     assert len(auctions) == 1
     auction = auctions[0]
-    # Listing / property identity and attributes
     assert auction.external_id == "293156"
     assert auction.external_property_id == "UBINBLRBLS3654"
     assert auction.source_url == "https://baanknet.com/property-detail/293156"
@@ -49,7 +60,6 @@ def test_listing_normal_maps_listing_and_auction_fields(
     assert auction.possession_status == "Symbolic"
     assert auction.property.occupancy_status == "Symbolic"
     assert auction.currency == "INR"
-    # Auction-event fields
     assert auction.reserve_price == 6_300_000.0
     assert auction.auction_start_at is not None
     assert auction.emd_amount is None
@@ -61,13 +71,14 @@ def test_builtup_area_fallback_and_image_ids(
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
-    auctions = scraper.parse_response(
-        HttpResponse(
-            status_code=200,
-            text="",
-            body=load_fixture("listing_builtup_area.json"),
+    with patch("utils.http_client.urlopen", side_effect=_detail_responses()):
+        auctions = scraper.parse_response(
+            HttpResponse(
+                status_code=200,
+                text="",
+                body=load_fixture("listing_builtup_area.json"),
+            )
         )
-    )
 
     assert len(auctions) == 1
     auction = auctions[0]
@@ -108,13 +119,14 @@ def test_incomplete_optional_fields_remain_nullable(
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
-    auctions = scraper.parse_response(
-        HttpResponse(
-            status_code=200,
-            text="",
-            body=load_fixture("listing_missing_optional.json"),
+    with patch("utils.http_client.urlopen", side_effect=_detail_responses()):
+        auctions = scraper.parse_response(
+            HttpResponse(
+                status_code=200,
+                text="",
+                body=load_fixture("listing_missing_optional.json"),
+            )
         )
-    )
 
     auction = auctions[0]
     assert auction.auction_start_at is None
@@ -127,28 +139,24 @@ def test_incomplete_optional_fields_remain_nullable(
 @patch("utils.http_client.urlopen")
 def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = make_source_config(fetch_detail=True)
-    detail_body = json.dumps(load_fixture("detail_normal.json")).encode()
-    mock_urlopen.return_value = mock_urlopen_response(body=detail_body)
+    mock_urlopen.side_effect = _detail_responses()
 
-    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper = BaankNetScraper(settings, source_config=make_source_config())
     scraper.output_file = str(tmp_path / "out.json")
-    listing = load_fixture("listing_missing_branch.json")
-    # Bypass parse_response listing HTTP; map refs directly after page parse.
-    page = scraper._parse_discovery_page(listing, 1)
+    page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
     auction = auctions[0]
     assert auction.bank_branch == "INDIRANAGAR - BANGALORE-560038"
     assert auction.external_property_id == "UBINBLRTEST295100"
-    mock_urlopen.assert_called_once()
+    assert len(auction.documents) == 2
+    assert mock_urlopen.call_count == 2
 
 
 @patch("utils.http_client.urlopen")
 def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = make_source_config(fetch_detail=True)
     fp = BytesIO(b"gone")
     mock_urlopen.side_effect = UrllibHTTPError(
         url="https://baanknet.com/api/v1/property/detail/295100",
@@ -158,7 +166,7 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
         fp=fp,  # type: ignore[arg-type]
     )
 
-    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper = BaankNetScraper(settings, source_config=make_source_config())
     page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
@@ -166,84 +174,75 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
     assert auctions[0].external_id == "295100"
     assert auctions[0].bank_branch is None
     assert auctions[0].external_property_id is None
+    assert auctions[0].documents == []
 
 
 @patch("utils.http_client.urlopen")
 def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = make_source_config(fetch_detail=True)
-    mock_urlopen.return_value = mock_urlopen_response(
-        body=json.dumps(load_fixture("detail_malformed.json")).encode()
-    )
+    mock_urlopen.side_effect = [
+        mock_urlopen_response(
+            body=json.dumps(load_fixture("detail_malformed.json")).encode()
+        ),
+        mock_urlopen_response(
+            body=json.dumps(load_fixture("property_detail_normal.json")).encode()
+        ),
+    ]
 
-    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper = BaankNetScraper(settings, source_config=make_source_config())
     page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
     assert auctions[0].bank_branch is None
+    assert len(auctions[0].documents) == 2
 
 
 def test_listing_wins_over_detail_branch(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(fetch_detail=True)
-    scraper = BaankNetScraper(settings, source_config=source_config)
-    # Listing already has branch; enrichment should not be requested.
-    with patch.object(scraper, "_fetch_detail") as mock_fetch:
+    scraper = BaankNetScraper(settings, source_config=make_source_config())
+    with (
+        patch.object(scraper, "_fetch_detail_record") as mock_detail,
+        patch.object(scraper, "_fetch_property_detail_record") as mock_property,
+    ):
         page = scraper._parse_discovery_page(load_fixture("listing_normal.json"), 1)
         auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert auctions[0].bank_branch == "CHAMRAJPET - BANGALORE-569216"
-    mock_fetch.assert_not_called()
+    mock_detail.assert_called_once_with("293156")
+    mock_property.assert_called_once_with("293156")
 
 
 def test_required_missing_does_not_call_detail(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(
-        fetch_detail=True,
-        submit_incomplete_records=False,
-    )
+    source_config = make_source_config(submit_incomplete_records=False)
     scraper = BaankNetScraper(settings, source_config=source_config)
-    with patch.object(scraper, "_fetch_detail") as mock_fetch:
+    with (
+        patch.object(scraper, "_fetch_detail_record") as mock_detail,
+        patch.object(scraper, "_fetch_property_detail_record") as mock_property,
+    ):
         page = scraper._parse_discovery_page(
             load_fixture("listing_missing_required.json"), 1
         )
         auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert auctions == []
-    mock_fetch.assert_not_called()
+    mock_detail.assert_not_called()
+    mock_property.assert_not_called()
 
 
 @patch("utils.http_client.urlopen")
-def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_path):
-    """Default source config fetches detail only when listing omits optional fields."""
+def test_every_mapped_listing_fetches_both_detail_apis(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = make_source_config(fetch_detail=True)
-    assert source_config.fetch_detail is True
-    mock_urlopen.return_value = mock_urlopen_response(
-        body=json.dumps(load_fixture("detail_normal.json")).encode()
-    )
+    mock_urlopen.side_effect = _detail_responses()
 
-    scraper = BaankNetScraper(settings, source_config=source_config)
+    scraper = BaankNetScraper(settings, source_config=make_source_config())
     page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
     assert len(auctions) == 1
     assert auctions[0].bank_branch == "INDIRANAGAR - BANGALORE-560038"
-    mock_urlopen.assert_called_once()
-
-
-def test_detail_enrichment_disabled_skips_fetch(tmp_path):
-    settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(fetch_detail=False)
-    scraper = BaankNetScraper(settings, source_config=source_config)
-    with patch.object(scraper, "_fetch_detail") as mock_fetch:
-        page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
-        auctions = scraper._map_listing_refs(page.listing_refs)
-
-    assert len(auctions) == 1
-    assert auctions[0].bank_branch is None
-    mock_fetch.assert_not_called()
+    assert mock_urlopen.call_count == 2
 
 
 def test_mixed_page_keeps_valid_and_records_mapping_errors(
@@ -272,9 +271,10 @@ def test_mixed_page_keeps_valid_and_records_mapping_errors(
             "totalPages": 1,
         }
     }
-    auctions = scraper.parse_response(
-        HttpResponse(status_code=200, text="", body=body)
-    )
+    with patch("utils.http_client.urlopen", side_effect=_detail_responses()):
+        auctions = scraper.parse_response(
+            HttpResponse(status_code=200, text="", body=body)
+        )
 
     assert len(auctions) == 1
     assert auctions[0].external_id == "293156"
@@ -293,13 +293,14 @@ def test_image_document_ids_available_for_listing_hash(
 
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "out.json")
-    auctions = scraper.parse_response(
-        HttpResponse(
-            status_code=200,
-            text="",
-            body=load_fixture("listing_builtup_area.json"),
+    with patch("utils.http_client.urlopen", side_effect=_detail_responses()):
+        auctions = scraper.parse_response(
+            HttpResponse(
+                status_code=200,
+                text="",
+                body=load_fixture("listing_builtup_area.json"),
+            )
         )
-    )
     auction = auctions[0]
 
     assert auction.image_document_ids() == ["291832:621079"]

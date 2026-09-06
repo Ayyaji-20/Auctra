@@ -39,6 +39,17 @@ class ImageRef:
 
 
 @dataclass
+class DocumentRef:
+    """Source document metadata (URL today; S3 keys later)."""
+
+    document_type: str
+    source_url: str
+    source_document_id: str | None = None
+    original_filename: str | None = None
+    mime_type: str | None = None
+
+
+@dataclass
 class PropertySubmission:
     # Property details from the source.
     property_type: PropertyType
@@ -81,6 +92,7 @@ class AuctionSubmission:
     contact_email: str | None = None
     key_risks: str | None = None
     due_diligence_summary: str | None = None
+    documents: list[DocumentRef] = field(default_factory=list)
 
     def image_document_ids(self) -> list[str]:
         """Stable BAANKNET image ids for listing-hash input (sorted)."""

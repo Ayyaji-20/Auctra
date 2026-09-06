@@ -19,6 +19,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_settings,
     make_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 
 
@@ -35,7 +36,6 @@ def batch_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
         page_size=2,
         max_pages=1,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
 
@@ -58,7 +58,7 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[mock_urlopen_response(body=b) for b in responses],
+        side_effect=urlopen_side_effect_for_scrape(*responses),
     ):
         auctions = scraper.run()
 
@@ -108,7 +108,6 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     )
     source_config = make_source_config(
         page_size=10,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
@@ -154,7 +153,6 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
     source_config = make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
@@ -163,10 +161,13 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         json.dumps(page1).encode("utf-8"),
         json.dumps(bad_page).encode("utf-8"),
     ]
+    side_effect = urlopen_side_effect_for_scrape(responses[0]) + [
+        mock_urlopen_response(body=responses[1])
+    ]
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[mock_urlopen_response(body=b) for b in responses],
+        side_effect=side_effect,
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
             scraper.run()

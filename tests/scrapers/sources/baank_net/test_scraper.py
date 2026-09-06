@@ -9,11 +9,13 @@ from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from tests.scrapers.sources.baank_net.helpers import (
+    load_fixture,
     make_scraper,
     make_settings,
     make_source_config,
     make_filtered_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 from utils.http_client import HttpResponse
 
@@ -282,14 +284,15 @@ def test_run_writes_raw_json_and_returns_auctions(
     mock_urlopen, baank_settings, baank_source_config, tmp_path
 ):
     body = json.dumps(_listing_response(_sample_property())).encode()
-    mock_urlopen.return_value = mock_urlopen_response(body=body)
+    side_effect = urlopen_side_effect_for_scrape(body)
+    mock_urlopen.side_effect = side_effect
 
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
     scraper.output_file = str(tmp_path / "baank_net_properties.json")
 
     auctions = scraper.run()
 
-    mock_urlopen.assert_called_once()
+    assert mock_urlopen.call_count == len(side_effect)
     assert len(auctions) == 1
     assert (tmp_path / "baank_net_properties.json").exists()
 

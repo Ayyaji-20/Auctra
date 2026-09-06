@@ -28,7 +28,6 @@ def paused_scraper(tmp_path) -> BaankNetScraper:
     source_config = make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from models.auction import Address, AuctionSubmission
+from models.auction import Address, AuctionSubmission, DocumentRef
 
 from ingestion.v1.constants import (
     INTERNAL_TO_WIRE_AREA_UNIT,
@@ -115,6 +115,21 @@ def _wire_auction_block(
     return block
 
 
+def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
+    wire: list[dict[str, Any]] = []
+    for document in documents:
+        entry: dict[str, Any] = {
+            "documentType": document.document_type,
+            "sourceUrl": document.source_url,
+        }
+        if document.original_filename:
+            entry["originalFilename"] = document.original_filename
+        if document.mime_type:
+            entry["mimeType"] = document.mime_type
+        wire.append(entry)
+    return wire
+
+
 def serialize_record(
     auction: AuctionSubmission,
     *,
@@ -156,7 +171,7 @@ def serialize_record(
             observed_at=observed_at,
             lenient=lenient,
         ),
-        "documents": [],
+        "documents": _wire_documents(auction.documents),
     }
 
 

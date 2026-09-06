@@ -57,6 +57,11 @@ def require_listing_data(body: JsonValue) -> dict[str, JsonValue]:
     return data
 
 
+def require_detail_data(body: JsonValue) -> dict[str, JsonValue]:
+    """Extract the detail payload object from a detail API envelope."""
+    return require_listing_data(body)
+
+
 def extract_properties(body: JsonValue) -> list[dict[str, JsonValue]]:
     """Pull the property list out of a listing envelope, ignoring pagination."""
     if not isinstance(body, dict):

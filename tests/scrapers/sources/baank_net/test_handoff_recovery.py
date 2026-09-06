@@ -81,7 +81,6 @@ def handoff_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
         page_size=10,
         max_pages=1,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
 

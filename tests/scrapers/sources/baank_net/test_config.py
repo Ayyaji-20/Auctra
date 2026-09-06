@@ -15,9 +15,9 @@ def test_baank_net_defaults():
     assert config.page_size == 25
     assert config.end_page is None
     assert config.max_pages is None
-    assert config.fetch_detail is False
     assert config.submit_incomplete_records is True
-    assert config.request_delay_seconds == 60.0
+    assert config.listing_request_delay_seconds == 60.0
+    assert config.detail_request_delay_seconds == 12.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None

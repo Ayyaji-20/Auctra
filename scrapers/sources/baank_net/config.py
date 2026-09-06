@@ -18,9 +18,9 @@ class BaankNetConfig(BaseModel):
     end_page: int | None = None
     max_pages: int | None = None
 
-    fetch_detail: bool = False
     submit_incomplete_records: bool = True
-    request_delay_seconds: float = 60.0
+    listing_request_delay_seconds: float = 60.0
+    detail_request_delay_seconds: float = 12.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
 
@@ -76,11 +76,11 @@ class BaankNetConfig(BaseModel):
             raise ValueError("batch_size must be greater than 0 when set")
         return value
 
-    @field_validator("request_delay_seconds")
+    @field_validator("listing_request_delay_seconds", "detail_request_delay_seconds")
     @classmethod
     def request_delay_seconds_must_be_positive(cls, value: float) -> float:
         if value <= 0:
-            raise ValueError("request_delay_seconds must be greater than 0")
+            raise ValueError("request delay seconds must be greater than 0")
         return value
 
     @field_validator("jitter_min_seconds", "jitter_max_seconds")

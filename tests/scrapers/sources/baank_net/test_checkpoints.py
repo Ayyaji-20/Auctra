@@ -20,6 +20,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_settings,
     make_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 
 SCOPE = {
@@ -42,7 +43,6 @@ def checkpoint_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
 
@@ -60,7 +60,7 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[mock_urlopen_response(body=b) for b in responses],
+        side_effect=urlopen_side_effect_for_scrape(*responses),
     ):
         scraper.run()
 
@@ -78,6 +78,9 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
     page1 = load_fixture("listing_page1_envelope.json")
     bad_page = load_fixture("listing_empty_past_end.json")
     responses = [json.dumps(page1).encode(), json.dumps(bad_page).encode()]
+    side_effect = urlopen_side_effect_for_scrape(responses[0]) + [
+        mock_urlopen_response(body=responses[1])
+    ]
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
@@ -85,7 +88,7 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[mock_urlopen_response(body=b) for b in responses],
+        side_effect=side_effect,
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
             scraper.run()
@@ -135,13 +138,16 @@ def test_resume_continues_from_saved_checkpoint(
     scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     scraper.output_file = str(tmp_path / "discovery.json")
 
+    page2_body = json.dumps(page2).encode()
+    side_effect = urlopen_side_effect_for_scrape(page2_body)
+
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
+        side_effect=side_effect,
     ) as mock_urlopen:
         auctions = scraper.run()
 
-    assert mock_urlopen.call_count == 1
+    assert mock_urlopen.call_count == len(side_effect)
     assert len(auctions) == 2
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.client_run_id == run_id
@@ -208,13 +214,15 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
     page1 = load_fixture("listing_page1_envelope.json")
+    page1_body = json.dumps(page1).encode()
+    listing_responses = urlopen_side_effect_for_scrape(page1_body)
     call_count = 0
 
     def urlopen_side_effect(*_args, **_kwargs):
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            return mock_urlopen_response(body=json.dumps(page1).encode())
+        if call_count <= len(listing_responses):
+            return listing_responses[call_count - 1]
         raise KeyboardInterrupt()
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
@@ -261,13 +269,15 @@ def test_resume_accumulates_discovery_json_count(
     page2 = load_fixture("listing_last_short_page.json")
     output_file = tmp_path / "discovery.json"
 
+    page1_body = json.dumps(page1).encode()
+    listing_responses = urlopen_side_effect_for_scrape(page1_body)
     call_count = 0
 
     def urlopen_side_effect(*_args, **_kwargs):
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            return mock_urlopen_response(body=json.dumps(page1).encode())
+        if call_count <= len(listing_responses):
+            return listing_responses[call_count - 1]
         raise KeyboardInterrupt()
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
@@ -291,9 +301,10 @@ def test_resume_accumulates_discovery_json_count(
     )
     resume_scraper.output_file = str(output_file)
 
+    page2_body = json.dumps(page2).encode()
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
+        side_effect=urlopen_side_effect_for_scrape(page2_body),
     ):
         resume_scraper.run()
 
@@ -320,7 +331,6 @@ def test_resume_replays_same_page_with_original_batch_sequences(
     source_config = make_source_config(
         page_size=2,
         max_pages=1,
-        fetch_detail=False,
         output_dir=checkpoint_source_config.output_dir,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
@@ -339,9 +349,10 @@ def test_resume_replays_same_page_with_original_batch_sequences(
     )
     scraper.output_file = str(tmp_path / "discovery.json")
 
+    page1_body = json.dumps(page1).encode()
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(page1_body),
     ):
         scraper.run()
 

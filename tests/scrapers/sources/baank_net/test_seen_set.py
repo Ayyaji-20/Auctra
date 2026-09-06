@@ -26,7 +26,7 @@ def seen_settings() -> Settings:
 
 @pytest.fixture
 def seen_source_config() -> BaankNetConfig:
-    return make_source_config(page_size=2, max_pages=None, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=None)
 
 
 @patch("utils.http_client.urlopen")
@@ -37,7 +37,6 @@ def test_discover_reports_same_page_duplicate_count(
     source_config = make_source_config(
         page_size=10,
         max_pages=1,
-        fetch_detail=False,
     )
     body = json.dumps(load_fixture("listing_page1_duplicate_hit.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=body)
@@ -112,7 +111,6 @@ def test_next_run_revisits_previously_seen_listings(mock_urlopen, tmp_path):
     source_config = make_source_config(
         page_size=10,
         max_pages=1,
-        fetch_detail=False,
     )
     body = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=body)

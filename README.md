@@ -237,8 +237,8 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 | `page_size` | `25` | **Listings per page**. |
 | `end_page` | `None` | **End page** (inclusive). Stop after this page number. Prefer this for “pages 1–10” style runs. |
 | `max_pages` | `None` | **Max pages to visit** from `start_page` (count-based cap). Set `end_page` *or* `max_pages`, not both. |
-| `fetch_detail` | `True` | On-demand detail GET when listing omits branch, bank property id, or description |
-| `request_delay_seconds` | `60.0` | Minimum pause between requests; jitter is added on top |
+| `listing_request_delay_seconds` | `60.0` | Minimum pause between listing-page requests; jitter is added on top |
+| `detail_request_delay_seconds` | `12.0` | Minimum pause between detail/property-detail requests; jitter is added on top |
 | `jitter_min_seconds` | `0.3` | Extra random pause added on top of the base delay |
 | `jitter_max_seconds` | `1.2` | Upper bound for the random pause |
 | `batch_size` | `None` (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
@@ -255,7 +255,7 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 
 Secrets (`BAANK_NET_SCRAPER_CREDENTIAL`) stay in `.env`, not in this file.
 
-Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **60.3–61.2s**.
+Effective pause per request: tier delay + random(`jitter_min_seconds`, `jitter_max_seconds`) — listing ~**60.3–61.2s**, detail ~**12.3–13.2s**. Every mapped listing always calls the detail and property-detail APIs (document URLs stored in `documents[]`; S3 upload deferred).
 
 Example: local trial of one page with 5 listings — set `page_size=5` and `max_pages=1` (or `end_page=1`) in `config.py`, then:
 

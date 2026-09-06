@@ -18,6 +18,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_settings,
     make_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 
 
@@ -58,7 +59,7 @@ def flush_settings(tmp_path) -> Settings:
 
 @pytest.fixture
 def flush_source_config() -> BaankNetConfig:
-    return make_source_config(page_size=2, max_pages=1, fetch_detail=False)
+    return make_source_config(page_size=2, max_pages=1)
 
 
 def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
@@ -74,9 +75,10 @@ def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
     scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
+    page1_body = json.dumps(page1).encode()
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(page1_body),
     ):
         scraper.run()
 
@@ -93,7 +95,7 @@ def test_abort_flush_updates_checkpoint_batch_sequence(
 ):
     page1 = load_fixture("listing_page1_envelope.json")
     sink = RecordingBatchSink()
-    source_config = make_source_config(page_size=2, max_pages=None, fetch_detail=False)
+    source_config = make_source_config(page_size=2, max_pages=None)
     scraper = BaankNetScraper(
         flush_settings,
         source_config=source_config,
@@ -101,13 +103,15 @@ def test_abort_flush_updates_checkpoint_batch_sequence(
     )
     scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
+    page1_body = json.dumps(page1).encode()
+    listing_responses = urlopen_side_effect_for_scrape(page1_body)
     call_count = 0
 
     def urlopen_side_effect(*_args, **_kwargs):
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            return mock_urlopen_response(body=json.dumps(page1).encode())
+        if call_count <= len(listing_responses):
+            return listing_responses[call_count - 1]
         raise KeyboardInterrupt()
 
     with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
@@ -166,9 +170,10 @@ def test_resume_aligns_starting_sequence_with_server(
     )
     scraper.output_file = str(tmp_path / "discovery.json")
 
+    page2_body = json.dumps(page2).encode()
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
+        side_effect=urlopen_side_effect_for_scrape(page2_body),
     ):
         scraper.run()
 

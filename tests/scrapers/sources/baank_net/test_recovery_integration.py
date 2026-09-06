@@ -45,6 +45,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_settings,
     make_source_config,
     mock_urlopen_response,
+    urlopen_side_effect_for_scrape,
 )
 
 
@@ -168,7 +169,6 @@ def recovery_source_config(tmp_path) -> BaankNetConfig:
     return make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
     )
 
@@ -186,7 +186,6 @@ def test_crash_after_acceptance_before_page_checkpoint(
     source_config = make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
     scraper = BaankNetScraper(
@@ -198,10 +197,10 @@ def test_crash_after_acceptance_before_page_checkpoint(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[
-            mock_urlopen_response(body=json.dumps(page1).encode()),
-            mock_urlopen_response(body=json.dumps(page2).encode()),
-        ],
+        side_effect=urlopen_side_effect_for_scrape(
+            json.dumps(page1).encode(),
+            json.dumps(page2).encode(),
+        ),
     ), patch.object(
         BaankNetScraper,
         "_advance_checkpoint_after_page",
@@ -235,10 +234,10 @@ def test_crash_after_acceptance_before_page_checkpoint(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[
-            mock_urlopen_response(body=json.dumps(page1).encode()),
-            mock_urlopen_response(body=json.dumps(page2).encode()),
-        ],
+        side_effect=urlopen_side_effect_for_scrape(
+            json.dumps(page1).encode(),
+            json.dumps(page2).encode(),
+        ),
     ):
         resume_scraper.run()
 
@@ -267,7 +266,7 @@ def test_handoff_failure_preserves_unaccepted_checkpoint(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError):
             scraper.run()
@@ -293,10 +292,10 @@ def test_scrape_retries_503_with_same_idempotency_key(
 
     with patch(
         "utils.http_client.urlopen",
-        side_effect=[
-            mock_urlopen_response(body=json.dumps(page1).encode()),
-            mock_urlopen_response(body=json.dumps(page2).encode()),
-        ],
+        side_effect=urlopen_side_effect_for_scrape(
+            json.dumps(page1).encode(),
+            json.dumps(page2).encode(),
+        ),
     ):
         scraper.run()
 
@@ -314,7 +313,6 @@ def test_scrape_retries_timeout_with_same_idempotency_key(
     source_config = make_source_config(
         page_size=2,
         max_pages=1,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
     scraper = BaankNetScraper(
@@ -326,7 +324,7 @@ def test_scrape_retries_timeout_with_same_idempotency_key(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         scraper.run()
 
@@ -348,7 +346,6 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
     source_config = make_source_config(
         page_size=10,
         max_pages=1,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
     scraper = BaankNetScraper(
@@ -361,7 +358,7 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
         with pytest.raises(ScrapeError):
             scraper.run()
@@ -384,7 +381,6 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
     source_config = make_source_config(
         page_size=2,
         max_pages=1,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
 
@@ -398,7 +394,7 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError):
             fail_scraper.run()
@@ -420,7 +416,7 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         resume_scraper.run()
 
@@ -439,7 +435,7 @@ def test_scrape_fails_on_pagination_loop(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError, match="pagination loop"):
             scraper.run()
@@ -462,7 +458,6 @@ def test_scrape_skips_duplicate_listing_in_one_run(
     source_config = make_source_config(
         page_size=10,
         max_pages=1,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
     scraper = BaankNetScraper(
@@ -474,7 +469,7 @@ def test_scrape_skips_duplicate_listing_in_one_run(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
         scraper.run()
 
@@ -495,7 +490,6 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
     source_config = make_source_config(
         page_size=2,
         max_pages=None,
-        fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
         submit_incomplete_records=True,
     )
@@ -509,7 +503,7 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
         scraper.run()
 
@@ -559,13 +553,16 @@ def test_restart_from_checkpoint_skips_completed_page(
     )
     scraper.output_file = str(tmp_path / "discovery.json")
 
+    page2_body = json.dumps(page2).encode()
+    side_effect = urlopen_side_effect_for_scrape(page2_body)
+
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page2).encode()),
+        side_effect=side_effect,
     ) as mock_urlopen:
         scraper.run()
 
-    assert mock_urlopen.call_count == 1
+    assert mock_urlopen.call_count == len(side_effect)
     assert sink.submissions[0][2] == 3
     finalized = store.load(run_id)
     assert finalized is not None
@@ -582,7 +579,6 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
     source_config = make_source_config(
         page_size=2,
         max_pages=1,
-        fetch_detail=False,
         output_dir=recovery_source_config.output_dir,
     )
     scope_scraper = BaankNetScraper(recovery_settings, source_config=source_config)
@@ -614,7 +610,7 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
 
     with patch(
         "utils.http_client.urlopen",
-        return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
+        side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         scraper.run()
 

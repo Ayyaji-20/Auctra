@@ -21,7 +21,7 @@ def baank_settings() -> Settings:
 
 @pytest.fixture
 def baank_source_config() -> BaankNetConfig:
-    return make_source_config(fetch_detail=False)
+    return make_source_config()
 
 
 def _parse_fixture(scraper: BaankNetScraper, name: str, tmp_path: Path):
