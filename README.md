@@ -13,7 +13,10 @@ auctra-scrapers/
 ├── scrapers/
 │   ├── base/               # BaseScraper framework (shared by all sources)
 │   │   ├── base_scraper.py
-│   │   └── exceptions.py   # ScrapeError
+│   │   ├── daemon.py       # Daemon state machine + dispatch (all sources)
+│   │   ├── daemon_config.py  # Poll interval, checkpoint max age
+│   │   ├── runtime_config.py # GET /me policy: status, nextRunAt, interval
+│   │   └── exceptions.py   # ScrapeError, CrawlPausedError
 │   ├── sinks/              # Batch output sinks (local JSON, ingestion API, factory)
 │   ├── handoff/            # Recoverable batch submission with retries (#13)
 │   └── sources/            # One self-contained package per source
@@ -42,7 +45,11 @@ auctra-scrapers/
 | `scrapers/handoff/` | Page-level batch handoff with bounded retries and checkpoint gating (#13) |
 | `scrapers/sinks/` | Batch handoff targets and the `INGESTION_SINK` factory |
 | `services/auctra_api/` | Auctra API client: credentials, transport, ingestion endpoints |
+| `scrapers/base/daemon.py` | Shared daemon loop; sources supply only a `run_crawl` callback |
+| `scrapers/sources/baank_net/record_mapper.py` | Pure listing → `AuctionSubmission` mapping (no HTTP, no logging) |
+| `scrapers/sources/baank_net/discovery_state.py` | Discovery summary serialization and resume parsing |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
+| `utils/datetime_utils.py` | Single place for ISO-8601 parsing and UTC normalization |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
 | `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures; see [tests/fixtures/baanknet/README.md](tests/fixtures/baanknet/README.md) |
 | `docs/` | Source + ingestion contracts (see [docs/README.md](docs/README.md)) |
@@ -231,7 +238,7 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 | `end_page` | `None` | **End page** (inclusive). Stop after this page number. Prefer this for “pages 1–10” style runs. |
 | `max_pages` | `None` | **Max pages to visit** from `start_page` (count-based cap). Set `end_page` *or* `max_pages`, not both. |
 | `fetch_detail` | `True` | On-demand detail GET when listing omits branch, bank property id, or description |
-| `request_delay_seconds` | `6.0` | Minimum pause between requests; jitter is added on top |
+| `request_delay_seconds` | `60.0` | Minimum pause between requests; jitter is added on top |
 | `jitter_min_seconds` | `0.3` | Extra random pause added on top of the base delay |
 | `jitter_max_seconds` | `1.2` | Upper bound for the random pause |
 | `batch_size` | `None` (uses `INGESTION_BATCH_SIZE`) | Batch size this source asks for |
@@ -248,13 +255,93 @@ All BaankNet settings live in `scrapers/sources/baank_net/config.py` (`BaankNetC
 
 Secrets (`BAANK_NET_SCRAPER_CREDENTIAL`) stay in `.env`, not in this file.
 
-Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **6.3–7.2s**.
+Effective pause per request: `request_delay_seconds` + random(`jitter_min_seconds`, `jitter_max_seconds`) — default roughly **60.3–61.2s**.
 
 Example: local trial of one page with 5 listings — set `page_size=5` and `max_pages=1` (or `end_page=1`) in `config.py`, then:
 
 ```bash
 py run.py baanknet
 ```
+
+## Scheduled run-to-completion
+
+Use this when a **scheduler, cron, or systemd timer** should run one full crawl and exit.
+
+```powershell
+# Official scheduler command
+py run.py baanknet run
+
+# Auto-resume a fresh in-scope checkpoint (< 24h), or start new
+py run.py baanknet run
+
+# Resume a specific run
+py run.py baanknet run --resume <clientRunId>
+
+# Backward compatible alias
+py run.py baanknet --once
+```
+
+Before any BaankNet HTTP work, the command:
+
+1. Validates settings and scope (`run_preflight`)
+2. For HTTP sink: checks API `/me` — exits without crawling if disabled or before `nextRunAt`
+3. Auto-resumes a matching checkpoint when `--resume` is omitted
+4. Runs the existing crawl pipeline once (`scrape()`), then exits
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success — crawl finished and finalized |
+| `1` | Runtime failure — scrape or batch handoff error |
+| `2` | Configuration failure — invalid settings before crawl |
+| `3` | Partial — paused by policy; checkpoint preserved |
+| `4` | Skipped — disabled or not yet due; no crawl started |
+| `130` | Interrupted — signal received; checkpoint preserved |
+
+See [docs/BAANKNET_RUN_COMMAND.md](docs/BAANKNET_RUN_COMMAND.md) for operator examples.
+
+**Dev vs production:** set `INGESTION_RUN_MODE=DEVELOPMENT` with page caps for POC runs (`isComplete=false`). Production inventory runs use `TARGETED` with no `end_page` / `max_pages` — preflight rejects that mismatch.
+
+## Production daemon (HTTP sink)
+
+When `INGESTION_SINK=http`, `py run.py baanknet` (no subcommand) runs as a **long-lived daemon**. Use `run` for one-shot scheduled work.
+
+```powershell
+# Long-lived daemon (polls /me, crawls on schedule)
+py run.py baanknet
+py run.py baanknet daemon
+
+# One-shot scheduled crawl
+py run.py baanknet run
+py run.py baanknet --once
+```
+
+### Runtime policy
+
+| Source | Field | Default | Role |
+|---|---|---|---|
+| API `GET /me` | `status` | — | `ACTIVE` required to crawl; `DISABLED` → wait |
+| API `GET /me` | `nextRunAt` | `null` | Earliest time to start/resume; `null` = run when active |
+| API `GET /me` | `scheduleIntervalSeconds` | `86400` | After a **complete** crawl, API advances `nextRunAt` |
+| Base scraper / app settings | `daemon_polling_interval_seconds` | `300` | Sleep between config polls while waiting |
+| Base scraper / app settings | `daemon_checkpoint_max_age_hours` | `24` | Expired checkpoints are ignored; fresh crawl starts |
+
+While waiting (inactive, before `nextRunAt`, or when `/me` is unreachable), the daemon sleeps `daemon_polling_interval_seconds` and re-fetches `/me`. During a crawl, status is re-checked **after each page** (at checkpoint); if disabled, the current page finishes and the crawl pauses.
+
+### Daemon states
+
+`scrapers/base/daemon.py` owns the loop for every scraper; sources only supply a `run_crawl` callback.
+
+| State | Entered when | Handler does |
+|---|---|---|
+| `SHUTDOWN` | SIGINT/SIGTERM received | Exit the loop |
+| `WAIT_CONFIG_ERROR` | `/me` fetch raised | Log, sleep one poll interval |
+| `WAIT_INACTIVE` | `status != ACTIVE` | Log, sleep one poll interval |
+| `WAIT_SCHEDULE` | `now < nextRunAt` | Log, sleep one poll interval |
+| `RUN_CRAWL` | Active and due | Run one crawl; back off on recoverable failure |
+
+Deploy with **systemd** (`Restart=always`) to keep the process alive — do not use cron for run times; the API schedule drives when to crawl.
 
 ## Bounded batches and local sink (issue #6)
 

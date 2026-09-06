@@ -95,11 +95,10 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
     )
-    source_config = BaankNetConfig(
+    source_config = make_source_config(
         page_size=10,
         fetch_detail=False,
         output_dir=str(tmp_path / "baank_net"),
-        request_delay_seconds=0.01,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
     scraper.output_file = str(tmp_path / "out.json")
@@ -124,7 +123,7 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
 def test_batch_size_respects_source_override_and_contract_cap():
     scraper = make_scraper(
         app_settings=make_settings(ingestion_batch_size=10),
-        source_config=BaankNetConfig(batch_size=250),
+        source_config=make_source_config(batch_size=250),
     )
     assert scraper._effective_batch_size(LocalOnlySink()) == 100
 
@@ -141,7 +140,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         ingestion_batch_output_dir=str(tmp_path / "batches"),
         _env_file=None,
     )
-    source_config = BaankNetConfig(
+    source_config = make_source_config(
         page_size=2,
         max_pages=None,
         fetch_detail=False,

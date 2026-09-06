@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     ingestion_handoff_base_delay_seconds: float = 1.0
     ingestion_handoff_max_delay_seconds: float = 30.0
 
+    # Daemon loop settings (shared across HTTP scrapers).
+    daemon_polling_interval_seconds: int = 300
+    daemon_checkpoint_max_age_hours: int = 24
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -73,6 +77,16 @@ class Settings(BaseSettings):
     def ingestion_handoff_max_attempts_must_be_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("ingestion_handoff_max_attempts must be greater than 0")
+        return value
+
+    @field_validator(
+        "daemon_polling_interval_seconds",
+        "daemon_checkpoint_max_age_hours",
+    )
+    @classmethod
+    def daemon_settings_must_be_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("daemon settings must be greater than 0")
         return value
 
     @field_validator(

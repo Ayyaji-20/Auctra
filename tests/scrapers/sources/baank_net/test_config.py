@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from scrapers.base.daemon_config import DaemonConfig
 from scrapers.sources.baank_net import BaankNetConfig
 
 
@@ -16,11 +17,22 @@ def test_baank_net_defaults():
     assert config.max_pages is None
     assert config.fetch_detail is False
     assert config.submit_incomplete_records is True
-    assert config.request_delay_seconds == 1.0
+    assert config.request_delay_seconds == 60.0
     assert config.jitter_min_seconds == 0.3
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
     assert config.output_dir == "output/baank_net"
+
+
+def test_daemon_config_defaults():
+    config = DaemonConfig()
+    assert config.polling_interval_seconds == 300
+    assert config.checkpoint_max_age_hours == 24
+
+
+def test_invalid_daemon_config_raises():
+    with pytest.raises(ValidationError, match="greater than 0"):
+        DaemonConfig(polling_interval_seconds=0)
 
 
 def test_baank_net_no_filters_when_ids_cleared():

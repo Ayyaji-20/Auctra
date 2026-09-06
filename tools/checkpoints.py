@@ -445,7 +445,7 @@ def _resume(args: argparse.Namespace) -> int:
     if entry.checkpoint.status != "active":
         raise ValueError(f"checkpoint is not resumable: {entry.checkpoint.status}")
 
-    dispatch(args.source, resume_client_run_id=args.run_id)
+    dispatch(args.source, argv=["--resume", args.run_id, "--once"])
     return 0
 
 

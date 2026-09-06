@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import ClassVar
 from urllib.parse import urlencode
 
@@ -55,6 +56,7 @@ class BaseScraper(ABC):
             retries=settings.http_retries,
             logger=self.logger,
         )
+        self.rate_limit_should_stop: Callable[[], bool] | None = None
 
     def resolve_request_delay_seconds(self, settings: Settings) -> float:
         # Sources may override the app-level delay.
@@ -86,7 +88,7 @@ class BaseScraper(ABC):
         params: dict[str, QueryParamValue] | None = None,
         body: JsonValue = None,
     ) -> HttpResponse:
-        self.rate_limiter.wait()
+        self.rate_limiter.wait(should_stop=self.rate_limit_should_stop)
 
         req_headers = self.build_headers()
         if headers:

@@ -35,3 +35,34 @@ def require_non_negative_int(value: JsonValue, field_name: str) -> int:
             f"BaankNet response has invalid or missing {field_name}: {value!r}"
         )
     return value
+
+
+def unwrap_hits(hits: list[JsonValue]) -> list[dict[str, JsonValue]]:
+    """Prefer each hit's `_source`, falling back to the hit itself."""
+    properties: list[dict[str, JsonValue]] = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        source = hit.get("_source")
+        properties.append(source if isinstance(source, dict) else hit)
+    return properties
+
+
+def require_listing_data(body: JsonValue) -> dict[str, JsonValue]:
+    if not isinstance(body, dict):
+        raise ScrapeError("BaankNet response must be a JSON object")
+    data = body.get("data")
+    if not isinstance(data, dict):
+        raise ScrapeError("BaankNet response missing data object")
+    return data
+
+
+def extract_properties(body: JsonValue) -> list[dict[str, JsonValue]]:
+    """Pull the property list out of a listing envelope, ignoring pagination."""
+    if not isinstance(body, dict):
+        raise ScrapeError("BaankNet response must be a JSON object")
+    data = body.get("data")
+    hits = data.get("data") if isinstance(data, dict) else data
+    if not isinstance(hits, list):
+        raise ScrapeError("BaankNet response did not include a property list")
+    return unwrap_hits(hits)

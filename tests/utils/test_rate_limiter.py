@@ -6,7 +6,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from utils.rate_limiter import RateLimiter
+from utils.rate_limiter import RateLimiter, sleep_interruptibly
 
 
 def test_rate_limiter_adds_bounded_jitter_to_base_delay():
@@ -15,16 +15,13 @@ def test_rate_limiter_adds_bounded_jitter_to_base_delay():
         jitter_min_seconds=0.5,
         jitter_max_seconds=1.5,
     )
+    limiter._last_request_time = 100.5
 
     with (
-        patch(
-            "utils.rate_limiter.time.monotonic",
-            side_effect=[100.0, 100.0, 100.5, 100.5],
-        ),
-        patch("utils.rate_limiter.random.uniform", return_value=1.0),
+        patch("utils.rate_limiter.time.monotonic", return_value=100.5),
+        patch("utils.rate_limiter.random.uniform", return_value=0.5),
         patch("utils.rate_limiter.time.sleep") as sleep,
     ):
-        limiter.wait()
         limiter.wait()
 
     sleep.assert_called_once_with(1.5)
@@ -39,6 +36,21 @@ def test_rate_limiter_rejects_invalid_jitter():
 
     with pytest.raises(ValueError, match="jitter_max_seconds"):
         RateLimiter(1.0, jitter_min_seconds=1.0, jitter_max_seconds=0.5)
+
+
+def test_sleep_interruptibly_raises_when_should_stop():
+    stop = {"requested": False}
+
+    def sleep_fn(_duration: float) -> None:
+        stop["requested"] = True
+
+    with pytest.raises(KeyboardInterrupt):
+        sleep_interruptibly(
+            10.0,
+            lambda: stop["requested"],
+            monotonic_fn=lambda: 0.0,
+            sleep_fn=sleep_fn,
+        )
 
 
 def test_baank_net_scraper_applies_source_jitter(settings):

@@ -127,7 +127,7 @@ def test_incomplete_optional_fields_remain_nullable(
 @patch("utils.http_client.urlopen")
 def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = make_source_config(fetch_detail=True)
     detail_body = json.dumps(load_fixture("detail_normal.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=detail_body)
 
@@ -148,7 +148,7 @@ def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = make_source_config(fetch_detail=True)
     fp = BytesIO(b"gone")
     mock_urlopen.side_effect = UrllibHTTPError(
         url="https://baanknet.com/api/v1/property/detail/295100",
@@ -171,7 +171,7 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = make_source_config(fetch_detail=True)
     mock_urlopen.return_value = mock_urlopen_response(
         body=json.dumps(load_fixture("detail_malformed.json")).encode()
     )
@@ -186,7 +186,7 @@ def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
 
 def test_listing_wins_over_detail_branch(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = make_source_config(fetch_detail=True)
     scraper = BaankNetScraper(settings, source_config=source_config)
     # Listing already has branch; enrichment should not be requested.
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
@@ -199,7 +199,7 @@ def test_listing_wins_over_detail_branch(tmp_path):
 
 def test_required_missing_does_not_call_detail(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(
+    source_config = make_source_config(
         fetch_detail=True,
         submit_incomplete_records=False,
     )
@@ -218,7 +218,7 @@ def test_required_missing_does_not_call_detail(tmp_path):
 def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_path):
     """Default source config fetches detail only when listing omits optional fields."""
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=True)
+    source_config = make_source_config(fetch_detail=True)
     assert source_config.fetch_detail is True
     mock_urlopen.return_value = mock_urlopen_response(
         body=json.dumps(load_fixture("detail_normal.json")).encode()
@@ -235,7 +235,7 @@ def test_detail_enrichment_on_by_default_fetches_when_needed(mock_urlopen, tmp_p
 
 def test_detail_enrichment_disabled_skips_fetch(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(fetch_detail=False)
+    source_config = make_source_config(fetch_detail=False)
     scraper = BaankNetScraper(settings, source_config=source_config)
     with patch.object(scraper, "_fetch_detail") as mock_fetch:
         page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)

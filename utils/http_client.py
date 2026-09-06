@@ -79,6 +79,73 @@ class HttpClient:
     ) -> HttpResponse:
         return self._request("POST", path, json_body=body, headers=headers)
 
+    def _send_once(
+        self,
+        method: str,
+        url: str,
+        *,
+        safe_url: str,
+        data: bytes | None,
+        headers: dict[str, str],
+    ) -> HttpResponse:
+        """One attempt. Transport errors propagate for the retry loop to judge."""
+        req = Request(url, data=data, method=method, headers=headers)
+        with urlopen(req, timeout=self.timeout) as response:
+            raw = response.read()
+            text = raw.decode("utf-8", errors="replace") if raw else ""
+            content_type = _header_value(response.headers, "Content-Type")
+            try:
+                parsed = _parse_response_body(text, content_type)
+            except json.JSONDecodeError as exc:
+                raise HttpError(
+                    f"{method} {safe_url} returned invalid JSON",
+                    status_code=response.status,
+                    body=text,
+                ) from exc
+
+            return HttpResponse(
+                status_code=response.status,
+                text=text,
+                body=parsed,
+            )
+
+    def _reject_http_error(
+        self,
+        exc: HTTPError,
+        *,
+        method: str,
+        safe_url: str,
+        attempt: int,
+    ) -> None:
+        """Convert a final or non-retryable HTTP status into HttpError."""
+        body_text = exc.read().decode("utf-8", errors="replace")
+        if exc.code in self.retryable_status_codes and attempt < self.retries:
+            return
+        raise HttpError(
+            f"{method} {safe_url} failed with HTTP {exc.code}",
+            status_code=exc.code,
+            body=body_text,
+        ) from exc
+
+    def _log_retry(
+        self,
+        *,
+        method: str,
+        safe_url: str,
+        error: Exception,
+        delay: float,
+        attempt: int,
+    ) -> None:
+        self.logger.warning(
+            "%s %s failed (%s); retrying in %.1fs (attempt %d/%d)...",
+            method,
+            safe_url,
+            redact_secrets(str(error)),
+            delay,
+            attempt + 1,
+            self.retries,
+        )
+
     def _request(
         self,
         method: str,
@@ -91,78 +158,40 @@ class HttpClient:
         safe_url = redact_url(url)
         data, request_headers = self._build_request_parts(json_body, headers)
 
-        last_error: Exception | None = None
-
         for attempt in range(self.retries + 1):
-            req = Request(
-                url,
-                data=data,
-                method=method,
-                headers=request_headers,
-            )
-
             try:
-                with urlopen(req, timeout=self.timeout) as response:
-                    raw = response.read()
-                    text = raw.decode("utf-8", errors="replace") if raw else ""
-                    content_type = _header_value(response.headers, "Content-Type")
-                    try:
-                        parsed = _parse_response_body(text, content_type)
-                    except json.JSONDecodeError as exc:
-                        raise HttpError(
-                            f"{method} {safe_url} returned invalid JSON",
-                            status_code=response.status,
-                            body=text,
-                        ) from exc
-
-                    return HttpResponse(
-                        status_code=response.status,
-                        text=text,
-                        body=parsed,
-                    )
-
-            except HTTPError as exc:
-                body_text = exc.read().decode(
-                    "utf-8",
-                    errors="replace",
+                return self._send_once(
+                    method,
+                    url,
+                    safe_url=safe_url,
+                    data=data,
+                    headers=request_headers,
                 )
-
-                if (
-                    exc.code not in self.retryable_status_codes
-                    or attempt == self.retries
-                ):
-                    raise HttpError(
-                        f"{method} {safe_url} failed with HTTP {exc.code}",
-                        status_code=exc.code,
-                        body=body_text,
-                    ) from exc
-
-                last_error = exc
+            except HTTPError as exc:
+                self._reject_http_error(
+                    exc,
+                    method=method,
+                    safe_url=safe_url,
+                    attempt=attempt,
+                )
+                error: Exception = exc
                 delay = _backoff_delay(attempt, exc)
-
-            except (
-                URLError,
-                TimeoutError,
-            ) as exc:
+            except (URLError, TimeoutError) as exc:
                 if attempt == self.retries:
                     raise HttpError(
                         f"{method} {safe_url} failed after "
                         f"{self.retries + 1} attempt(s): {exc}"
                     ) from exc
-
-                last_error = exc
+                error = exc
                 delay = _backoff_delay(attempt, None)
 
-            self.logger.warning(
-                "%s %s failed (%s); retrying in %.1fs (attempt %d/%d)...",
-                method,
-                safe_url,
-                redact_secrets(str(last_error)),
-                delay,
-                attempt + 1,
-                self.retries,
+            self._log_retry(
+                method=method,
+                safe_url=safe_url,
+                error=error,
+                delay=delay,
+                attempt=attempt,
             )
-
             time.sleep(delay)
 
         raise AssertionError("unreachable")

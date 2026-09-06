@@ -55,6 +55,19 @@ def test_credential_is_accepted(service):
 
     assert principal.get("scraperId")
     assert principal.get("sourceId")
+    assert principal.get("status") in {"ACTIVE", "DISABLED"}
+    assert int(principal.get("scheduleIntervalSeconds", 86400)) > 0
+    permissions = principal.get("permissions")
+    assert isinstance(permissions, list)
+    assert "ingestion:read" in permissions
+
+
+def test_me_parses_as_runtime_policy(service):
+    from scrapers.base.runtime_config import parse_runtime_config
+
+    runtime = parse_runtime_config(service.whoami())
+    assert runtime.status
+    assert runtime.schedule_interval_seconds > 0
 
 
 def test_run_start_and_batch_submission_are_idempotent(service, contract_batch):

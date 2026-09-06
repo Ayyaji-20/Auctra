@@ -4,6 +4,7 @@ import re
 from datetime import date, datetime
 
 from models.auction import AuctionSubmission, ImageRef
+from utils.datetime_utils import parse_iso_datetime
 from utils.json_types import JsonValue
 
 _TYPE_TOKEN_LOCALITIES = frozenset(
@@ -58,15 +59,7 @@ def as_float(value: JsonValue) -> float | None:
 
 
 def parse_datetime(value: JsonValue) -> datetime | date | None:
-    if value is None or value == "":
-        return None
-    text = str(value).strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return None
+    return parse_iso_datetime(value)
 
 
 def map_property_type(item: dict[str, JsonValue]) -> str:
@@ -175,6 +168,20 @@ def detail_enrichment_needed(auction: AuctionSubmission) -> bool:
         or auction.external_property_id is None
         or auction.property.description is None
     )
+
+
+def apply_detail_enrichment(
+    auction: AuctionSubmission,
+    detail: dict[str, JsonValue],
+) -> AuctionSubmission:
+    """Fill only empty optionals; listing evidence always wins."""
+    if auction.bank_branch is None:
+        auction.bank_branch = normalize_name(non_empty_str(detail.get("branch")))
+    if auction.external_property_id is None:
+        auction.external_property_id = non_empty_str(detail.get("bankPropertyId"))
+    if auction.property.description is None:
+        auction.property.description = non_empty_str(detail.get("propertyAddress"))
+    return auction
 
 
 def _image_document_id(url: str, property_detail_id: str) -> str | None:

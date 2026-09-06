@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from ingestion.v1.constants import CONTRACT_VERSION
+from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from utils.datetime_utils import require_iso_datetime_utc
+
+ACTIVE_STATUS = "active"
+
+
+@dataclass(frozen=True)
+class AutoResumeDecision:
+    """Outcome of scanning checkpoints for a fresh in-scope resume target."""
+
+    checkpoint: CrawlCheckpoint | None
+    expired_discarded: int = 0
+
+    @property
+    def client_run_id(self) -> str | None:
+        if self.checkpoint is None:
+            return None
+        return self.checkpoint.client_run_id
+
+    @property
+    def resumed(self) -> bool:
+        return self.checkpoint is not None
+
+
+@dataclass(frozen=True)
+class RunResumePlan:
+    """How the next crawl run should start."""
+
+    client_run_id: str | None
+    expired_discarded: int = 0
+    auto_resumed: bool = False
+    explicit_resume: bool = False
+    checkpoint: CrawlCheckpoint | None = None
+
+    @property
+    def starts_new_run(self) -> bool:
+        return self.client_run_id is None
+
+
+def checkpoint_age(checkpoint: CrawlCheckpoint) -> timedelta:
+    updated = require_iso_datetime_utc(checkpoint.updated_at, "updated_at")
+    return datetime.now(timezone.utc) - updated
+
+
+def is_checkpoint_expired(
+    checkpoint: CrawlCheckpoint,
+    *,
+    max_age_hours: int,
+) -> bool:
+    return checkpoint_age(checkpoint) > timedelta(hours=max_age_hours)
+
+
+def is_checkpoint_in_scope(
+    checkpoint: CrawlCheckpoint,
+    *,
+    crawl_scope: dict[str, Any],
+) -> bool:
+    try:
+        checkpoint.validate_for_resume(
+            expected_source_name=SOURCE_LISTING_PREFIX,
+            expected_scope=crawl_scope,
+            expected_contract_version=CONTRACT_VERSION,
+        )
+    except CheckpointError:
+        return False
+    return True
+
+
+def is_resumable(
+    checkpoint: CrawlCheckpoint | None,
+    *,
+    crawl_scope: dict[str, Any],
+    max_age_hours: int,
+) -> bool:
+    """A checkpoint is resumable when it is active, fresh, and same-scope."""
+    if checkpoint is None or checkpoint.status != ACTIVE_STATUS:
+        return False
+    if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+        return False
+    return is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope)
+
+
+def load_checkpoints(
+    store: CheckpointStore,
+    checkpoint_dir: Path,
+) -> list[CrawlCheckpoint]:
+    """Read every readable checkpoint in the directory; skip corrupt files."""
+    checkpoints: list[CrawlCheckpoint] = []
+    for path in sorted(checkpoint_dir.glob("*.json")):
+        try:
+            checkpoint = store.load(path.stem)
+        except CheckpointError:
+            continue
+        if checkpoint is not None:
+            checkpoints.append(checkpoint)
+    return checkpoints
+
+
+def resolve_auto_resume(
+    checkpoint_dir: Path,
+    *,
+    crawl_scope: dict[str, Any],
+    max_age_hours: int,
+) -> AutoResumeDecision:
+    """Resume the newest fresh active checkpoint; count expired ones as discarded."""
+    if not checkpoint_dir.is_dir():
+        return AutoResumeDecision(checkpoint=None, expired_discarded=0)
+
+    store = LocalFileCheckpointStore(checkpoint_dir)
+    expired_discarded = 0
+    candidates: list[CrawlCheckpoint] = []
+
+    for checkpoint in load_checkpoints(store, checkpoint_dir):
+        if checkpoint.status != ACTIVE_STATUS:
+            continue
+        if not is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope):
+            continue
+        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+            expired_discarded += 1
+            continue
+        candidates.append(checkpoint)
+
+    if not candidates:
+        return AutoResumeDecision(checkpoint=None, expired_discarded=expired_discarded)
+
+    return AutoResumeDecision(
+        checkpoint=max(candidates, key=lambda item: item.updated_at),
+        expired_discarded=expired_discarded,
+    )
+
+
+def find_resumable_checkpoint(
+    checkpoint_dir: Path,
+    *,
+    crawl_scope: dict[str, Any],
+    max_age_hours: int,
+) -> CrawlCheckpoint | None:
+    """Return the newest active checkpoint that is in scope and not expired."""
+    return resolve_auto_resume(
+        checkpoint_dir,
+        crawl_scope=crawl_scope,
+        max_age_hours=max_age_hours,
+    ).checkpoint
+
+
+def plan_run_resume(
+    checkpoint_dir: Path,
+    *,
+    crawl_scope: dict[str, Any],
+    max_age_hours: int,
+    explicit_resume_id: str | None = None,
+) -> RunResumePlan:
+    """Prefer an explicit id; otherwise auto-resume a fresh in-scope checkpoint."""
+    if explicit_resume_id:
+        return RunResumePlan(
+            client_run_id=explicit_resume_id,
+            explicit_resume=True,
+        )
+
+    decision = resolve_auto_resume(
+        checkpoint_dir,
+        crawl_scope=crawl_scope,
+        max_age_hours=max_age_hours,
+    )
+    if decision.checkpoint is None:
+        return RunResumePlan(
+            client_run_id=None,
+            expired_discarded=decision.expired_discarded,
+        )
+    return RunResumePlan(
+        client_run_id=decision.checkpoint.client_run_id,
+        expired_discarded=decision.expired_discarded,
+        auto_resumed=True,
+        checkpoint=decision.checkpoint,
+    )
+
+
+def log_run_resume_plan(
+    logger: logging.Logger,
+    plan: RunResumePlan,
+    *,
+    max_age_hours: int,
+) -> None:
+    if plan.expired_discarded:
+        logger.info(
+            "Discarded %d expired checkpoint(s) older than %sh for this crawl scope",
+            plan.expired_discarded,
+            max_age_hours,
+        )
+    if plan.explicit_resume and plan.client_run_id:
+        logger.info(
+            "Resuming BaankNet crawl from explicit clientRunId=%s",
+            plan.client_run_id,
+        )
+        return
+    if plan.auto_resumed and plan.client_run_id:
+        checkpoint = plan.checkpoint
+        if checkpoint is not None:
+            logger.info(
+                "Resuming BaankNet crawl clientRunId=%s from page %s "
+                "(last updated %s)",
+                plan.client_run_id,
+                checkpoint.next_page,
+                checkpoint.updated_at,
+            )
+        else:
+            logger.info(
+                "Resuming BaankNet crawl clientRunId=%s",
+                plan.client_run_id,
+            )
+        return
+    logger.info("No resumable checkpoint; starting new BaankNet crawl run")

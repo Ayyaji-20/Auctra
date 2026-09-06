@@ -12,34 +12,30 @@ def test_dispatch_unknown_source_exits():
         dispatch("not-a-source")
 
 
-def test_dispatch_passes_resume_client_run_id(monkeypatch: pytest.MonkeyPatch):
-    captured: dict[str, str | None] = {}
+def test_dispatch_forwards_argv(monkeypatch: pytest.MonkeyPatch):
+    captured: dict[str, list[str] | None] = {"argv": None}
 
-    def fake_main(*, resume_client_run_id: str | None = None) -> None:
-        captured["resume_client_run_id"] = resume_client_run_id
+    def fake_main(argv: list[str] | None = None) -> None:
+        captured["argv"] = argv
 
     monkeypatch.setattr(
         "scrapers.sources.baank_net.cli.main",
         fake_main,
     )
     run_id = "00000000-0000-4000-8000-000000000001"
-    dispatch("baanknet", resume_client_run_id=run_id)
-    assert captured["resume_client_run_id"] == run_id
+    dispatch("baanknet", argv=["--resume", run_id])
+    assert captured["argv"] == ["--resume", run_id]
 
 
-def test_main_parses_optional_client_run_id(monkeypatch: pytest.MonkeyPatch):
-    captured: dict[str, str | None] = {}
+def test_main_parses_source_argv(monkeypatch: pytest.MonkeyPatch):
+    captured: dict[str, object] = {}
 
-    def fake_dispatch(
-        source_name: str,
-        *,
-        resume_client_run_id: str | None = None,
-    ) -> None:
+    def fake_dispatch(source_name: str, *, argv: list[str] | None = None) -> None:
         captured["source"] = source_name
-        captured["resume_client_run_id"] = resume_client_run_id
+        captured["argv"] = argv
 
     monkeypatch.setattr("scrapers.dispatch.dispatch", fake_dispatch)
     run_id = "00000000-0000-4000-8000-000000000002"
-    main(["baanknet", run_id])
+    main(["baanknet", "--resume", run_id])
     assert captured["source"] == "baanknet"
-    assert captured["resume_client_run_id"] == run_id
+    assert captured["argv"] == ["--resume", run_id]

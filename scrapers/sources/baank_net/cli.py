@@ -1,88 +1,82 @@
 from __future__ import annotations
 
+import argparse
 import sys
 
 from config.settings import Settings
-from scrapers.base.exceptions import ScrapeError
-from scrapers.handoff import HandoffError
-from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from utils.logger import get_logger
+from scrapers.sources.baank_net import BaankNetConfig
+from scrapers.sources.baank_net.daemon import run_daemon
+from scrapers.sources.baank_net.run_command import run_to_completion
 
 
-def main(*, resume_client_run_id: str | None = None) -> None:
-    logger = get_logger("baank_net")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run the BAANKNET scraper (scheduled run or long-lived daemon).",
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    run_parser = subparsers.add_parser(
+        "run",
+        help="Scheduled run-to-completion: crawl once, finalize, and exit.",
+    )
+    run_parser.add_argument(
+        "--resume",
+        metavar="CLIENT_RUN_ID",
+        help="Resume a specific clientRunId (default: auto-resume fresh checkpoint).",
+    )
+
+    subparsers.add_parser(
+        "daemon",
+        help="Long-lived daemon that polls runtime policy and crawls on schedule.",
+    )
+
+    # Backward-compatible flags when no subcommand is given.
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Same as the run subcommand (single crawl then exit).",
+    )
+    parser.add_argument(
+        "--resume",
+        metavar="CLIENT_RUN_ID",
+        help="Resume a specific clientRunId (run / --once mode only).",
+    )
+    return parser
+
+
+def _resolve_mode(args: argparse.Namespace, settings: Settings) -> str:
+    if args.command == "daemon":
+        return "daemon"
+    if args.command == "run" or args.once or args.resume is not None:
+        return "run"
+    if settings.ingestion_sink == "http":
+        return "daemon"
+    return "run"
+
+
+def _resume_id(args: argparse.Namespace) -> str | None:
+    return getattr(args, "resume", None)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
     settings = Settings()
-    if resume_client_run_id:
-        settings = settings.model_copy(
-            update={"ingestion_resume_client_run_id": resume_client_run_id}
-        )
-    scraper = BaankNetScraper(settings, source_config=BaankNetConfig())
+    source_config = BaankNetConfig()
+    mode = _resolve_mode(args, settings)
 
-    try:
-        auctions = scraper.run()
-        discovery = scraper.last_discovery
-        if discovery is not None:
-            logger.info(
-                "Done: %d auctions from %d pages (%s, isComplete=%s, "
-                "duplicatesSkipped=%d, %.3fs) -> %s",
-                len(auctions),
-                discovery.pages_visited,
-                discovery.run_state,
-                discovery.is_complete,
-                discovery.duplicates_skipped,
-                discovery.duration_seconds,
-                scraper.output_file,
-            )
-        else:
-            logger.info("Done: %d properties saved to %s", len(auctions), scraper.output_file)
+    if mode == "daemon":
+        run_daemon(settings, source_config)
+        raise SystemExit(0)
 
-        batch_run = scraper.last_batch_run
-        if batch_run is not None:
-            logger.info(
-                "clientRunId=%s crawlRunId=%s",
-                batch_run.client_run_id,
-                scraper.last_crawl_run_id or "local",
-            )
-            logger.info(
-                "Batches: %d files (%d records, lastSequence=%d, runState=%s, "
-                "locallyRejected=%d) -> %s/%s",
-                batch_run.batch_count,
-                batch_run.submitted_record_count,
-                batch_run.last_sequence,
-                batch_run.run_state,
-                batch_run.locally_rejected_count,
-                scraper.batch_output_dir,
-                batch_run.client_run_id,
-            )
-            if batch_run.error:
-                logger.warning("Batch handoff error: %s", batch_run.error)
-    except HandoffError as exc:
-        failure = exc.failure
-        logger.error(
-            "Batch handoff failed: clientRunId=%s crawlRunId=%s page=%s "
-            "batchId=%s sequence=%s attempts=%s/%s code=%s requestId=%s",
-            failure.client_run_id,
-            failure.crawl_run_id or "local",
-            failure.page,
-            failure.batch_id,
-            failure.sequence,
-            failure.attempt,
-            failure.max_attempts,
-            failure.error_code,
-            failure.request_id or "-",
+    raise SystemExit(
+        run_to_completion(
+            resume_client_run_id=_resume_id(args),
+            settings=settings,
+            source_config=source_config,
         )
-        sys.exit(1)
-    except ScrapeError:
-        logger.exception("BaankNet scrape failed")
-        sys.exit(1)
-    except KeyboardInterrupt:
-        checkpoint = scraper.last_checkpoint
-        if checkpoint is not None:
-            logger.warning(
-                "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s",
-                checkpoint.client_run_id,
-                checkpoint.next_page,
-            )
-        else:
-            logger.warning("Run interrupted")
-        sys.exit(130)
+    )
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

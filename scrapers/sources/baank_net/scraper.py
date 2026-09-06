@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
@@ -19,11 +19,10 @@ from ingestion.v1.inventory import (
     may_report_run_complete,
     resolve_is_complete,
 )
-from ingestion.v1.identity import namespaced_source_id
 from ingestion.v1.serializer import serialize_record
-from models.auction import Address, AuctionSubmission, PropertySubmission
+from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
-from scrapers.base.exceptions import ScrapeError
+from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
@@ -42,17 +41,17 @@ from scrapers.sources.baank_net.constants import (
     SOURCE_DETAIL_URL,
     SOURCE_LISTING_PREFIX,
 )
+from scrapers.sources.baank_net.discovery_state import (
+    build_resume_state,
+    discovery_summary_payload,
+    listing_refs_from_payload,
+    read_discovery_payload,
+    resume_payload_mismatch,
+)
 from scrapers.sources.baank_net.mapping import (
-    address_line1,
+    apply_detail_enrichment,
     detail_enrichment_needed,
-    map_area,
-    map_images,
-    map_property_type,
-    non_empty_str,
-    normalize_name,
     optional_id,
-    parse_datetime,
-    reserve_price,
 )
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
@@ -62,15 +61,61 @@ from scrapers.sources.baank_net.models import (
     DiscoveryRunResult,
     RunState,
 )
+from scrapers.sources.baank_net.record_mapper import (
+    MappingIssue,
+    map_listing_item,
+)
 from scrapers.sources.baank_net.parsing import (
+    extract_properties,
+    require_listing_data,
     require_non_negative_int,
     require_positive_int,
     source_continuation_exhausted,
+    unwrap_hits,
 )
 from services.auctra_api import AuctraApiError
 from utils.atomic_json import atomic_write_json
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue
+
+
+@dataclass
+class DiscoveryProgress:
+    """Mutable accumulator carried across listing pages of one discovery walk."""
+
+    listing_refs: list[BaankNetListingRef] = field(default_factory=list)
+    raw_properties: list[dict[str, JsonValue]] = field(default_factory=list)
+    pages_visited: int = 0
+    start_page: int = 1
+
+
+@dataclass(frozen=True)
+class DiscoveryStop:
+    """Terminal verdict for a discovery walk."""
+
+    stop_reason: str
+    run_state: RunState
+    is_complete: bool
+
+
+@dataclass
+class CrawlRunContext:
+    """Everything one `scrape()` call needs to submit and checkpoint pages."""
+
+    checkpoint_store: CheckpointStore
+    identity: CrawlRunIdentity
+    batch_sink: BatchSink
+    batch_buffer: BatchBuffer
+    handoff: PageHandoffCoordinator
+    observed_at: datetime
+
+    @property
+    def client_run_id(self) -> str:
+        return self.identity.client_run_id
+
+
+SOURCE_EXHAUSTED = DiscoveryStop("source_termination", "complete", True)
+PAGE_LIMIT_REACHED = DiscoveryStop("page_limit", "limited", False)
 
 
 class BaankNetScraper(BaseScraper):
@@ -92,15 +137,6 @@ class BaankNetScraper(BaseScraper):
         self.output_root = Path(self.source_config.output_dir)
         self.checkpoint_dir = self.output_root / "checkpoints"
         self.batch_output_dir = self.output_root / "batches"
-        self.city_id = self.source_config.city_id
-        self.city_name = self.source_config.city_name
-        self.bank_id = self.source_config.bank_id
-        self.bank_name = self.source_config.bank_name
-        self.start_page = self.source_config.start_page
-        self.page_size = self.source_config.page_size
-        self.end_page = self.source_config.end_page
-        self.max_pages = self.source_config.max_pages
-        self.detail_enrichment_enabled = self.source_config.fetch_detail
         self.last_discovery: DiscoveryRunResult | None = None
         self.last_batch_run: BatchRunSummary | None = None
         self.last_checkpoint: CrawlCheckpoint | None = None
@@ -114,34 +150,72 @@ class BaankNetScraper(BaseScraper):
         self._checkpoint_store_factory = checkpoint_store_factory
         self._active_client_run_id: str | None = None
 
+    # Crawl scope is owned by source_config; expose it read-only so there is
+    # exactly one source of truth for every value below.
+
+    @property
+    def city_id(self) -> int | None:
+        return self.source_config.city_id
+
+    @property
+    def city_name(self) -> str | None:
+        return self.source_config.city_name
+
+    @property
+    def bank_id(self) -> int | None:
+        return self.source_config.bank_id
+
+    @property
+    def bank_name(self) -> str | None:
+        return self.source_config.bank_name
+
+    @property
+    def start_page(self) -> int:
+        return self.source_config.start_page
+
+    @property
+    def page_size(self) -> int:
+        return self.source_config.page_size
+
+    @property
+    def end_page(self) -> int | None:
+        return self.source_config.end_page
+
+    @property
+    def max_pages(self) -> int | None:
+        return self.source_config.max_pages
+
+    @property
+    def detail_enrichment_enabled(self) -> bool:
+        return self.source_config.fetch_detail
+
+    def _run_discovery_path(self, client_run_id: str) -> Path:
+        return self.output_root / "discoveries" / f"{client_run_id}.json"
+
+    def _find_legacy_discovery_file(self, client_run_id: str) -> Path | None:
+        """Locate output from the layouts used before the source output root."""
+        candidates = (
+            Path("output/discoveries/baank_net") / f"{client_run_id}.json",
+            Path(OUTPUT_FILE),
+        )
+        for candidate in candidates:
+            payload, _ = read_discovery_payload(candidate)
+            if payload is not None and payload.get("clientRunId") == client_run_id:
+                return candidate
+        return None
+
     def _configure_run_output_file(self, client_run_id: str) -> None:
         """Use one discovery file per run unless a caller explicitly supplied a path."""
         if self.output_file != OUTPUT_FILE:
             return
 
-        run_path = self.output_root / "discoveries" / f"{client_run_id}.json"
-        resume_id = self.settings.ingestion_resume_client_run_id
-        legacy_path = Path(OUTPUT_FILE)
-        legacy_run_path = Path("output/discoveries/baank_net") / f"{client_run_id}.json"
-
-        if resume_id and not run_path.is_file():
-            # Keep compatibility with both layouts used before the source
-            # output root was introduced. Future runs never overwrite them.
-            for candidate in (legacy_run_path, legacy_path):
-                if not candidate.is_file():
-                    continue
-                try:
-                    legacy_payload = json.loads(
-                        candidate.read_text(encoding="utf-8")
-                    )
-                except (OSError, json.JSONDecodeError):
-                    continue
-                if (
-                    isinstance(legacy_payload, dict)
-                    and legacy_payload.get("clientRunId") == client_run_id
-                ):
-                    self.output_file = str(candidate)
-                    return
+        run_path = self._run_discovery_path(client_run_id)
+        resuming = bool(self.settings.ingestion_resume_client_run_id)
+        if resuming and not run_path.is_file():
+            legacy = self._find_legacy_discovery_file(client_run_id)
+            if legacy is not None:
+                self.output_file = str(legacy)
+                return
 
         self.output_file = str(run_path)
 
@@ -220,6 +294,187 @@ class BaankNetScraper(BaseScraper):
             filters["bankName"] = self.bank_name
         return filters
 
+    def _start_discovery_progress(
+        self,
+        crawl_run: CrawlRunState,
+        *,
+        initial_page: int,
+        resume_requested: bool,
+    ) -> DiscoveryProgress:
+        """Seed the accumulator, replaying prior output when resuming a run."""
+        resume_state = (
+            self._load_discovery_state_for_resume(self._active_client_run_id)
+            if resume_requested and self._active_client_run_id
+            else None
+        )
+        if resume_state is None:
+            self.local_skip_count = 0
+            return DiscoveryProgress(start_page=initial_page)
+
+        crawl_run.restore_prior_progress(
+            visited_discovery_states=resume_state.visited_discovery_states,
+            emitted_external_ids=[
+                ref.property_detail_id for ref in resume_state.listing_refs
+            ],
+            duplicates_skipped=resume_state.duplicates_skipped,
+            pagination_loop_detected=resume_state.pagination_loop_detected,
+        )
+        return DiscoveryProgress(
+            listing_refs=list(resume_state.listing_refs),
+            raw_properties=list(resume_state.raw_properties),
+            pages_visited=resume_state.pages_visited,
+            start_page=resume_state.start_page,
+        )
+
+    def _publish_discovery(
+        self,
+        progress: DiscoveryProgress,
+        crawl_run: CrawlRunState,
+        *,
+        run_state: RunState,
+        is_complete: bool,
+        stop_reason: str,
+        duration_seconds: float,
+        error: str | None = None,
+    ) -> DiscoveryRunResult:
+        """Record current progress as `last_discovery` and flush it to disk."""
+        result = self._build_discovery_result(
+            pages_visited=progress.pages_visited,
+            listing_refs=progress.listing_refs,
+            raw_properties=progress.raw_properties,
+            run_state=run_state,
+            is_complete=is_complete,
+            stop_reason=stop_reason,
+            duration_seconds=duration_seconds,
+            error=error,
+            crawl_run=crawl_run,
+            start_page=progress.start_page,
+        )
+        self.last_discovery = result
+        self.save_discovery_summary(result)
+        return result
+
+    def _publish_running_discovery(
+        self,
+        progress: DiscoveryProgress,
+        crawl_run: CrawlRunState,
+        *,
+        duration_seconds: float,
+    ) -> DiscoveryRunResult:
+        return self._publish_discovery(
+            progress,
+            crawl_run,
+            run_state="running",
+            is_complete=False,
+            stop_reason="in_progress",
+            duration_seconds=duration_seconds,
+        )
+
+    def _fetch_discovery_page(self, page: int) -> DiscoveryPageResult:
+        self.logger.info(
+            "Discovering BaankNet page %s (page_size=%s, end_page=%s, max_pages=%s)",
+            page,
+            self.page_size,
+            self.end_page,
+            self.max_pages,
+        )
+        response = self.fetch(
+            LISTING_PATH,
+            method="POST",
+            body=self.build_payload(page=page),
+        )
+        return self._parse_discovery_page(response.body, page)
+
+    def _absorb_discovery_page(
+        self,
+        crawl_run: CrawlRunState,
+        progress: DiscoveryProgress,
+        page_result: DiscoveryPageResult,
+        *,
+        page: int,
+        on_page_listings: Callable[[list[BaankNetListingRef], int], None] | None,
+    ) -> None:
+        """Admit one page's refs, hand them to the consumer, and fold them in."""
+        progress.pages_visited += 1
+        admitted = self._admit_listing_refs(crawl_run, page_result.listing_refs)
+        if on_page_listings is not None:
+            on_page_listings(admitted, page)
+            rejected = self._last_page_map_skips
+        else:
+            rejected = 0
+
+        self.logger.info(
+            "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
+            page,
+            len(page_result.listing_refs),
+            len(admitted),
+            len(page_result.listing_refs) - len(admitted),
+            rejected,
+        )
+        progress.listing_refs.extend(admitted)
+        progress.raw_properties.extend(
+            ref.raw_source for ref in admitted if ref.raw_source
+        )
+
+    def _resolve_discovery_stop(
+        self,
+        page_result: DiscoveryPageResult,
+        *,
+        page: int,
+    ) -> DiscoveryStop | None:
+        """Decide whether the walk ends after this page. None means continue."""
+        effective_end = self.source_config.effective_end_page()
+        if effective_end is not None and page >= effective_end:
+            return PAGE_LIMIT_REACHED
+        if page_result.continuation_exhausted:
+            return SOURCE_EXHAUSTED
+        return None
+
+    def _walk_discovery_pages(
+        self,
+        crawl_run: CrawlRunState,
+        progress: DiscoveryProgress,
+        *,
+        first_page: int,
+        started: float,
+        on_page_listings: Callable[[list[BaankNetListingRef], int], None] | None,
+        on_page_accepted: Callable[[int], None] | None,
+    ) -> DiscoveryStop:
+        """Fetch, absorb, and checkpoint pages until a stop condition is met."""
+        page = first_page
+        while True:
+            crawl_run.begin_discovery_state(page)
+            page_result = self._fetch_discovery_page(page)
+            self._absorb_discovery_page(
+                crawl_run,
+                progress,
+                page_result,
+                page=page,
+                on_page_listings=on_page_listings,
+            )
+            self._publish_running_discovery(
+                progress,
+                crawl_run,
+                duration_seconds=_elapsed_seconds(started),
+            )
+            if on_page_accepted is not None:
+                on_page_accepted(page)
+
+            stop = self._resolve_discovery_stop(page_result, page=page)
+            if stop is not None:
+                return stop
+            page = crawl_run.next_discovery_page(page)
+
+    def _log_discovery_finished(self, result: DiscoveryRunResult) -> None:
+        self.logger.info(
+            "Discovery finished: state=%s pages=%s refs=%s reason=%s duration=%.3fs",
+            result.run_state,
+            result.pages_visited,
+            len(result.listing_refs),
+            result.stop_reason,
+            result.duration_seconds,
+        )
+
     def discover(
         self,
         *,
@@ -231,214 +486,188 @@ class BaankNetScraper(BaseScraper):
         """Walk listing pages one at a time and emit listing references."""
         crawl_run = self.crawl_run or self._begin_crawl_run()
         started = time.monotonic()
-        initial_page = self.start_page if start_page is None else start_page
-        current_page = initial_page
-        is_resume = start_page is not None and start_page != self.start_page
-        resume_state = (
-            self._load_discovery_state_for_resume(self._active_client_run_id)
-            if is_resume and self._active_client_run_id
-            else None
+        current_page = self.start_page if start_page is None else start_page
+        progress = self._start_discovery_progress(
+            crawl_run,
+            initial_page=current_page,
+            resume_requested=start_page is not None
+            and start_page != self.start_page,
         )
-        if resume_state is not None:
-            all_refs = list(resume_state.listing_refs)
-            raw_properties = list(resume_state.raw_properties)
-            pages_visited = resume_state.pages_visited
-            metadata_start_page = resume_state.start_page
-            crawl_run.restore_prior_progress(
-                visited_discovery_states=resume_state.visited_discovery_states,
-                emitted_external_ids=[
-                    ref.property_detail_id for ref in resume_state.listing_refs
-                ],
-                duplicates_skipped=resume_state.duplicates_skipped,
-                pagination_loop_detected=resume_state.pagination_loop_detected,
-            )
-        else:
-            all_refs = []
-            raw_properties = []
-            pages_visited = 0
-            metadata_start_page = initial_page
-            self.local_skip_count = 0
-        stop_reason = "source_termination"
-        run_state: RunState = "complete"
-        is_complete = True
-        self.last_discovery = self._build_discovery_result(
-            pages_visited=pages_visited,
-            listing_refs=all_refs,
-            raw_properties=raw_properties,
-            run_state="running",
-            is_complete=False,
-            stop_reason="in_progress",
-            duration_seconds=0.0,
-            crawl_run=crawl_run,
-            start_page=metadata_start_page,
-        )
-        self.save_discovery_summary(self.last_discovery)
+        self._publish_running_discovery(progress, crawl_run, duration_seconds=0.0)
 
         try:
-            while True:
-                crawl_run.begin_discovery_state(current_page)
-
-                self.logger.info(
-                    "Discovering BaankNet page %s (page_size=%s, end_page=%s, max_pages=%s)",
-                    current_page,
-                    self.page_size,
-                    self.end_page,
-                    self.max_pages,
-                )
-                response = self.fetch(
-                    LISTING_PATH,
-                    method="POST",
-                    body=self.build_payload(page=current_page),
-                )
-                page_result = self._parse_discovery_page(response.body, current_page)
-                pages_visited += 1
-                admitted = self._admit_listing_refs(crawl_run, page_result.listing_refs)
-                if on_page_listings is not None:
-                    on_page_listings(admitted, current_page)
-                page_duplicates = len(page_result.listing_refs) - len(admitted)
-                page_rejected = self._last_page_map_skips if on_page_listings is not None else 0
-                self.logger.info(
-                    "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
-                    current_page,
-                    len(page_result.listing_refs),
-                    len(admitted),
-                    page_duplicates,
-                    page_rejected,
-                )
-                all_refs.extend(admitted)
-                raw_properties.extend(
-                    ref.raw_source for ref in admitted if ref.raw_source
-                )
-
-                self.last_discovery = self._build_discovery_result(
-                    pages_visited=pages_visited,
-                    listing_refs=all_refs,
-                    raw_properties=raw_properties,
-                    run_state="running",
-                    is_complete=False,
-                    stop_reason="in_progress",
-                    duration_seconds=_elapsed_seconds(started),
-                    crawl_run=crawl_run,
-                    start_page=metadata_start_page,
-                )
-                self.save_discovery_summary(self.last_discovery)
-                if on_page_accepted is not None:
-                    on_page_accepted(current_page)
-
-                effective_end = self.source_config.effective_end_page()
-                if effective_end is not None and current_page >= effective_end:
-                    stop_reason = "page_limit"
-                    run_state = "limited"
-                    is_complete = False
-                    break
-
-                if page_result.continuation_exhausted:
-                    stop_reason = "source_termination"
-                    run_state = "complete"
-                    is_complete = True
-                    break
-
-                current_page = crawl_run.next_discovery_page(current_page)
-
-            result = self._build_discovery_result(
-                pages_visited=pages_visited,
-                listing_refs=all_refs,
-                raw_properties=raw_properties,
-                run_state=run_state,
-                is_complete=is_complete,
-                stop_reason=stop_reason,
+            stop = self._walk_discovery_pages(
+                crawl_run,
+                progress,
+                first_page=current_page,
+                started=started,
+                on_page_listings=on_page_listings,
+                on_page_accepted=on_page_accepted,
+            )
+            result = self._publish_discovery(
+                progress,
+                crawl_run,
+                run_state=stop.run_state,
+                is_complete=stop.is_complete,
+                stop_reason=stop.stop_reason,
                 duration_seconds=_elapsed_seconds(started),
-                crawl_run=crawl_run,
-                start_page=metadata_start_page,
             )
-            self.last_discovery = result
-            self.save_discovery_summary(result)
-            self.logger.info(
-                "Discovery finished: state=%s pages=%s refs=%s reason=%s duration=%.3fs",
-                result.run_state,
-                result.pages_visited,
-                len(result.listing_refs),
-                result.stop_reason,
-                result.duration_seconds,
-            )
+            self._log_discovery_finished(result)
             return result
+        except CrawlPausedError:
+            # A policy pause is an incomplete run, not a failure.
+            self._publish_discovery(
+                progress,
+                crawl_run,
+                run_state="limited",
+                is_complete=False,
+                stop_reason="paused_by_policy",
+                duration_seconds=_elapsed_seconds(started),
+            )
+            raise
         except ScrapeError as exc:
-            failed = self._build_discovery_result(
-                pages_visited=pages_visited,
-                listing_refs=all_refs,
-                raw_properties=raw_properties,
+            self._publish_discovery(
+                progress,
+                crawl_run,
                 run_state="failed",
                 is_complete=False,
                 stop_reason=_stop_reason_for_error(exc),
                 duration_seconds=_elapsed_seconds(started),
                 error=str(exc),
-                crawl_run=crawl_run,
-                start_page=metadata_start_page,
             )
-            self.last_discovery = failed
-            self.save_discovery_summary(failed)
             raise
 
-    def scrape(self) -> list[AuctionSubmission]:
-        started = time.monotonic()
-        auctions: list[AuctionSubmission] = []
+    def _open_crawl_run_context(self) -> CrawlRunContext:
+        """Resolve run identity and open every collaborator one crawl needs."""
         checkpoint_store = self._create_checkpoint_store()
         identity = self._resolve_run_identity(checkpoint_store)
         self._configure_run_output_file(identity.client_run_id)
-        observed_at = datetime.now(timezone.utc)
-        batch_sink = self._create_batch_sink(identity)
-        sink_kind = "http" if isinstance(batch_sink, HttpBatchSink) else "local-json"
-        self.logger.info("Ingestion sink: %s", sink_kind)
-        self._bind_server_crawl_run(checkpoint_store, batch_sink)
-        starting_batch_sequence = self._resolve_starting_batch_sequence(
-            checkpoint_store,
-            batch_sink,
-            identity,
-        )
-        batch_buffer = self._create_batch_buffer(
-            identity,
-            batch_sink=batch_sink,
-            starting_sequence=starting_batch_sequence,
-        )
-        handoff = self._create_handoff_coordinator()
-        client_run_id = identity.client_run_id
-        self._active_client_run_id = client_run_id
-        scrape_error: ScrapeError | None = None
-        run_aborted = False
 
-        def on_page_listings(refs: list[BaankNetListingRef], page: int) -> None:
+        batch_sink = self._create_batch_sink(identity)
+        self.logger.info(
+            "Ingestion sink: %s",
+            "http" if isinstance(batch_sink, HttpBatchSink) else "local-json",
+        )
+        self._bind_server_crawl_run(checkpoint_store, batch_sink)
+
+        return CrawlRunContext(
+            checkpoint_store=checkpoint_store,
+            identity=identity,
+            batch_sink=batch_sink,
+            batch_buffer=self._create_batch_buffer(
+                identity,
+                batch_sink=batch_sink,
+                starting_sequence=self._resolve_starting_batch_sequence(
+                    checkpoint_store,
+                    batch_sink,
+                    identity,
+                ),
+            ),
+            handoff=self._create_handoff_coordinator(),
+            observed_at=datetime.now(timezone.utc),
+        )
+
+    def _on_page_listings(
+        self,
+        ctx: CrawlRunContext,
+        collected: list[AuctionSubmission],
+    ) -> Callable[[list[BaankNetListingRef], int], None]:
+        """Map a page's refs, keep them, and buffer them for submission."""
+
+        def handler(refs: list[BaankNetListingRef], page: int) -> None:
             page_auctions = self._map_listing_refs(refs)
-            auctions.extend(page_auctions)
+            collected.extend(page_auctions)
             self._emit_auctions_to_batches(
                 page_auctions,
-                batch_buffer=batch_buffer,
-                batch_sink=batch_sink,
-                handoff=handoff,
-                observed_at=observed_at,
+                batch_buffer=ctx.batch_buffer,
+                batch_sink=ctx.batch_sink,
+                handoff=ctx.handoff,
+                observed_at=ctx.observed_at,
                 page=page,
             )
 
-        def on_page_accepted(page: int) -> None:
+        return handler
+
+    def _on_page_accepted(
+        self,
+        ctx: CrawlRunContext,
+        should_continue: Callable[[], bool] | None,
+    ) -> Callable[[int], None]:
+        """Flush, checkpoint, then honour runtime policy before the next page."""
+
+        def handler(page: int) -> None:
             self._submit_pending_batches(
-                batch_buffer,
-                batch_sink,
-                handoff=handoff,
+                ctx.batch_buffer,
+                ctx.batch_sink,
+                handoff=ctx.handoff,
                 page=page,
             )
             self._advance_checkpoint_after_page(
-                checkpoint_store,
-                client_run_id=client_run_id,
+                ctx.checkpoint_store,
+                client_run_id=ctx.client_run_id,
                 completed_page=page,
-                batch_buffer=batch_buffer,
+                batch_buffer=ctx.batch_buffer,
             )
+            if should_continue is not None and not should_continue():
+                raise CrawlPausedError(
+                    "Scraper disabled by runtime policy after page checkpoint"
+                )
+
+        return handler
+
+    def _close_crawl_run(
+        self,
+        ctx: CrawlRunContext,
+        *,
+        scrape_error: ScrapeError | None,
+        run_aborted: bool,
+        started: float,
+    ) -> None:
+        """Always-run teardown: drain batches, report, and settle checkpoints."""
+        self._finalize_batch_handoff(
+            ctx.batch_buffer,
+            ctx.batch_sink,
+            handoff=ctx.handoff,
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+            checkpoint_store=ctx.checkpoint_store,
+            client_run_id=ctx.client_run_id,
+        )
+        if scrape_error is None and not run_aborted:
+            ctx.checkpoint_store.finalize(ctx.client_run_id)
+            self.last_checkpoint = None
+        self._settle_final_discovery(run_aborted=run_aborted, started=started)
+
+    def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
+        discovery = self.last_discovery
+        if discovery is None:
+            return
+        if run_aborted:
+            discovery.run_state = "aborted"
+            discovery.is_complete = False
+            discovery.stop_reason = "interrupted"
+        discovery.duration_seconds = _elapsed_seconds(started)
+        self.save_discovery_summary(discovery)
+
+    def scrape(
+        self,
+        *,
+        should_continue: Callable[[], bool] | None = None,
+    ) -> list[AuctionSubmission]:
+        started = time.monotonic()
+        auctions: list[AuctionSubmission] = []
+        ctx = self._open_crawl_run_context()
+        self._active_client_run_id = ctx.client_run_id
+        scrape_error: ScrapeError | None = None
+        run_aborted = False
 
         self._begin_crawl_run()
         try:
             try:
                 self.discover(
-                    start_page=identity.start_page,
-                    on_page_listings=on_page_listings,
-                    on_page_accepted=on_page_accepted,
+                    start_page=ctx.identity.start_page,
+                    on_page_listings=self._on_page_listings(ctx, auctions),
+                    on_page_accepted=self._on_page_accepted(ctx, should_continue),
                 )
             except ScrapeError as exc:
                 scrape_error = exc
@@ -450,25 +679,12 @@ class BaankNetScraper(BaseScraper):
             run_aborted = True
             raise
         finally:
-            self._finalize_batch_handoff(
-                batch_buffer,
-                batch_sink,
-                handoff=handoff,
+            self._close_crawl_run(
+                ctx,
                 scrape_error=scrape_error,
                 run_aborted=run_aborted,
-                checkpoint_store=checkpoint_store,
-                client_run_id=client_run_id,
+                started=started,
             )
-            if scrape_error is None and not run_aborted:
-                checkpoint_store.finalize(client_run_id)
-                self.last_checkpoint = None
-            if self.last_discovery is not None:
-                if run_aborted:
-                    self.last_discovery.run_state = "aborted"
-                    self.last_discovery.is_complete = False
-                    self.last_discovery.stop_reason = "interrupted"
-                self.last_discovery.duration_seconds = _elapsed_seconds(started)
-                self.save_discovery_summary(self.last_discovery)
 
     def _create_checkpoint_store(self) -> CheckpointStore:
         if self._checkpoint_store_factory is not None:
@@ -488,50 +704,61 @@ class BaankNetScraper(BaseScraper):
             self.checkpoint_dir,
         )
 
-    def _resolve_run_identity(
+    def _load_resume_checkpoint(
+        self,
+        checkpoint_store: CheckpointStore,
+        resume_id: str,
+    ) -> CrawlCheckpoint:
+        """Load and validate a checkpoint, translating every failure to ScrapeError."""
+        try:
+            checkpoint = checkpoint_store.load(resume_id)
+        except CheckpointError as exc:
+            raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
+        if checkpoint is None:
+            raise ScrapeError(
+                f"Cannot resume crawl run: no checkpoint for clientRunId={resume_id!r}"
+            )
+        try:
+            checkpoint.validate_for_resume(
+                expected_source_name=SOURCE_LISTING_PREFIX,
+                expected_scope=self._batch_crawl_scope(),
+                expected_contract_version=CONTRACT_VERSION,
+            )
+        except CheckpointError as exc:
+            raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
+        return checkpoint
+
+    def _resume_run_identity(
+        self,
+        checkpoint_store: CheckpointStore,
+        resume_id: str,
+    ) -> CrawlRunIdentity:
+        checkpoint = self._load_resume_checkpoint(checkpoint_store, resume_id)
+        self.last_checkpoint = checkpoint
+        self.last_crawl_run_id = checkpoint.crawl_run_id
+        self.logger.info(
+            "Resuming BaankNet crawl run %s from page %s (last batch sequence %s)",
+            checkpoint.client_run_id,
+            checkpoint.next_page,
+            checkpoint.last_accepted_batch_sequence,
+        )
+        self._log_crawl_scope()
+        return CrawlRunIdentity(
+            client_run_id=checkpoint.client_run_id,
+            start_page=checkpoint.next_page,
+            starting_batch_sequence=checkpoint.last_accepted_batch_sequence + 1,
+            run_started_at=checkpoint.run_started_at_datetime(),
+        )
+
+    def _new_run_identity(
         self,
         checkpoint_store: CheckpointStore,
     ) -> CrawlRunIdentity:
-        scope = self._batch_crawl_scope()
-        resume_id = self.settings.ingestion_resume_client_run_id
-        if resume_id:
-            try:
-                checkpoint = checkpoint_store.load(resume_id)
-            except CheckpointError as exc:
-                raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
-            if checkpoint is None:
-                raise ScrapeError(
-                    f"Cannot resume crawl run: no checkpoint for clientRunId={resume_id!r}"
-                )
-            try:
-                checkpoint.validate_for_resume(
-                    expected_source_name=SOURCE_LISTING_PREFIX,
-                    expected_scope=scope,
-                    expected_contract_version=CONTRACT_VERSION,
-                )
-            except CheckpointError as exc:
-                raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
-            self.last_checkpoint = checkpoint
-            self.last_crawl_run_id = checkpoint.crawl_run_id
-            self.logger.info(
-                "Resuming BaankNet crawl run %s from page %s (last batch sequence %s)",
-                checkpoint.client_run_id,
-                checkpoint.next_page,
-                checkpoint.last_accepted_batch_sequence,
-            )
-            self._log_crawl_scope()
-            return CrawlRunIdentity(
-                client_run_id=checkpoint.client_run_id,
-                start_page=checkpoint.next_page,
-                starting_batch_sequence=checkpoint.last_accepted_batch_sequence + 1,
-                run_started_at=checkpoint.run_started_at_datetime(),
-            )
-
         client_run_id = str(uuid.uuid4())
         initial = CrawlCheckpoint.new_run(
             client_run_id=client_run_id,
             source_name=SOURCE_LISTING_PREFIX,
-            crawl_scope=scope,
+            crawl_scope=self._batch_crawl_scope(),
             start_page=self.start_page,
             contract_version=CONTRACT_VERSION,
         )
@@ -550,6 +777,15 @@ class BaankNetScraper(BaseScraper):
             starting_batch_sequence=1,
             run_started_at=initial.run_started_at_datetime(),
         )
+
+    def _resolve_run_identity(
+        self,
+        checkpoint_store: CheckpointStore,
+    ) -> CrawlRunIdentity:
+        resume_id = self.settings.ingestion_resume_client_run_id
+        if resume_id:
+            return self._resume_run_identity(checkpoint_store, resume_id)
+        return self._new_run_identity(checkpoint_store)
 
     def _advance_checkpoint_after_page(
         self,
@@ -745,6 +981,47 @@ class BaankNetScraper(BaseScraper):
             logger=self.logger,
         )
 
+    def _drain_trailing_batches(
+        self,
+        batch_buffer: BatchBuffer,
+        batch_sink: BatchSink,
+        *,
+        handoff: PageHandoffCoordinator,
+        checkpoint_store: CheckpointStore | None,
+        client_run_id: str | None,
+    ) -> None:
+        """Submit whatever is still buffered once the page loop has ended."""
+        trailing = batch_buffer.flush()
+        if trailing:
+            handoff.submit_page_batches(
+                batch_sink,
+                trailing,
+                buffer=batch_buffer,
+                page=None,
+                crawl_run_id=self.last_crawl_run_id,
+            )
+        if checkpoint_store is not None and client_run_id is not None:
+            self._sync_checkpoint_batch_sequence(
+                checkpoint_store,
+                client_run_id,
+                batch_buffer,
+            )
+
+    def _resolve_run_outcome(
+        self,
+        *,
+        scrape_error: ScrapeError | None,
+        run_aborted: bool,
+    ) -> tuple[str, str | None]:
+        # A pause still gates run-complete reporting, but it is not an error.
+        if isinstance(scrape_error, CrawlPausedError):
+            return self._batch_run_state(), None
+        if scrape_error is not None:
+            return "failed", str(scrape_error)
+        if run_aborted:
+            return "aborted", None
+        return self._batch_run_state(), None
+
     def _finalize_batch_handoff(
         self,
         batch_buffer: BatchBuffer,
@@ -756,34 +1033,22 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore | None = None,
         client_run_id: str | None = None,
     ) -> None:
+        # A failed handoff means the sink is already unhealthy; do not push more.
         if not isinstance(scrape_error, HandoffError):
-            trailing = batch_buffer.flush()
-            if trailing:
-                handoff.submit_page_batches(
-                    batch_sink,
-                    trailing,
-                    buffer=batch_buffer,
-                    page=None,
-                    crawl_run_id=self.last_crawl_run_id,
-                )
-            if checkpoint_store is not None and client_run_id is not None:
-                self._sync_checkpoint_batch_sequence(
-                    checkpoint_store,
-                    client_run_id,
-                    batch_buffer,
-                )
+            self._drain_trailing_batches(
+                batch_buffer,
+                batch_sink,
+                handoff=handoff,
+                checkpoint_store=checkpoint_store,
+                client_run_id=client_run_id,
+            )
 
-        if scrape_error is not None:
-            run_state = "failed"
-            error = str(scrape_error)
-        elif run_aborted:
-            run_state = "aborted"
-            error = None
-        else:
-            run_state = self._batch_run_state()
-            error = None
-
+        run_state, error = self._resolve_run_outcome(
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+        )
         inventory = self._discovery_inventory()
+        http_sink = isinstance(batch_sink, HttpBatchSink)
 
         self.last_batch_run = batch_buffer.run_summary(
             locally_rejected_count=self.local_skip_count,
@@ -795,7 +1060,7 @@ class BaankNetScraper(BaseScraper):
         if may_report_run_complete(
             scrape_error=scrape_error,
             run_aborted=run_aborted,
-            http_sink=isinstance(batch_sink, HttpBatchSink),
+            http_sink=http_sink,
         ):
             self._report_run_complete(batch_sink, self.last_batch_run, inventory)
         else:
@@ -803,7 +1068,7 @@ class BaankNetScraper(BaseScraper):
                 client_run_id=client_run_id,
                 scrape_error=scrape_error,
                 run_aborted=run_aborted,
-                http_sink=isinstance(batch_sink, HttpBatchSink),
+                http_sink=http_sink,
             )
         batch_sink.write_run_summary(self.last_batch_run)
         self._log_run_outcome_summary(self.last_batch_run, inventory)
@@ -936,7 +1201,8 @@ class BaankNetScraper(BaseScraper):
             return "partial"
         return "complete"
 
-    def _batch_crawl_scope(self) -> dict[str, JsonValue]:
+    def crawl_scope(self) -> dict[str, JsonValue]:
+        """Scope identity used to match checkpoints and batches to this config."""
         scope: dict[str, JsonValue] = {
             "pageSize": self.page_size,
             "startPage": self.start_page,
@@ -947,6 +1213,9 @@ class BaankNetScraper(BaseScraper):
             scope["endPage"] = self.end_page
         scope.update(self._discovery_filters())
         return scope
+
+    def _batch_crawl_scope(self) -> dict[str, JsonValue]:
+        return self.crawl_scope()
 
     def _run_start_scope(self) -> dict[str, JsonValue]:
         scope: dict[str, JsonValue] = {}
@@ -1092,180 +1361,58 @@ class BaankNetScraper(BaseScraper):
         self,
         payload: dict[str, Any],
     ) -> list[BaankNetListingRef]:
-        refs_payload = payload.get("listingRefs")
-        if not isinstance(refs_payload, list):
-            return []
-
-        props_by_id: dict[str, dict[str, JsonValue]] = {}
-        properties = payload.get("properties")
-        if isinstance(properties, list):
-            for item in properties:
-                if isinstance(item, dict) and item.get("propertyDetailId") is not None:
-                    props_by_id[str(item["propertyDetailId"])] = item
-
-        refs: list[BaankNetListingRef] = []
-        for item in refs_payload:
-            if not isinstance(item, dict):
-                continue
-            property_detail_id = item.get("propertyDetailId")
-            discovered_on_page = item.get("discoveredOnPage")
-            if property_detail_id is None or discovered_on_page is None:
-                continue
-            detail_id = str(property_detail_id)
-            refs.append(
-                BaankNetListingRef(
-                    property_detail_id=detail_id,
-                    source_url=str(
-                        item.get("sourceUrl")
-                        or SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id)
-                    ),
-                    discovered_on_page=int(discovered_on_page),
-                    auction_id=optional_id(item.get("auctionId")),
-                    raw_source=dict(props_by_id.get(detail_id, {})),
-                )
-            )
-        return refs
+        return listing_refs_from_payload(payload)
 
     def _load_discovery_state_for_resume(
         self,
         client_run_id: str | None,
     ) -> DiscoveryResumeState | None:
+        """Reload prior output for this run, or None when it cannot be trusted."""
         if client_run_id is None:
             return None
 
         path = Path(self.output_file)
-        if not path.exists():
+        payload, read_warning = read_discovery_payload(path)
+        if read_warning is not None:
+            self.logger.warning("%s", read_warning)
+        if payload is None:
             return None
 
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            self.logger.warning(
-                "Could not read prior discovery output at %s: %s",
-                path,
-                exc,
-            )
+        mismatch = resume_payload_mismatch(
+            payload,
+            client_run_id=client_run_id,
+            current_filters=self._discovery_filters(),
+        )
+        if mismatch is not None:
+            self.logger.warning("%s", mismatch)
             return None
 
-        if not isinstance(payload, dict):
-            return None
-
-        saved_run_id = payload.get("clientRunId")
-        if saved_run_id is not None and saved_run_id != client_run_id:
-            self.logger.warning(
-                "Skipping discovery merge: saved clientRunId %r != resume run %r",
-                saved_run_id,
-                client_run_id,
-            )
-            return None
-
-        saved_filters = payload.get("filters")
-        if isinstance(saved_filters, dict) and saved_filters != self._discovery_filters():
-            self.logger.warning(
-                "Skipping discovery merge: saved crawl filters differ from current scope"
-            )
-            return None
-
-        listing_refs = self._listing_refs_from_discovery_payload(payload)
+        listing_refs = listing_refs_from_payload(payload)
         if not listing_refs:
             return None
-
-        raw_properties = payload.get("properties")
-        if not isinstance(raw_properties, list):
-            raw_properties = [
-                ref.raw_source for ref in listing_refs if ref.raw_source
-            ]
-
-        pages_visited = payload.get("pagesVisited")
-        if not isinstance(pages_visited, int) or pages_visited < 0:
-            pages_visited = len({ref.discovered_on_page for ref in listing_refs})
-
-        start_page = payload.get("startPage")
-        if not isinstance(start_page, int) or start_page <= 0:
-            start_page = self.start_page
-
-        visited_discovery_states = payload.get("visitedDiscoveryStates")
-        if not isinstance(visited_discovery_states, list):
-            visited_discovery_states = sorted(
-                {ref.discovered_on_page for ref in listing_refs}
-            )
-
-        duplicates_skipped = payload.get("duplicatesSkipped")
-        if not isinstance(duplicates_skipped, int):
-            duplicates_skipped = 0
-
-        pagination_loop_detected = payload.get("paginationLoopDetected")
-        if not isinstance(pagination_loop_detected, bool):
-            pagination_loop_detected = False
 
         self.logger.info(
             "Resuming discovery output with %d prior listing refs from %s",
             len(listing_refs),
             path,
         )
-        return DiscoveryResumeState(
-            listing_refs=listing_refs,
-            raw_properties=[item for item in raw_properties if isinstance(item, dict)],
-            pages_visited=pages_visited,
-            start_page=start_page,
-            visited_discovery_states=[
-                int(value)
-                for value in visited_discovery_states
-                if isinstance(value, int)
-            ],
-            duplicates_skipped=duplicates_skipped,
-            pagination_loop_detected=pagination_loop_detected,
+        return build_resume_state(
+            payload,
+            listing_refs,
+            default_start_page=self.start_page,
         )
 
     def save_discovery_summary(self, discovery: DiscoveryRunResult) -> str:
         path = Path(self.output_file)
-        if discovery.run_state == "failed":
-            run_mode = "FAILED"
-        elif discovery.is_complete:
-            run_mode = "COMPLETE"
-        elif discovery.run_state == "aborted":
-            run_mode = "ABORTED"
-        elif discovery.run_state == "running":
-            run_mode = "RUNNING"
-        else:
-            run_mode = "LIMITED"
-        payload = {
-            "source": self.scraper_name,
-            "clientRunId": self._active_client_run_id,
-            "runMode": run_mode,
-            "runState": discovery.run_state,
-            "isComplete": discovery.is_complete,
-            "stopReason": discovery.stop_reason,
-            "durationSeconds": discovery.duration_seconds,
-            "startPage": discovery.start_page,
-            "pageSize": discovery.page_size,
-            "maxPages": discovery.max_pages,
-            "endPage": discovery.end_page,
-            "pagesVisited": discovery.pages_visited,
-            "filters": discovery.filters,
-            "count": len(discovery.listing_refs),
-            "uniqueDiscoveredCount": len(discovery.listing_refs),
-            "error": discovery.error,
-            "duplicatesSkipped": discovery.duplicates_skipped,
-            "visitedDiscoveryStates": discovery.visited_discovery_states,
-            "paginationLoopDetected": discovery.pagination_loop_detected,
-            "mappingErrors": self.mapping_errors,
-            "listingRefs": [
-                {
-                    "propertyDetailId": ref.property_detail_id,
-                    "recordKey": namespaced_source_id(
-                        SOURCE_LISTING_PREFIX,
-                        ref.property_detail_id,
-                    ),
-                    "sourceUrl": ref.source_url,
-                    "discoveredOnPage": ref.discovered_on_page,
-                    "auctionId": ref.auction_id,
-                }
-                for ref in discovery.listing_refs
-            ],
-            "properties": discovery.raw_properties,
-        }
-        atomic_write_json(path, payload)
+        atomic_write_json(
+            path,
+            discovery_summary_payload(
+                discovery,
+                source=self.scraper_name,
+                client_run_id=self._active_client_run_id,
+                mapping_errors=self.mapping_errors,
+            ),
+        )
         self.logger.info(
             "Wrote %d listing refs to %s (runState=%s, isComplete=%s)",
             len(discovery.listing_refs),
@@ -1321,33 +1468,11 @@ class BaankNetScraper(BaseScraper):
                 f"requested page={requested_page}, response currentPage={current_page}"
             )
 
-        listing_refs: list[BaankNetListingRef] = []
-        for item in hits:
-            external_id = item.get("propertyDetailId")
-            if external_id is None:
-                self.logger.warning(
-                    "Skipping BaankNet discovery hit missing propertyDetailId"
-                )
-                continue
-            property_detail_id = str(external_id)
-            listing_refs.append(
-                BaankNetListingRef(
-                    property_detail_id=property_detail_id,
-                    source_url=SOURCE_DETAIL_URL.format(
-                        property_detail_id=property_detail_id
-                    ),
-                    discovered_on_page=requested_page,
-                    auction_id=optional_id(item.get("auctionId")),
-                    raw_source=item,
-                )
-            )
-
-        continuation_exhausted = source_continuation_exhausted(
-            current_page=current_page,
-            total_pages=total_pages,
-            hit_count=len(hits),
-            page_size=self.page_size,
-        )
+        listing_refs = [
+            ref
+            for ref in (self._listing_ref_from_hit(item, requested_page) for item in hits)
+            if ref is not None
+        ]
         return DiscoveryPageResult(
             requested_page=requested_page,
             current_page=current_page,
@@ -1355,156 +1480,66 @@ class BaankNetScraper(BaseScraper):
             total=total,
             hit_count=len(hits),
             listing_refs=listing_refs,
-            continuation_exhausted=continuation_exhausted,
+            continuation_exhausted=source_continuation_exhausted(
+                current_page=current_page,
+                total_pages=total_pages,
+                hit_count=len(hits),
+                page_size=self.page_size,
+            ),
+        )
+
+    def _listing_ref_from_hit(
+        self,
+        item: dict[str, JsonValue],
+        page: int,
+    ) -> BaankNetListingRef | None:
+        external_id = item.get("propertyDetailId")
+        if external_id is None:
+            self.logger.warning(
+                "Skipping BaankNet discovery hit missing propertyDetailId"
+            )
+            return None
+        property_detail_id = str(external_id)
+        return BaankNetListingRef(
+            property_detail_id=property_detail_id,
+            source_url=SOURCE_DETAIL_URL.format(
+                property_detail_id=property_detail_id
+            ),
+            discovered_on_page=page,
+            auction_id=optional_id(item.get("auctionId")),
+            raw_source=item,
         )
 
     def _parse_listing_envelope(
         self,
         body: JsonValue,
     ) -> tuple[list[dict[str, JsonValue]], int, int, int]:
-        if not isinstance(body, dict):
-            raise ScrapeError("BaankNet response must be a JSON object")
-
-        data = body.get("data")
-        if not isinstance(data, dict):
-            raise ScrapeError("BaankNet response missing data object")
-
+        data = require_listing_data(body)
         hits_raw = data.get("data")
         if not isinstance(hits_raw, list):
             raise ScrapeError("BaankNet response did not include a property list")
 
-        current_page = require_positive_int(data.get("currentPage"), "currentPage")
-        total_pages = require_positive_int(data.get("totalPages"), "totalPages")
-        total = require_non_negative_int(data.get("total"), "total")
-
-        properties: list[dict[str, JsonValue]] = []
-        for hit in hits_raw:
-            if not isinstance(hit, dict):
-                continue
-            source = hit.get("_source")
-            properties.append(source if isinstance(source, dict) else hit)
-        return properties, current_page, total_pages, total
+        return (
+            unwrap_hits(hits_raw),
+            require_positive_int(data.get("currentPage"), "currentPage"),
+            require_positive_int(data.get("totalPages"), "totalPages"),
+            require_non_negative_int(data.get("total"), "total"),
+        )
 
     def _extract_properties(self, body: JsonValue) -> list[dict[str, JsonValue]]:
-        if not isinstance(body, dict):
-            raise ScrapeError("BaankNet response must be a JSON object")
-
-        data = body.get("data")
-        hits = data.get("data") if isinstance(data, dict) else data
-        if not isinstance(hits, list):
-            raise ScrapeError("BaankNet response did not include a property list")
-
-        properties: list[dict[str, JsonValue]] = []
-        for hit in hits:
-            if not isinstance(hit, dict):
-                continue
-            source = hit.get("_source")
-            properties.append(source if isinstance(source, dict) else hit)
-        return properties
+        return extract_properties(body)
 
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
         """Map listing `_source` into AuctionSubmission. Detail enrichment is separate."""
-        external_id = item.get("propertyDetailId")
-        if external_id is None:
-            self._record_mapping_error(
-                property_detail_id=None,
-                reason="missing propertyDetailId",
-                fields=["propertyDetailId"],
-            )
-            return None
-
-        property_detail_id = str(external_id)
-        bank_name = normalize_name(non_empty_str(item.get("bankName")))
-        city = normalize_name(non_empty_str(item.get("cityName")))
-        state = normalize_name(non_empty_str(item.get("stateName")))
-        line1 = normalize_name(address_line1(item))
-
-        missing = [
-            name
-            for name, value in (
-                ("bankName", bank_name),
-                ("cityName", city),
-                ("stateName", state),
-                ("address line1", line1),
-            )
-            if value is None
-        ]
-        if missing:
-            self._record_mapping_error(
-                property_detail_id=property_detail_id,
-                reason="missing required fields",
-                fields=missing,
-            )
-            if not self.source_config.submit_incomplete_records:
-                return None
-
-        area_value, area_unit = map_area(item)
-        possession = normalize_name(non_empty_str(item.get("propertyPossessionType")))
-        images = map_images(item, property_detail_id)
-
-        listing_reserve_price = reserve_price(item)
-        auction_start = parse_datetime(item.get("auctionStartTime"))
-        auction_end = parse_datetime(item.get("auctionEndTime"))
-        emd_deadline = parse_datetime(item.get("emdEndTime"))
-        inspection_at = parse_datetime(item.get("inspectionStart"))
-
-        if item.get("isAuctionAvailable") is True and item.get("auctionId") is None:
-            self.logger.warning(
-                "BaankNet property %s has isAuctionAvailable=true but no auctionId",
-                property_detail_id,
-            )
-        if item.get("auctionId") is not None and item.get("isAuctionAvailable") is False:
-            self.logger.warning(
-                "BaankNet property %s has auctionId while isAuctionAvailable=false",
-                property_detail_id,
-            )
-
-        return AuctionSubmission(
-            source_name="BAANKNET",
-            external_id=property_detail_id,
-            external_property_id=non_empty_str(item.get("propertyUniqueId")),
-            bank_name=bank_name,
-            bank_branch=normalize_name(non_empty_str(item.get("departmentName"))),
-            property=PropertySubmission(
-                property_type=map_property_type(item),
-                address=Address(
-                    line1=line1,
-                    city=city,
-                    state=state,
-                    postal_code=(
-                        str(item["pincode"]) if item.get("pincode") is not None else None
-                    ),
-                ),
-                title=non_empty_str(item.get("propertyHeading")),
-                description=non_empty_str(item.get("propertyTitle")),
-                occupancy_status=possession,
-                area_value=area_value,
-                area_unit=area_unit,
-                images=images,
-            ),
-            reserve_price=listing_reserve_price,
-            emd_amount=None,  # not present on listing `_source`
-            source_auction_id=optional_id(item.get("auctionId")),
-            source_auction_status=(
-                str(item["auctionStatus"])
-                if item.get("auctionStatus") is not None
-                else None
-            ),
-            is_auction_available=(
-                bool(item["isAuctionAvailable"])
-                if item.get("isAuctionAvailable") is not None
-                else None
-            ),
-            currency="INR",
-            source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
-            auction_start_at=auction_start,
-            auction_end_at=auction_end,
-            emd_deadline_at=emd_deadline,
-            inspection_at=inspection_at,
-            possession_status=possession,
-            contact_name=normalize_name(non_empty_str(item.get("inspectionName"))),
-            contact_phone=non_empty_str(item.get("inspectionMobileNo")),
+        outcome = map_listing_item(
+            item,
+            allow_incomplete=self.source_config.submit_incomplete_records,
         )
+        if outcome.issue is not None:
+            self._record_mapping_error(outcome.issue)
+        for warning in outcome.warnings:
+            self.logger.warning("%s", warning)
+        return outcome.auction
 
     def _enrich_from_detail(
         self,
@@ -1522,30 +1557,24 @@ class BaankNetScraper(BaseScraper):
         detail = self._fetch_detail(property_detail_id)
         if detail is None:
             return auction
+        return apply_detail_enrichment(auction, detail)
 
-        if auction.bank_branch is None:
-            auction.bank_branch = normalize_name(non_empty_str(detail.get("branch")))
-
-        if auction.external_property_id is None:
-            auction.external_property_id = non_empty_str(detail.get("bankPropertyId"))
-
-        if auction.property.description is None:
-            auction.property.description = non_empty_str(detail.get("propertyAddress"))
-
-        return auction
+    def _detail_headers(self, property_detail_id: str) -> dict[str, str]:
+        return {
+            "Accept": "application/json",
+            "Origin": SITE_ORIGIN,
+            "Referer": SOURCE_DETAIL_URL.format(
+                property_detail_id=property_detail_id
+            ),
+        }
 
     def _fetch_detail(self, property_detail_id: str) -> dict[str, JsonValue] | None:
-        path = DETAIL_PATH.format(property_detail_id=property_detail_id)
-        referer = SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id)
+        """Best-effort detail lookup; every failure degrades to None, never raises."""
         try:
             response = self.fetch(
-                path,
+                DETAIL_PATH.format(property_detail_id=property_detail_id),
                 method="GET",
-                headers={
-                    "Accept": "application/json",
-                    "Origin": SITE_ORIGIN,
-                    "Referer": referer,
-                },
+                headers=self._detail_headers(property_detail_id),
             )
         except ScrapeError as exc:
             self.logger.warning(
@@ -1556,13 +1585,7 @@ class BaankNetScraper(BaseScraper):
             return None
 
         body = response.body
-        if not isinstance(body, dict):
-            self.logger.warning(
-                "Optional BaankNet detail for %s returned non-object body",
-                property_detail_id,
-            )
-            return None
-        data = body.get("data")
+        data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, dict):
             self.logger.warning(
                 "Optional BaankNet detail for %s missing data object",
@@ -1571,25 +1594,28 @@ class BaankNetScraper(BaseScraper):
             return None
         return data
 
-    def _record_mapping_error(
-        self,
-        *,
-        property_detail_id: str | None,
-        reason: str,
-        fields: list[str],
-    ) -> None:
+    def _record_mapping_error(self, issue: MappingIssue) -> None:
         entry: dict[str, JsonValue] = {
-            "propertyDetailId": property_detail_id,
-            "reason": reason,
-            "fields": fields,
+            "propertyDetailId": issue.property_detail_id,
+            "reason": issue.reason,
+            "fields": issue.fields,
         }
         self.mapping_errors.append(entry)
-        detail_id = property_detail_id or "unknown"
-        if self.source_config.submit_incomplete_records and property_detail_id is not None:
-            message = "Incomplete BaankNet property %s: %s (%s); submitting for API validation"
-        else:
-            message = "Skipping BaankNet property %s: %s (%s)"
-        self.logger.warning(message, detail_id, reason, ", ".join(fields))
+        submitted = (
+            self.source_config.submit_incomplete_records
+            and issue.property_detail_id is not None
+        )
+        message = (
+            "Incomplete BaankNet property %s: %s (%s); submitting for API validation"
+            if submitted
+            else "Skipping BaankNet property %s: %s (%s)"
+        )
+        self.logger.warning(
+            message,
+            issue.property_detail_id or "unknown",
+            issue.reason,
+            ", ".join(issue.fields),
+        )
 
 
 def _elapsed_seconds(started: float) -> float:

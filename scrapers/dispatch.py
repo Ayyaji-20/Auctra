@@ -16,11 +16,7 @@ def available_sources() -> list[str]:
     return sorted(SOURCES)
 
 
-def dispatch(
-    source_name: str,
-    *,
-    resume_client_run_id: str | None = None,
-) -> None:
+def dispatch(source_name: str, *, argv: list[str] | None = None) -> None:
     module_path = SOURCES.get(_normalize(source_name))
     if module_path is None:
         known = ", ".join(available_sources())
@@ -31,8 +27,8 @@ def dispatch(
     if main is None:
         raise SystemExit(f"Source module {module_path!r} has no main()")
 
-    if resume_client_run_id is not None:
-        main(resume_client_run_id=resume_client_run_id)
+    if argv is not None:
+        main(argv)
     else:
         main()
 
@@ -40,18 +36,18 @@ def dispatch(
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] in ("-h", "--help"):
-        print("Usage: py run.py <source> [clientRunId]")
+        print("Usage: py run.py <source> [options]")
         print("Sources:", ", ".join(available_sources()))
         print()
-        print("  clientRunId  Optional. Resume a partial crawl for that run.")
+        print("  py run.py baanknet run              Scheduled run-to-completion")
+        print("  py run.py baanknet daemon           Long-running daemon (HTTP sink)")
+        print("  py run.py baanknet --once           Same as run (backward compatible)")
+        print("  py run.py baanknet run --resume ID  Resume one-shot crawl")
         raise SystemExit(0 if args else 2)
 
     source = args[0]
-    resume_client_run_id = args[1] if len(args) > 1 else None
-    if len(args) > 2:
-        raise SystemExit("Too many arguments. Usage: py run.py <source> [clientRunId]")
-
-    dispatch(source, resume_client_run_id=resume_client_run_id)
+    source_argv = args[1:]
+    dispatch(source, argv=source_argv)
 
 
 if __name__ == "__main__":

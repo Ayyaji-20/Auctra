@@ -132,7 +132,7 @@ def test_discover_walks_pages_until_source_termination(
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(page_size=2, max_pages=1)
+    source_config = make_source_config(page_size=2, max_pages=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
@@ -154,7 +154,7 @@ def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(start_page=1, page_size=2, end_page=1)
+    source_config = make_source_config(start_page=1, page_size=2, end_page=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
     mock_urlopen.side_effect = [
@@ -176,7 +176,7 @@ def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_end_page_spanning_multiple_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(start_page=1, page_size=2, end_page=2)
+    source_config = make_source_config(start_page=1, page_size=2, end_page=2)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
     mock_urlopen.side_effect = [
@@ -236,7 +236,7 @@ def test_scrape_writes_discovery_summary(
 
 def test_parse_response_empty_hits_is_not_error(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = BaankNetConfig(
+    source_config = make_source_config(
         page_size=2,
         start_page=3,
         max_pages=None,
@@ -264,7 +264,7 @@ def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
         http_retries=0,
         _env_file=None,
     )
-    source_config = BaankNetConfig(
+    source_config = make_source_config(
         page_size=2,
         max_pages=None,
     )

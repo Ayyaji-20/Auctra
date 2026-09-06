@@ -30,14 +30,23 @@ def make_settings(**overrides: object) -> Settings:
     return Settings(scraper_request_delay_seconds=0.01, _env_file=None, **overrides)
 
 
+# Production pacing is ~60s per request; tests must never wait for it. Any
+# test asserting the real defaults should build BaankNetConfig() directly.
+FAST_PACING: dict[str, object] = {
+    "request_delay_seconds": 0.01,
+    "jitter_min_seconds": 0.0,
+    "jitter_max_seconds": 0.0,
+}
+
+
 def make_source_config(**overrides: object) -> BaankNetConfig:
-    """Build config from config.py defaults; pass overrides only when a test needs them."""
-    return BaankNetConfig(**overrides)
+    """Config.py defaults with request pacing collapsed so tests do not sleep."""
+    return BaankNetConfig(**{**FAST_PACING, **overrides})
 
 
 def make_filtered_source_config(**overrides: object) -> BaankNetConfig:
     """Scoped config for tests that assert city/bank filter behavior."""
-    return BaankNetConfig(
+    return make_source_config(
         city_id=3974,
         city_name="Bengaluru",
         bank_id=11,

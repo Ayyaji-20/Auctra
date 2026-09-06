@@ -11,7 +11,11 @@ from typing import Any
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from ingestion.v1.envelope import build_fail_request
 from scrapers.handoff.failure import HandoffError, HandoffFailure
-from scrapers.handoff.policy import HandoffAction, classify_handoff_error
+from scrapers.handoff.policy import (
+    HandoffAction,
+    HandoffDecision,
+    classify_handoff_error,
+)
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from utils.logger import get_logger, redact_secrets
@@ -80,58 +84,101 @@ class PageHandoffCoordinator:
                 sink.accept_batch(batch, meta=meta)
             except Exception as exc:
                 decision = classify_handoff_error(exc)
-                request_id = getattr(exc, "request_id", None)
-                last_failure = HandoffFailure(
-                    client_run_id=meta.client_run_id,
-                    batch_id=meta.batch_id,
-                    sequence=meta.sequence,
+                last_failure = self._describe_failure(
+                    decision,
+                    exc,
+                    meta,
                     page=page,
                     attempt=attempt,
-                    max_attempts=self._config.max_attempts,
-                    error_code=decision.error_code,
-                    message=decision.message,
-                    retryable=decision.retryable,
                     crawl_run_id=crawl_run_id,
-                    request_id=request_id if isinstance(request_id, str) else None,
                 )
-
-                if decision.action is HandoffAction.FAIL or attempt == self._config.max_attempts:
-                    self._logger.error(
-                        "Batch handoff failed permanently: %s",
-                        last_failure.log_fields(),
-                    )
-                    if (
-                        decision.action is HandoffAction.FAIL
-                        and isinstance(sink, HttpBatchSink)
-                    ):
-                        self._report_terminal_failure(sink, last_failure)
-                    raise HandoffError(last_failure) from exc
-
-                delay = self._backoff_delay(attempt)
-                self._logger.warning(
-                    "Batch handoff retry scheduled in %.1fs for batchId=%s seq=%d "
-                    "attempt=%d/%d error=%s",
-                    delay,
-                    meta.batch_id,
-                    meta.sequence,
-                    attempt,
-                    self._config.max_attempts,
-                    redact_secrets(decision.message),
-                )
-                self._sleep(delay)
+                if self._is_terminal(decision, attempt):
+                    self._fail_handoff(sink, decision, last_failure, cause=exc)
+                self._wait_before_retry(decision, meta, attempt=attempt)
                 continue
 
-            self._logger.info(
-                "Batch durably accepted batchId=%s seq=%d records=%d page=%s",
-                meta.batch_id,
-                meta.sequence,
-                meta.record_count,
-                page,
-            )
+            self._log_accepted(meta, page=page)
             return
 
         if last_failure is not None:
             raise HandoffError(last_failure)
+
+    def _is_terminal(self, decision: HandoffDecision, attempt: int) -> bool:
+        return (
+            decision.action is HandoffAction.FAIL
+            or attempt == self._config.max_attempts
+        )
+
+    def _describe_failure(
+        self,
+        decision: HandoffDecision,
+        exc: Exception,
+        meta: BatchMeta,
+        *,
+        page: int | None,
+        attempt: int,
+        crawl_run_id: str | None,
+    ) -> HandoffFailure:
+        request_id = getattr(exc, "request_id", None)
+        return HandoffFailure(
+            client_run_id=meta.client_run_id,
+            batch_id=meta.batch_id,
+            sequence=meta.sequence,
+            page=page,
+            attempt=attempt,
+            max_attempts=self._config.max_attempts,
+            error_code=decision.error_code,
+            message=decision.message,
+            retryable=decision.retryable,
+            crawl_run_id=crawl_run_id,
+            request_id=request_id if isinstance(request_id, str) else None,
+        )
+
+    def _fail_handoff(
+        self,
+        sink: BatchSink,
+        decision: HandoffDecision,
+        failure: HandoffFailure,
+        *,
+        cause: Exception,
+    ) -> None:
+        """Always raises. Reports the terminal failure upstream when possible."""
+        self._logger.error(
+            "Batch handoff failed permanently: %s",
+            failure.log_fields(),
+        )
+        if decision.action is HandoffAction.FAIL and isinstance(sink, HttpBatchSink):
+            self._report_terminal_failure(sink, failure)
+        raise HandoffError(failure) from cause
+
+    def _wait_before_retry(
+        self,
+        decision: HandoffDecision,
+        meta: BatchMeta,
+        *,
+        attempt: int,
+    ) -> None:
+        delay = self._backoff_delay(attempt)
+        self._logger.warning(
+            "Batch handoff retry scheduled in %.1fs for batchId=%s seq=%d "
+            "attempt=%d/%d error=%s",
+            delay,
+            meta.batch_id,
+            meta.sequence,
+            attempt,
+            self._config.max_attempts,
+            redact_secrets(decision.message),
+        )
+        self._sleep(delay)
+
+    def _log_accepted(self, meta: BatchMeta, *, page: int | None) -> None:
+        self._logger.info(
+            "Batch durably accepted batchId=%s seq=%d records=%d page=%s",
+            meta.batch_id,
+            meta.sequence,
+            meta.record_count,
+            page,
+        )
 
     def _backoff_delay(self, attempt: int) -> float:
         exponential = self._config.base_delay_seconds * (2 ** (attempt - 1))
