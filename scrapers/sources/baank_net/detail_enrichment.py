@@ -10,6 +10,7 @@ from scrapers.sources.baank_net.mapping import (
 )
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net.parsing import require_detail_data
+from utils.asset_mime import filename_from_url, infer_document_mime, infer_photo_mime
 from utils.json_types import JsonValue
 
 
@@ -45,11 +46,26 @@ def enrich_from_property_detail_api(
         ) or non_empty_str(property_detail.get("bankPropertyId"))
     if auction.indicative_market_value is None:
         auction.indicative_market_value = as_float(property_detail.get("npaAmount"))
-    auction.documents = map_property_documents(
-        property_detail.get("propertyDocuments"),
-        property_detail_id=property_detail_id,
+    auction.documents = _merge_property_assets(
+        map_property_documents(
+            property_detail.get("propertyDocuments"),
+            property_detail_id=property_detail_id,
+        ),
+        map_property_photos(
+            property_detail.get("propertyPhotos"),
+            property_detail_id=property_detail_id,
+        ),
     )
     return auction
+
+
+def _merge_property_assets(
+    documents: list[DocumentRef],
+    photos: list[DocumentRef],
+) -> list[DocumentRef]:
+    merged = documents + photos
+    merged.sort(key=lambda doc: doc.source_document_id or doc.source_url)
+    return merged
 
 
 def map_property_documents(
@@ -77,15 +93,64 @@ def map_property_documents(
             or non_empty_str(item.get("id"))
             or f"{property_detail_id}:doc:{index + 1}"
         )
+        original_filename = (
+            non_empty_str(item.get("actualFileName"))
+            or non_empty_str(item.get("fileName"))
+            or non_empty_str(item.get("originalFilename"))
+            or non_empty_str(item.get("revisedFileName"))
+            or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
+        )
+        mime_type = non_empty_str(item.get("mimeType")) or infer_document_mime(
+            original_filename
+        )
         documents.append(
             DocumentRef(
                 document_type=document_type,
                 source_url=url,
                 source_document_id=stable_id,
-                original_filename=non_empty_str(item.get("fileName"))
-                or non_empty_str(item.get("originalFilename")),
-                mime_type=non_empty_str(item.get("mimeType")),
+                original_filename=original_filename,
+                mime_type=mime_type,
             )
         )
     documents.sort(key=lambda doc: doc.source_document_id or doc.source_url)
     return documents
+
+
+def map_property_photos(
+    raw_photos: JsonValue,
+    *,
+    property_detail_id: str,
+) -> list[DocumentRef]:
+    if not isinstance(raw_photos, list):
+        return []
+
+    photos: list[DocumentRef] = []
+    for index, item in enumerate(raw_photos):
+        if not isinstance(item, dict):
+            continue
+        url = non_empty_str(item.get("fileUrl")) or non_empty_str(item.get("url"))
+        if url is None:
+            continue
+        stable_id = (
+            non_empty_str(item.get("fileId"))
+            or non_empty_str(item.get("id"))
+            or f"{property_detail_id}:photo:{index + 1}"
+        )
+        original_filename = (
+            non_empty_str(item.get("revisedFileName"))
+            or non_empty_str(item.get("fileName"))
+            or filename_from_url(url, fallback=f"photo-{index + 1}.jpg")
+        )
+        mime_type = non_empty_str(item.get("mimeType")) or infer_photo_mime(
+            original_filename
+        )
+        photos.append(
+            DocumentRef(
+                document_type="PHOTO",
+                source_url=url,
+                source_document_id=stable_id,
+                original_filename=original_filename,
+                mime_type=mime_type,
+            )
+        )
+    return photos

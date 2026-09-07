@@ -74,6 +74,10 @@ class HttpBatchSink:
         return self._run_start.crawl_run_id
 
     @property
+    def ingestion_service(self) -> IngestionService:
+        return self._service
+
+    @property
     def client_run_id(self) -> str:
         return self._client_run_id
 

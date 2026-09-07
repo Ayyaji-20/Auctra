@@ -4,6 +4,10 @@ import logging
 from typing import Any
 
 from ingestion.v1.validation import (
+    validate_asset_complete_request,
+    validate_asset_complete_response,
+    validate_asset_upload_url_request,
+    validate_asset_upload_url_response,
     validate_batch_request,
     validate_batch_response,
     validate_complete_request,
@@ -15,6 +19,8 @@ from services.auctra_api.config import ApiClientConfig
 from services.auctra_api.errors import ApiContractError
 from services.auctra_api.models import (
     ApiResponse,
+    AssetCompleteResult,
+    AssetUploadUrlResult,
     BatchAcceptResult,
     CrawlRunStatus,
     RunStartResult,
@@ -120,6 +126,46 @@ class IngestionService:
             context="ingestion run fail",
         )
         return CrawlRunStatus.from_response(response)
+
+    def mint_asset_upload_url(
+        self,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> AssetUploadUrlResult:
+        validate_asset_upload_url_request(request)
+        response = self._transport.post(
+            f"{INGESTION_PREFIX}/assets/uploadUrl",
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion asset uploadUrl",
+        )
+        _validate_response(
+            validate_asset_upload_url_response,
+            response,
+            label="asset uploadUrl response",
+        )
+        return AssetUploadUrlResult.from_response(response)
+
+    def complete_asset_upload(
+        self,
+        request: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> AssetCompleteResult:
+        validate_asset_complete_request(request)
+        response = self._transport.post(
+            f"{INGESTION_PREFIX}/assets/complete",
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion asset complete",
+        )
+        _validate_response(
+            validate_asset_complete_response,
+            response,
+            label="asset complete response",
+        )
+        return AssetCompleteResult.from_response(response)
 
     @staticmethod
     def _run_path(crawl_run_id: str, action: str | None = None) -> str:

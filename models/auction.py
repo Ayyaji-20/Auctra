@@ -39,14 +39,31 @@ class ImageRef:
 
 
 @dataclass
+class StoredAssetRef:
+    """Completed ingestion asset stored in S3 (mint → PUT → complete)."""
+
+    storage_bucket: str
+    storage_key: str
+    checksum_sha256: str
+    byte_size: int
+    mime_type: str
+    original_filename: str
+
+
+@dataclass
 class DocumentRef:
-    """Source document metadata (URL today; S3 keys later)."""
+    """Source document with optional completed S3 storage metadata."""
 
     document_type: str
     source_url: str
     source_document_id: str | None = None
     original_filename: str | None = None
     mime_type: str | None = None
+    storage: StoredAssetRef | None = None
+
+    @property
+    def is_uploaded(self) -> bool:
+        return self.storage is not None
 
 
 @dataclass
@@ -93,6 +110,7 @@ class AuctionSubmission:
     key_risks: str | None = None
     due_diligence_summary: str | None = None
     documents: list[DocumentRef] = field(default_factory=list)
+    source_snapshot: StoredAssetRef | None = None
 
     def image_document_ids(self) -> list[str]:
         """Stable BAANKNET image ids for listing-hash input (sorted)."""

@@ -59,3 +59,23 @@ def validate_run_start_response(data: dict[str, Any]) -> None:
 
 def validate_batch_response(data: dict[str, Any]) -> None:
     _validate(data, "batch.response.json", label="batch.response")
+
+
+def validate_asset_upload_url_request(payload: dict[str, Any]) -> None:
+    _validate(payload, "asset-upload-url.request.json", label="asset-upload-url.request")
+
+
+def validate_asset_upload_url_response(data: dict[str, Any]) -> None:
+    _validate(
+        data,
+        "asset-upload-url.response.json",
+        label="asset-upload-url.response",
+    )
+
+
+def validate_asset_complete_request(payload: dict[str, Any]) -> None:
+    _validate(payload, "asset-complete.request.json", label="asset-complete.request")
+
+
+def validate_asset_complete_response(data: dict[str, Any]) -> None:
+    _validate(data, "asset-complete.response.json", label="asset-complete.response")

@@ -24,11 +24,16 @@ auctra-scrapers/
 ├── services/               # Outbound API clients
 │   └── auctra_api/         # Auctra API: auth, transport, ingestion service
 ├── utils/                  # HTTP client, rate limiter, logging, JSON types
-├── ingestion/v1/           # Wire serializer for API ingestion contract (#12)
+│   └── asset_mime.py       # MIME/filename inference for documents and photos
+├── ingestion/
+│   ├── assets/             # Presigned S3 upload orchestration (mint → PUT → complete)
+│   └── v1/                 # Wire serializer for API ingestion contract (#12)
 ├── contracts/ingestion/v1/ # Pinned manifest checksum (#12)
 ├── tests/                  # pytest suite (mirrors the package layout)
 │   ├── fixtures/baanknet/  # Redacted BAANKNET listing fixtures (issue #4)
-│   ├── ingestion/v1/       # Offline wire contract tests (#12)
+│   ├── ingestion/
+│   │   ├── assets/         # Asset upload orchestration tests
+│   │   └── v1/             # Offline wire contract tests (#12)
 │   └── scrapers/sources/baank_net/  # BaankNet tests + shared test helpers
 ├── docs/                   # Repository documentation (source contracts, runbooks)
 ├── .env.example            # Template for environment variables
@@ -49,12 +54,14 @@ auctra-scrapers/
 | `scrapers/sources/baank_net/record_mapper.py` | Pure listing → `AuctionSubmission` mapping (no HTTP, no logging) |
 | `scrapers/sources/baank_net/discovery_state.py` | Discovery summary serialization and resume parsing |
 | `utils/http_client.py` | Retries, backoff, JSON and text/HTML responses |
+| `utils/asset_mime.py` | MIME type and filename inference for scraped assets |
 | `utils/datetime_utils.py` | Single place for ISO-8601 parsing and UTC normalization |
 | `tests/conftest.py` | Shared pytest fixtures (e.g. test `Settings`) |
 | `tests/fixtures/baanknet/` | Redacted BAANKNET parser fixtures; see [tests/fixtures/baanknet/README.md](tests/fixtures/baanknet/README.md) |
 | `docs/` | Source + ingestion contracts (see [docs/README.md](docs/README.md)) |
 | `docs/INGESTION_CONTRACT_V1.md` | Scraper↔API ingestion v1 freeze (issue #12) |
-| `ingestion/v1/` | Python → camelCase wire serializer |
+| `ingestion/assets/` | Presigned S3 upload flow for documents, photos, and source snapshots |
+| `ingestion/v1/` | Python → camelCase wire serializer and contract validation |
 | `contracts/ingestion/v1/manifest.pin.json` | Pinned API manifest checksum |
 
 ## Getting started

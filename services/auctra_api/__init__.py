@@ -14,6 +14,8 @@ from services.auctra_api.ingestion import INGESTION_PREFIX, IngestionService
 from services.auctra_api.models import (
     ApiLimits,
     ApiResponse,
+    AssetCompleteResult,
+    AssetUploadUrlResult,
     BatchAcceptResult,
     CrawlRunStatus,
     RecordResult,
@@ -33,6 +35,8 @@ __all__ = [
     "ApiTransport",
     "ApiTransportError",
     "AuctraApiError",
+    "AssetCompleteResult",
+    "AssetUploadUrlResult",
     "BatchAcceptResult",
     "CrawlRunStatus",
     "IngestionService",

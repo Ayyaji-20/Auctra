@@ -121,6 +121,34 @@ def _complete_envelope(*, is_complete: bool = False) -> bytes:
     )
 
 
+def _asset_upload_url_envelope() -> bytes:
+    return success_envelope(
+        {
+            "assetId": "00000000-0000-4000-8000-000000000011",
+            "storageBucket": "auctra-ingestion",
+            "storageKey": "ingestion/baanknet/test/asset.bin",
+            "uploadUrl": "http://localhost:9000/auctra-ingestion/test/asset.bin",
+            "uploadMethod": "PUT",
+            "uploadHeaders": {"Content-Type": "application/octet-stream"},
+            "expiresAt": "2026-08-15T08:45:00Z",
+        }
+    )
+
+
+def _asset_complete_envelope() -> bytes:
+    return success_envelope(
+        {
+            "assetId": "00000000-0000-4000-8000-000000000011",
+            "storageBucket": "auctra-ingestion",
+            "storageKey": "ingestion/baanknet/test/asset.bin",
+            "status": "COMPLETED",
+            "byteSize": 4,
+            "checksumSha256": "b" * 64,
+            "completedAt": "2026-08-15T08:31:00Z",
+        }
+    )
+
+
 def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
     scraper = _make_http_scraper(tmp_path)
     scraper.output_file = str(tmp_path / "discovery.json")
@@ -134,25 +162,48 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
         url = request.full_url
         calls.append(f"{request.method} {url}")
         # Listing goes to baanknet.com; ingestion calls go to the API base url.
-        if "baanknet.com" in url:
+        if "baanknet.com" in url or "cdn." in url:
+            if request.method == "PUT":
+                return json_response(200, b"")
             return json_response(200, page1)
         if url.endswith("/runs"):
             return json_response(201, _run_start_envelope(request))
+        if url.endswith("/assets/uploadUrl"):
+            return json_response(201, _asset_upload_url_envelope())
+        if url.endswith("/assets/complete"):
+            return json_response(200, _asset_complete_envelope())
         if url.endswith("/batches"):
             return json_response(201, _batch_envelope(next(sequence)))
         if url.endswith("/complete"):
             return json_response(200, _complete_envelope(is_complete=False))
+        if url.startswith("http://localhost:9000/"):
+            return json_response(200, b"")
         raise AssertionError(f"unexpected request url: {url}")
 
-    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
+    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect), patch(
+        "utils.binary_http.urlopen",
+        side_effect=urlopen_side_effect,
+    ):
         scraper.run()
 
     ingestion_calls = [call for call in calls if BASE_URL in call]
     assert ingestion_calls[0] == f"POST {BASE_URL}/api/v1/ingestion/runs"
-    assert ingestion_calls[1:3] == [
+    assert (
+        ingestion_calls.count(
+            f"POST {BASE_URL}/api/v1/ingestion/assets/uploadUrl"
+        )
+        == 2
+    )
+    assert (
+        ingestion_calls.count(
+            f"POST {BASE_URL}/api/v1/ingestion/assets/complete"
+        )
+        == 2
+    )
+    assert ingestion_calls.count(
         f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/batches"
-    ] * 2
-    assert ingestion_calls[3] == (
+    ) == 2
+    assert ingestion_calls[-1] == (
         f"POST {BASE_URL}/api/v1/ingestion/runs/{CRAWL_RUN_ID}/complete"
     )
     assert scraper.last_crawl_run_id == CRAWL_RUN_ID

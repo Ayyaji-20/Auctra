@@ -140,6 +140,14 @@ def test_crawl_failure_backs_off_and_keeps_looping():
     assert clock.elapsed >= ctx.polling_interval_seconds
 
 
+def test_crawl_success_backs_off_before_next_config_poll():
+    clock = FakeClock()
+    ctx = _context(MagicMock(), clock=clock)
+
+    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime())
+    assert clock.elapsed >= ctx.polling_interval_seconds
+
+
 def test_keyboard_interrupt_requests_shutdown():
     ctx = _context(MagicMock(side_effect=KeyboardInterrupt()))
 

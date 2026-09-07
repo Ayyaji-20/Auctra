@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from models.auction import Address, AuctionSubmission, DocumentRef
+from models.auction import Address, AuctionSubmission, DocumentRef, StoredAssetRef
 
 from ingestion.v1.constants import (
     INTERNAL_TO_WIRE_AREA_UNIT,
@@ -115,17 +115,34 @@ def _wire_auction_block(
     return block
 
 
+def _wire_stored_asset(storage: StoredAssetRef) -> dict[str, Any]:
+    return {
+        "originalFilename": storage.original_filename,
+        "mimeType": storage.mime_type,
+        "checksumSha256": storage.checksum_sha256,
+        "storageBucket": storage.storage_bucket,
+        "storageKey": storage.storage_key,
+        "byteSize": storage.byte_size,
+    }
+
+
 def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
     wire: list[dict[str, Any]] = []
     for document in documents:
-        entry: dict[str, Any] = {
-            "documentType": document.document_type,
-            "sourceUrl": document.source_url,
-        }
-        if document.original_filename:
-            entry["originalFilename"] = document.original_filename
-        if document.mime_type:
-            entry["mimeType"] = document.mime_type
+        if document.storage is not None:
+            entry: dict[str, Any] = {
+                "documentType": document.document_type,
+                **_wire_stored_asset(document.storage),
+            }
+        else:
+            entry = {
+                "documentType": document.document_type,
+                "sourceUrl": document.source_url,
+            }
+            if document.original_filename:
+                entry["originalFilename"] = document.original_filename
+            if document.mime_type:
+                entry["mimeType"] = document.mime_type
         wire.append(entry)
     return wire
 
@@ -143,7 +160,7 @@ def serialize_record(
     prop = auction.property
     identity = resolve_listing_identity(auction)
 
-    return {
+    record: dict[str, Any] = {
         "recordKey": identity.record_key,
         "sourceRecordId": identity.source_record_id,
         "sourcePropertyId": auction.external_property_id,
@@ -173,6 +190,9 @@ def serialize_record(
         ),
         "documents": _wire_documents(auction.documents),
     }
+    if auction.source_snapshot is not None:
+        record["sourceSnapshot"] = _wire_stored_asset(auction.source_snapshot)
+    return record
 
 
 def assert_camel_case_keys(value: Any, *, path: str = "") -> None:

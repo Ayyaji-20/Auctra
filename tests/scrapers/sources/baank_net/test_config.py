@@ -7,14 +7,14 @@ from scrapers.sources.baank_net import BaankNetConfig
 
 def test_baank_net_defaults():
     config = BaankNetConfig()
-    assert config.city_id is None
-    assert config.city_name is None
-    assert config.bank_id is None
-    assert config.bank_name is None
+    assert config.city_id == 3974
+    assert config.city_name == "Bengaluru"
+    assert config.bank_id == 11
+    assert config.bank_name == "Union Bank of India"
     assert config.start_page == 1
-    assert config.page_size == 25
+    assert config.page_size == 1
     assert config.end_page is None
-    assert config.max_pages is None
+    assert config.max_pages == 1
     assert config.submit_incomplete_records is True
     assert config.listing_request_delay_seconds == 60.0
     assert config.detail_request_delay_seconds == 12.0
@@ -62,7 +62,7 @@ def test_baank_net_settings_from_constructor_overrides():
 
 
 def test_effective_end_page_from_end_page():
-    config = BaankNetConfig(start_page=5, end_page=10)
+    config = BaankNetConfig(start_page=5, end_page=10, max_pages=None)
     assert config.effective_end_page() == 10
     assert config.is_page_bounded() is True
 
@@ -73,7 +73,7 @@ def test_effective_end_page_from_max_pages():
 
 
 def test_unbounded_crawl_has_no_effective_end_page():
-    config = BaankNetConfig()
+    config = BaankNetConfig(max_pages=None)
     assert config.effective_end_page() is None
     assert config.is_page_bounded() is False
 

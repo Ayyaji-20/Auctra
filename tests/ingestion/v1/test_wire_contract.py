@@ -8,6 +8,7 @@ from ingestion.v1.envelope import (
     build_run_start_request,
 )
 from ingestion.v1.serializer import assert_camel_case_keys, serialize_record
+from models.auction import DocumentRef, StoredAssetRef
 from scrapers.sources.baank_net import BaankNetScraper
 from tests.ingestion.v1.conftest import validate_against_schema
 
@@ -86,6 +87,61 @@ def test_lenient_serialize_omits_missing_line1():
 
     assert "line1" not in wire["property"]["address"]
     assert wire["property"]["address"]["city"] == "Bengaluru"
+
+
+def test_serialize_storage_backed_assets_validates(record_schema):
+    auction = _auction_from_listing_fixture("listing_normal.json")
+    storage = StoredAssetRef(
+        storage_bucket="auctra-storage",
+        storage_key="ingestion/baanknet/run/BAANKNET__293156/documents/notice.pdf",
+        checksum_sha256="a" * 64,
+        byte_size=128,
+        mime_type="application/pdf",
+        original_filename="notice.pdf",
+    )
+    auction.documents = [
+        DocumentRef(
+            document_type="NOTICE",
+            source_url="https://cdn.example.com/notice.pdf",
+            original_filename="notice.pdf",
+            mime_type="application/pdf",
+            storage=storage,
+        ),
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/photo.jpg",
+            original_filename="photo.jpg",
+            mime_type="image/jpeg",
+            storage=StoredAssetRef(
+                storage_bucket="auctra-storage",
+                storage_key="ingestion/baanknet/run/BAANKNET__293156/photos/photo.jpg",
+                checksum_sha256="b" * 64,
+                byte_size=4096,
+                mime_type="image/jpeg",
+                original_filename="photo.jpg",
+            ),
+        ),
+    ]
+    auction.source_snapshot = StoredAssetRef(
+        storage_bucket="auctra-storage",
+        storage_key="ingestion/baanknet/run/BAANKNET__293156/snapshots/source-snapshot.json",
+        checksum_sha256="c" * 64,
+        byte_size=2048,
+        mime_type="application/json",
+        original_filename="source-snapshot.json",
+    )
+
+    wire = serialize_record(auction, observed_at=OBSERVED_AT)
+
+    assert "sourceUrl" not in wire["documents"][0]
+    assert wire["documents"][0]["storageBucket"] == "auctra-storage"
+    assert wire["documents"][0]["checksumSha256"] == "a" * 64
+    assert wire["documents"][1]["documentType"] == "PHOTO"
+    assert wire["sourceSnapshot"]["mimeType"] == "application/json"
+    assert wire["sourceSnapshot"]["byteSize"] == 2048
+
+    assert_camel_case_keys(wire)
+    validate_against_schema(wire, record_schema)
 
 
 def test_run_complete_fail_envelopes_validate(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from scrapers.sources.baank_net.detail_enrichment import (
     enrich_from_property_detail_api,
     map_property_documents,
+    map_property_photos,
 )
 from tests.scrapers.sources.baank_net.helpers import load_fixture
 
@@ -40,3 +41,20 @@ def test_enrich_from_property_detail_api_sets_documents_and_npa():
     assert enriched.external_property_id == "UBINBLRTEST295100"
     assert enriched.indicative_market_value == 6_300_000.0
     assert len(enriched.documents) == 2
+
+
+def test_map_property_photos_extracts_file_urls():
+    raw = [
+        {
+            "fileUrl": "https://cdn.example.com/photo.jpg",
+            "revisedFileName": "front.jpg",
+            "fileId": "635804",
+        }
+    ]
+
+    photos = map_property_photos(raw, property_detail_id="295517")
+
+    assert len(photos) == 1
+    assert photos[0].document_type == "PHOTO"
+    assert photos[0].mime_type == "image/jpeg"
+    assert photos[0].source_document_id == "635804"

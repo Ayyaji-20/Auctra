@@ -12,6 +12,12 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.envelope import build_run_start_request
+from ingestion.v1.identity import resolve_listing_identity
+from ingestion.assets import RecordAssetUploader
+from scrapers.sources.baank_net.source_snapshot import (
+    BaankNetSourceSnapshot,
+    build_source_snapshot_bytes,
+)
 from ingestion.v1.inventory import (
     DiscoveryInventory,
     build_run_complete_request,
@@ -161,6 +167,7 @@ class BaankNetScraper(BaseScraper):
         self._batch_sink_factory = batch_sink_factory
         self._checkpoint_store_factory = checkpoint_store_factory
         self._active_client_run_id: str | None = None
+        self._asset_uploader: RecordAssetUploader | None = None
         self._request_pacing = TieredRateLimiter(
             listing_delay_seconds=self.source_config.listing_request_delay_seconds,
             detail_delay_seconds=self.source_config.detail_request_delay_seconds,
@@ -609,6 +616,7 @@ class BaankNetScraper(BaseScraper):
             "http" if isinstance(batch_sink, HttpBatchSink) else "local-json",
         )
         self._bind_server_crawl_run(checkpoint_store, batch_sink)
+        self._asset_uploader = self._create_asset_uploader(batch_sink)
 
         return CrawlRunContext(
             checkpoint_store=checkpoint_store,
@@ -944,6 +952,18 @@ class BaankNetScraper(BaseScraper):
             )
         except (AuctraApiError, ValueError) as exc:
             raise ScrapeError(f"Cannot open ingestion batch sink: {exc}") from exc
+
+    def _create_asset_uploader(
+        self,
+        batch_sink: BatchSink,
+    ) -> RecordAssetUploader | None:
+        if not isinstance(batch_sink, HttpBatchSink):
+            return None
+        return RecordAssetUploader(
+            batch_sink.ingestion_service,
+            batch_sink.crawl_run_id,
+            logger=self.logger,
+        )
 
     def _bind_server_crawl_run(
         self,
@@ -1347,7 +1367,22 @@ class BaankNetScraper(BaseScraper):
             if mapped is None:
                 page_skips += 1
                 continue
-            mapped = self._enrich_listing_record(mapped, ref.property_detail_id)
+            snapshot = BaankNetSourceSnapshot(
+                property_detail_id=ref.property_detail_id,
+                listing=ref.raw_source,
+            )
+            mapped = self._enrich_listing_record(
+                mapped,
+                ref.property_detail_id,
+                snapshot=snapshot,
+            )
+            if self._asset_uploader is not None:
+                record_key = resolve_listing_identity(mapped).record_key
+                mapped = self._asset_uploader.upload_record_assets(
+                    mapped,
+                    record_key=record_key,
+                    snapshot_body=build_source_snapshot_bytes(snapshot),
+                )
             auctions.append(mapped)
 
         self._last_page_map_skips = page_skips
@@ -1585,12 +1620,18 @@ class BaankNetScraper(BaseScraper):
         self,
         auction: AuctionSubmission,
         property_detail_id: str,
+        *,
+        snapshot: BaankNetSourceSnapshot | None = None,
     ) -> AuctionSubmission:
         detail = self._fetch_detail_record(property_detail_id)
         if detail is not None:
+            if snapshot is not None:
+                snapshot.detail = detail
             auction = enrich_from_detail_api(auction, detail)
         property_detail = self._fetch_property_detail_record(property_detail_id)
         if property_detail is not None:
+            if snapshot is not None:
+                snapshot.property_detail = property_detail
             auction = enrich_from_property_detail_api(
                 auction,
                 property_detail,

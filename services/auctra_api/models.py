@@ -122,6 +122,62 @@ class BatchAcceptResult:
 
 
 @dataclass(frozen=True)
+class AssetUploadUrlResult:
+    asset_id: str
+    storage_bucket: str
+    storage_key: str
+    upload_url: str
+    upload_method: str
+    upload_headers: dict[str, str]
+    expires_at: str
+    created: bool
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> AssetUploadUrlResult:
+        data = response.data
+        context = "asset uploadUrl response"
+        headers_raw = _require_dict(data, "uploadHeaders", context=context)
+        content_type = headers_raw.get("Content-Type")
+        if not isinstance(content_type, str) or not content_type:
+            raise ApiResponseError(f"{context} is missing uploadHeaders.Content-Type")
+        return cls(
+            asset_id=_require_str(data, "assetId", context=context),
+            storage_bucket=_require_str(data, "storageBucket", context=context),
+            storage_key=_require_str(data, "storageKey", context=context),
+            upload_url=_require_str(data, "uploadUrl", context=context),
+            upload_method=_require_str(data, "uploadMethod", context=context),
+            upload_headers={"Content-Type": content_type},
+            expires_at=_require_str(data, "expiresAt", context=context),
+            created=response.created,
+        )
+
+
+@dataclass(frozen=True)
+class AssetCompleteResult:
+    asset_id: str
+    storage_bucket: str
+    storage_key: str
+    status: str
+    byte_size: int
+    checksum_sha256: str
+    completed_at: str
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> AssetCompleteResult:
+        data = response.data
+        context = "asset complete response"
+        return cls(
+            asset_id=_require_str(data, "assetId", context=context),
+            storage_bucket=_require_str(data, "storageBucket", context=context),
+            storage_key=_require_str(data, "storageKey", context=context),
+            status=_require_str(data, "status", context=context),
+            byte_size=_require_int(data, "byteSize", context=context),
+            checksum_sha256=_require_str(data, "checksumSha256", context=context),
+            completed_at=_require_str(data, "completedAt", context=context),
+        )
+
+
+@dataclass(frozen=True)
 class CrawlRunStatus:
     """Server view of a crawl run (status, complete, and fail responses)."""
 

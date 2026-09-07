@@ -165,13 +165,19 @@ def handle_run_crawl(
     *,
     runtime: ScraperRuntimeConfig | None = None,
 ) -> None:
-    """Run one crawl. Recoverable failures back off; the daemon never dies."""
+    """Run one crawl, then back off before the next config poll.
+
+    Successful runs sleep for the poll interval so a due nextRunAt that was
+    not advanced (e.g. partial inventory) cannot tight-loop into another crawl.
+    Recoverable failures use the same backoff; the daemon never dies.
+    """
     if runtime is not None:
         log_runtime_policy(ctx.logger, runtime)
     try:
         ctx.run_crawl()
     except CrawlPausedError:
         ctx.logger.info("Crawl paused; returning to config wait loop")
+        return
     except ScrapeError as exc:
         label = (
             "Batch handoff failed"
@@ -180,8 +186,15 @@ def handle_run_crawl(
         )
         ctx.logger.exception("%s; daemon will retry after poll interval", label)
         ctx.sleep_until_next_poll()
+        return
     except KeyboardInterrupt:
         ctx.shutdown.requested = True
+        return
+    ctx.logger.info(
+        "Crawl finished; sleeping %ss before next config poll",
+        ctx.polling_interval_seconds,
+    )
+    ctx.sleep_until_next_poll()
 
 
 def dispatch_daemon_state(

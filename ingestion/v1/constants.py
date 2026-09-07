@@ -7,6 +7,12 @@ V1_LIMITS = {
     "maxBodyBytes": 1_048_576,
 }
 
+INGESTION_ASSET_LIMITS = {
+    "documentMaxBytes": 26_214_400,
+    "photoMaxBytes": 10_485_760,
+    "sourceSnapshotMaxBytes": 2_097_152,
+}
+
 PINNED_MANIFEST_CHECKSUM = (
     "da447dc54381eaf399562a1a0677756419ed87b106a4d215c1da94c0c6c51c50"
 )
