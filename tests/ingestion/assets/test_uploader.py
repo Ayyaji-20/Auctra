@@ -40,16 +40,28 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     pdf_bytes = b"pdf!!"
     snapshot_bytes = b'{"propertyDetailId":"295517","listing":{"id":1}}'
     service = MagicMock()
-    service.mint_asset_upload_url.return_value = AssetUploadUrlResult(
-        asset_id="00000000-0000-4000-8000-000000000001",
-        storage_bucket="auctra-ingestion",
-        storage_key="ingestion/baanknet/run/documents/notice.pdf",
-        upload_url="https://s3.example.com/upload",
-        upload_method="PUT",
-        upload_headers={"Content-Type": "application/pdf"},
-        expires_at="2026-08-15T08:45:00Z",
-        created=True,
-    )
+    service.mint_asset_upload_url.side_effect = [
+        AssetUploadUrlResult(
+            asset_id="00000000-0000-4000-8000-000000000001",
+            storage_bucket="auctra-ingestion",
+            storage_key="ingestion/baanknet/run/documents/notice.pdf",
+            upload_url="https://s3.example.com/upload",
+            upload_method="PUT",
+            upload_headers={"Content-Type": "application/pdf"},
+            expires_at="2026-08-15T08:45:00Z",
+            created=True,
+        ),
+        AssetUploadUrlResult(
+            asset_id="00000000-0000-4000-8000-000000000002",
+            storage_bucket="auctra-ingestion",
+            storage_key="ingestion/baanknet/run/snapshots/source-snapshot.json",
+            upload_url="https://s3.example.com/upload",
+            upload_method="PUT",
+            upload_headers={"Content-Type": "application/json"},
+            expires_at="2026-08-15T08:45:00Z",
+            created=True,
+        ),
+    ]
     service.complete_asset_upload.side_effect = [
         AssetCompleteResult(
             asset_id="00000000-0000-4000-8000-000000000001",
@@ -90,6 +102,24 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     assert result.source_snapshot is not None
     assert service.mint_asset_upload_url.call_count == 2
     assert service.complete_asset_upload.call_count == 2
+
+    crawl_run_id = "00000000-0000-4000-8000-000000000099"
+    record_key = "BAANKNET:295517"
+    mint_calls = service.mint_asset_upload_url.call_args_list
+    assert mint_calls[0].kwargs["idempotency_key"] == (
+        f"{crawl_run_id}:{record_key}:DOCUMENT:notice.pdf"
+    )
+    assert mint_calls[1].kwargs["idempotency_key"] == (
+        f"{crawl_run_id}:{record_key}:SOURCE_SNAPSHOT:source-snapshot.json"
+    )
+
+    complete_calls = service.complete_asset_upload.call_args_list
+    assert complete_calls[0].kwargs["idempotency_key"] == (
+        f"{crawl_run_id}:complete:00000000-0000-4000-8000-000000000001"
+    )
+    assert complete_calls[1].kwargs["idempotency_key"] == (
+        f"{crawl_run_id}:complete:00000000-0000-4000-8000-000000000002"
+    )
 
 
 def test_upload_record_assets_rejects_oversized_document(auction_with_document):

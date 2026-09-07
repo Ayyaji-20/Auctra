@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from typing import Literal
 
 from models.auction import AuctionSubmission, DocumentRef, StoredAssetRef
@@ -173,9 +172,12 @@ class RecordAssetUploader:
             byte_size,
             checksum,
         )
+        mint_idempotency_key = (
+            f"{self._crawl_run_id}:{record_key}:{asset_kind}:{original_filename}"
+        )
         mint = self._service.mint_asset_upload_url(
             mint_request,
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=mint_idempotency_key,
         )
         self._logger.info(
             "Asset minted recordKey=%s assetId=%s bucket=%s key=%s expiresAt=%s",
@@ -204,7 +206,7 @@ class RecordAssetUploader:
                 "byteSize": byte_size,
                 "checksumSha256": checksum,
             },
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=f"{self._crawl_run_id}:complete:{mint.asset_id}",
         )
         self._logger.info(
             "Asset completed recordKey=%s assetId=%s status=%s bucket=%s key=%s",
