@@ -591,7 +591,7 @@ Messages are deleted only after batch acceptance (property work) or after the co
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SQS_QUEUE_NAME` | required | Main work queue name (`.env`). Source yaml `sqs_queue_name` overrides when set |
+| `BaankNetConfig.sqs_queue_name` | `auctra-baanknet-properties` | BaankNet work queue name (source-owned) |
 | `AWS_REGION` | required | AWS region |
 | `AWS_ENDPOINT_URL` | unset | Set to `http://localhost:4566` for LocalStack |
 | `SQS_VISIBILITY_TIMEOUT_SECONDS` | `120` | Initial message visibility |

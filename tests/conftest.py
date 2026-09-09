@@ -50,7 +50,6 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
             "_SCRAPER_CREDENTIAL"
         ):
             monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("SQS_QUEUE_NAME", "auctra-baanknet-properties")
     monkeypatch.setenv("AWS_REGION", "ap-south-1")
     monkeypatch.setenv("SQS_FINAL_DRAIN_TIMEOUT_SECONDS", "1")
     monkeypatch.setenv("SQS_WAIT_TIME_SECONDS", "1")

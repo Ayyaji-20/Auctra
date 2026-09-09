@@ -22,7 +22,7 @@ def test_baank_net_defaults():
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
     assert config.output_dir == "output/baank_net"
-    assert config.sqs_queue_name is None
+    assert config.sqs_queue_name == "auctra-baanknet-properties"
 
 
 def test_daemon_config_defaults():
@@ -124,3 +124,8 @@ def test_invalid_baank_net_jitter_bounds_raise():
             jitter_min_seconds=2.0,
             jitter_max_seconds=1.0,
         )
+
+
+def test_empty_sqs_queue_name_rejected():
+    with pytest.raises(ValidationError, match="sqs_queue_name"):
+        BaankNetConfig(sqs_queue_name="")

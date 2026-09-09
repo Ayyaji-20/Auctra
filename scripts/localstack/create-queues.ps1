@@ -5,7 +5,7 @@
 # Optional env overrides:
 #   $env:AWS_ENDPOINT_URL = "http://localhost:4566"
 #   $env:AWS_REGION = "ap-south-1"
-#   $env:SQS_QUEUE_NAME = "auctra-baanknet-properties"
+#   $env:SQS_QUEUE_NAME = "auctra-baanknet-properties"  # optional; matches BaankNetConfig default
 
 $ErrorActionPreference = "Stop"
 

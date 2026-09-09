@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     daemon_polling_interval_seconds: int = 300
     daemon_checkpoint_max_age_hours: int = 24
 
-    # Property work queue (SQS). Required from .env (SQS_* / AWS_*).
-    sqs_queue_name: str = Field(min_length=1)
+    # Property work queue (SQS). Queue name is owned by each source config.
+    # Region / endpoint / credentials stay here (AWS_*).
     sqs_visibility_timeout_seconds: int = 120
     sqs_heartbeat_interval_seconds: int = 30
     sqs_wait_time_seconds: int = 10

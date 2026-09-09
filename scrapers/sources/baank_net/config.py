@@ -26,7 +26,7 @@ class BaankNetConfig(BaseModel):
 
     batch_size: int | None = None
     output_dir: str = "output/baank_net"
-    sqs_queue_name: str | None = None
+    sqs_queue_name: str = "auctra-baanknet-properties"
 
     @field_validator("city_id", "bank_id", mode="before")
     @classmethod
@@ -55,7 +55,6 @@ class BaankNetConfig(BaseModel):
         "batch_size",
         "city_name",
         "bank_name",
-        "sqs_queue_name",
         mode="before",
     )
     @classmethod
@@ -63,6 +62,14 @@ class BaankNetConfig(BaseModel):
         if value is None or value == "":
             return None
         return value
+
+    @field_validator("sqs_queue_name")
+    @classmethod
+    def sqs_queue_name_must_be_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("sqs_queue_name must be non-empty")
+        return cleaned
 
     @field_validator("end_page", "max_pages")
     @classmethod

@@ -37,7 +37,6 @@ pytestmark = pytest.mark.skipif(
 def localstack_settings() -> Settings:
     return Settings(
         scraper_request_delay_seconds=0.01,
-        sqs_queue_name="auctra-baanknet-properties",
         aws_region="ap-south-1",
         aws_endpoint_url="http://localhost:4566",
         aws_access_key_id="test",
@@ -50,7 +49,10 @@ def localstack_settings() -> Settings:
 
 
 def test_sqs_enqueue_receive_delete_round_trip(localstack_settings: Settings):
-    queue = create_property_work_queue(localstack_settings)
+    queue = create_property_work_queue(
+        localstack_settings,
+        queue_name="auctra-baanknet-properties",
+    )
     client_run_id = str(uuid.uuid4())
     item = PropertyWorkItem(
         client_run_id=client_run_id,
