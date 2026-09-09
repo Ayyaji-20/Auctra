@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
-from scrapers.sources.baank_net.mapping import classify_areas
+from ingestion.v1.serializer import serialize_record
+from scrapers.sources.baank_net.mapping import (
+    classify_areas,
+    label_from_value,
+    map_property_type,
+)
 from scrapers.sources.baank_net.record_mapper import (
     auction_availability_warnings,
     map_baanknet_item,
     map_listing_item,
     resolve_required_fields,
 )
+from tests.scrapers.sources.baank_net.helpers import load_fixture
 
 
 def _listing(**overrides) -> dict:
@@ -173,3 +181,103 @@ def test_map_baanknet_item_property_detail_wins_over_listing():
     assert auction.contact_phone is None
     assert auction.documents[0].is_primary is True
     assert auction.image_document_ids() == ["1"]
+
+
+def test_label_from_value_unwraps_nested_baanknet_objects():
+    assert (
+        label_from_value(
+            {
+                "propertySubType": "Individual House",
+                "propertySubTypeId": 2,
+                "propertyType": {"propertyType": "Residential", "propertyTypeId": 1},
+            },
+            preferred_keys=("propertySubType",),
+        )
+        == "Individual House"
+    )
+    assert (
+        label_from_value({"propertyPossessionType": "Symbolic"})
+        == "Symbolic"
+    )
+    assert label_from_value({"name": "Ludhiana", "State": {"name": "Punjab"}}) == (
+        "Ludhiana"
+    )
+    assert label_from_value({"propertySubTypeId": 2}) is None
+
+
+@pytest.mark.parametrize(
+    ("property_type", "property_subtype", "expected"),
+    [
+        ("Residential", "Flat", "RESIDENTIAL_APARTMENT"),
+        ("Residential", "Individual House", "RESIDENTIAL_HOUSE"),
+        ("Residential", "Plot", "LAND_PLOT"),
+        ("Industrial", "Industrial Plot", "INDUSTRIAL"),
+        ("Industrial", "Industrial Shed", "INDUSTRIAL"),
+        ("Commercial", "Shops", "COMMERCIAL"),
+        (
+            {"propertyType": "Industrial", "propertyTypeId": 4},
+            {
+                "propertySubType": "Industrial Plot",
+                "propertySubTypeId": 12,
+                "propertyType": {"propertyType": "Industrial", "propertyTypeId": 4},
+            },
+            "INDUSTRIAL",
+        ),
+    ],
+)
+def test_map_property_type_prefers_industrial_over_plot(
+    property_type, property_subtype, expected
+):
+    assert (
+        map_property_type(
+            {
+                "propertyType": property_type,
+                "propertySubType": property_subtype,
+            }
+        )
+        == expected
+    )
+
+
+def test_nested_property_detail_labels_map_to_short_wire_strings():
+    listing = _listing(
+        propertyType="Residential",
+        propertySubType="House",
+        propertyPossessionType="Physical",
+        districtName="Listing District",
+        propertyPrice=6_300_000,
+    )
+    property_detail = load_fixture("property_detail_nested_labels.json")["data"]
+
+    outcome = map_baanknet_item(
+        listing,
+        detail=None,
+        property_detail=property_detail,
+        allow_incomplete=False,
+    )
+    auction = outcome.auction
+    assert auction is not None
+    assert auction.property.sub_type == "Individual House"
+    assert auction.property.occupancy_status == "Symbolic"
+    assert auction.possession_status == "Symbolic"
+    assert auction.property.address.district == "Ludhiana"
+    assert auction.property.address.city == "Ludhiana"
+    assert auction.property.address.state == "Punjab"
+    assert auction.property.property_type == "RESIDENTIAL_HOUSE"
+    assert auction.property.ownership_type == "Freehold"
+    assert auction.property.title_deed_type == "Sale Deed"
+    assert "{" not in (auction.property.sub_type or "")
+    assert len(auction.property.sub_type or "") <= 80
+
+    wire = serialize_record(
+        auction,
+        observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc),
+    )
+    assert wire["property"]["subType"] == "Individual House"
+    assert wire["property"]["propertyType"] == "RESIDENTIAL"
+    assert wire["property"]["possessionStatus"] == "Symbolic"
+    assert wire["property"]["address"]["district"] == "Ludhiana"
+    assert len(wire["property"]["subType"]) <= 80
+    assert "{" not in wire["property"]["subType"]
+    assert "{" not in wire["property"]["possessionStatus"]
+    assert "{" not in wire["property"]["address"]["district"]

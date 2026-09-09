@@ -180,8 +180,12 @@ def _property_from_sources(
         title=pick_str(sources, "propertyHeading", "propertyTitle"),
         description=_description(sources, line1=required.line1),
         occupancy_status=possession,
-        ownership_type=pick_str(sources, "ownershipType"),
-        title_deed_type=pick_str(sources, "titleDeedType"),
+        ownership_type=pick_str(
+            sources, "ownershipType", "propertyOwnershipType"
+        ),
+        title_deed_type=pick_str(
+            sources, "titleDeedType", "propertyTitleDeedType"
+        ),
         area_value=plot,
         area_unit=unit,
         built_up_area=_area_measure(built, unit),

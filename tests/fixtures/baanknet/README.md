@@ -38,6 +38,8 @@ Issue #5: listing `_source` already contains the required POC fields. A valid `A
 | `listing_builtup_area.json` | `area=0`, `builtUpArea=1245`, photo URL with file id |
 | `listing_missing_branch.json` | No `departmentName` / `propertyUniqueId` — detail fill case |
 | `detail_normal.json` | Redacted `GET /detail/{id}` — branch + bankPropertyId |
+| `property_detail_normal.json` | Redacted property-detail docs/photos |
+| `property_detail_nested_labels.json` | Live-shaped nested `propertySubType` / possession / district objects |
 | `detail_malformed.json` | Detail `data` is not an object — enrichment skipped |
 
 PII is redacted (`ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo`, `guarantor*`, `bankAddress`, `photos`, `displayImage`). Do not commit cookies, tokens, or unredacted personal data.

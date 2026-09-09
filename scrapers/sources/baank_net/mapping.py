@@ -12,6 +12,17 @@ SourceMaps = tuple[dict[str, JsonValue] | None, ...]
 _TYPE_TOKEN_LOCALITIES = frozenset(
     {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
 )
+# BaankNet property-detail often nests labels as {"propertySubType": "Plot", ...}.
+_NESTED_LABEL_KEYS: tuple[str, ...] = (
+    "propertySubType",
+    "propertyPossessionType",
+    "propertyType",
+    "propertyOwnershipType",
+    "propertyTitleDeedType",
+    "ownerRelationship",
+    "typeOfAction",
+    "name",
+)
 _AREA_UNIT_MAP = {
     "sq feet": "SQFT",
     "square feet": "SQFT",
@@ -36,10 +47,47 @@ _LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)")
 def optional_id(value: JsonValue) -> str | None:
     if value is None or value == "":
         return None
+    if isinstance(value, dict):
+        return None
     return str(value)
 
 
+def label_from_value(
+    value: JsonValue,
+    *,
+    preferred_keys: tuple[str, ...] = (),
+) -> str | None:
+    """Extract a human label from a BaankNet string or nested object.
+
+    Never returns ``str(dict)`` — live property-detail payloads nest labels as
+    ``{"propertySubType": "Individual House", ...}`` and similar shapes.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict):
+        for key in (*preferred_keys, *_NESTED_LABEL_KEYS):
+            if key not in value:
+                continue
+            nested = label_from_value(
+                value[key],
+                preferred_keys=preferred_keys,
+            )
+            if nested is not None:
+                return nested
+        return None
+    return None
+
+
 def non_empty_str(value: JsonValue) -> str | None:
+    """Legacy string coercion. Prefer ``label_from_value`` for wire labels."""
+    if isinstance(value, dict):
+        return label_from_value(value)
     if value is None or value == "":
         return None
     return str(value)
@@ -114,7 +162,8 @@ def pick_raw(sources: SourceMaps, *keys: str) -> JsonValue:
 
 
 def pick_str(sources: SourceMaps, *keys: str) -> str | None:
-    return normalize_name(non_empty_str(pick_raw(sources, *keys)))
+    raw = pick_raw(sources, *keys)
+    return normalize_name(label_from_value(raw, preferred_keys=keys))
 
 
 def pick_id(sources: SourceMaps, *keys: str) -> str | None:
@@ -154,7 +203,7 @@ def pick_string_list(sources: SourceMaps, *keys: str) -> list[str]:
         return []
     values: list[str] = []
     for item in raw:
-        text = normalize_name(non_empty_str(item))
+        text = normalize_name(label_from_value(item, preferred_keys=keys))
         if text is not None:
             values.append(text)
     return values
@@ -162,7 +211,7 @@ def pick_string_list(sources: SourceMaps, *keys: str) -> list[str]:
 
 def pick_coord(sources: SourceMaps, *keys: str) -> str | None:
     raw = pick_raw(sources, *keys)
-    text = non_empty_str(raw)
+    text = label_from_value(raw, preferred_keys=keys)
     if text is not None:
         return text
     number = as_float(raw)
@@ -226,8 +275,20 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
     Derive a PropertyType enum from available evidence.
     If we cannot map confidently, return OTHER.
     """
-    raw_type = str(item.get("propertyType") or "")
-    raw_subtype = str(item.get("propertySubType") or "")
+    raw_type = (
+        label_from_value(
+            item.get("propertyType"),
+            preferred_keys=("propertyType",),
+        )
+        or ""
+    )
+    raw_subtype = (
+        label_from_value(
+            item.get("propertySubType"),
+            preferred_keys=("propertySubType",),
+        )
+        or ""
+    )
     raw = f"{raw_type} {raw_subtype}".strip().lower()
 
     def has(keyword: str) -> bool:
@@ -237,12 +298,13 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
         return "RESIDENTIAL_APARTMENT"
     if has("house") or has("villa") or has("bungalow"):
         return "RESIDENTIAL_HOUSE"
+    # Industrial before plot/land so "Industrial Plot" maps to INDUSTRIAL.
+    if has("industrial"):
+        return "INDUSTRIAL"
     if has("plot") or has("land"):
         return "LAND_PLOT"
     if has("commercial"):
         return "COMMERCIAL"
-    if has("industrial"):
-        return "INDUSTRIAL"
     if has("agricultural") or has("farm"):
         return "AGRICULTURAL"
 
@@ -252,8 +314,8 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
 def map_property_type_from_sources(sources: SourceMaps) -> str:
     return map_property_type(
         {
-            "propertyType": pick_raw(sources, "propertyType") or "",
-            "propertySubType": pick_raw(sources, "propertySubType") or "",
+            "propertyType": pick_raw(sources, "propertyType"),
+            "propertySubType": pick_raw(sources, "propertySubType"),
         }
     )
 

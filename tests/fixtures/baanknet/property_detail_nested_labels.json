@@ -1,0 +1,60 @@
+{
+  "data": {
+    "propertyDetailId": 295100,
+    "propertyUniqueId": "UBINBLRTEST295100",
+    "bankPropertyId": "UBINBLRTEST295100",
+    "npaAmount": 6300000,
+    "propertyType": {
+      "propertyType": "Residential",
+      "propertyTypeId": 1
+    },
+    "propertySubType": {
+      "propertySubType": "Individual House",
+      "propertySubTypeId": 2,
+      "propertyType": {
+        "propertyType": "Residential",
+        "propertyTypeId": 1
+      }
+    },
+    "propertyPossessionType": {
+      "propertyPossessionType": "Symbolic"
+    },
+    "propertyOwnershipType": {
+      "propertyOwnershipType": "Freehold"
+    },
+    "propertyTitleDeedType": {
+      "propertyTitleDeedType": "Sale Deed"
+    },
+    "districtName": {
+      "name": "Ludhiana",
+      "State": {
+        "name": "Punjab"
+      }
+    },
+    "cityName": {
+      "name": "Ludhiana"
+    },
+    "stateName": {
+      "name": "Punjab"
+    },
+    "propertyDocuments": [
+      {
+        "documentType": "NOTICE",
+        "url": "https://baanknet.com/files/property/295100/auction-notice.pdf",
+        "fileName": "auction-notice.pdf",
+        "mimeType": "application/pdf",
+        "documentId": "295100:notice"
+      }
+    ],
+    "propertyPhotos": [
+      {
+        "fileUrl": "https://cdn.example.com/main.jpg",
+        "revisedFileName": "main.jpg",
+        "fileId": "635804",
+        "isMainImage": true
+      }
+    ]
+  },
+  "message": "Okay",
+  "status": 200
+}
