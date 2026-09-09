@@ -14,9 +14,9 @@ class BaankNetConfig(BaseModel):
     bank_name: str | None = None
 
     start_page: int = 1
-    page_size: int = 3
+    page_size: int = 25
     end_page: int | None = None
-    max_pages: int | None = 1
+    max_pages: int | None = None
 
     submit_incomplete_records: bool = True
     listing_request_delay_seconds: float = 60.0
