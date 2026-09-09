@@ -1,7 +1,7 @@
-import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from config.settings import Settings
 
@@ -60,22 +60,16 @@ def test_invalid_per_scraper_request_delay_raises(monkeypatch: pytest.MonkeyPatc
 
 
 def test_invalid_http_timeout_raises():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError, match="http_timeout"):
         Settings(http_timeout=0, _env_file=None)
 
 
 def test_invalid_http_retries_raises():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError, match="http_retries"):
         Settings(http_retries=-1, _env_file=None)
 
 
 def test_invalid_scraper_request_delay_seconds_raises():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError, match="scraper_request_delay_seconds"):
         Settings(scraper_request_delay_seconds=0, _env_file=None)
 
@@ -91,7 +85,77 @@ def test_resolve_batch_size_uses_default_then_source_override_and_caps():
 
 
 def test_invalid_ingestion_batch_size_raises():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError, match="ingestion_batch_size"):
         Settings(ingestion_batch_size=0, _env_file=None)
+
+
+def test_sqs_queue_name_from_os_environ(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SQS_QUEUE_NAME", "custom-baanknet-queue")
+    settings = Settings(_env_file=None)
+    assert settings.sqs_queue_name == "custom-baanknet-queue"
+
+
+def test_aws_region_from_os_environ(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    settings = Settings(_env_file=None)
+    assert settings.aws_region == "eu-west-1"
+
+
+def test_sqs_and_region_from_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SQS_QUEUE_NAME", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SQS_QUEUE_NAME=from-env-file\nAWS_REGION=us-east-1\n",
+        encoding="utf-8",
+    )
+    settings = Settings(_env_file=str(env_file))
+    assert settings.sqs_queue_name == "from-env-file"
+    assert settings.aws_region == "us-east-1"
+
+
+def test_empty_sqs_queue_name_rejected():
+    with pytest.raises(ValidationError):
+        Settings(sqs_queue_name="", _env_file=None)
+
+
+def test_sqs_queue_name_and_region_required(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SQS_QUEUE_NAME", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_aws_sqs_client_kwargs_localstack_from_env_file(tmp_path: Path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "AWS_ENDPOINT_URL=http://localhost:4566",
+                "AWS_ACCESS_KEY_ID=test",
+                "AWS_SECRET_ACCESS_KEY=test",
+                "AWS_REGION=ap-south-1",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    settings = Settings(_env_file=str(env_file))
+    kwargs = settings.aws_sqs_client_kwargs()
+    assert kwargs["endpoint_url"] == "http://localhost:4566"
+    assert kwargs["aws_access_key_id"] == "test"
+    assert kwargs["aws_secret_access_key"] == "test"
+    assert kwargs["region_name"] == "ap-south-1"
+
+
+def test_aws_sqs_client_kwargs_production_omits_endpoint_and_optional_keys():
+    settings = Settings(
+        aws_region="ap-south-1",
+        _env_file=None,
+    )
+    kwargs = settings.aws_sqs_client_kwargs()
+    assert kwargs == {"region_name": "ap-south-1"}
+
+
+def test_aws_endpoint_url_empty_string_becomes_none():
+    settings = Settings(aws_endpoint_url="", _env_file=None)
+    assert settings.aws_endpoint_url is None

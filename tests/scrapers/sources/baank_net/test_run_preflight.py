@@ -12,7 +12,7 @@ from scrapers.sources.baank_net.run_preflight import PreflightError, validate_ru
 def test_preflight_allows_local_sink_without_api_credentials():
     validate_run_preflight(
         Settings(ingestion_sink="local", _env_file=None),
-        BaankNetConfig(),
+        BaankNetConfig(max_pages=None),
     )
 
 
@@ -20,7 +20,7 @@ def test_preflight_requires_api_url_for_http_sink():
     with pytest.raises(PreflightError, match="AUCTRA_API_BASE_URL"):
         validate_run_preflight(
             Settings(ingestion_sink="http", _env_file=None),
-            BaankNetConfig(),
+            BaankNetConfig(max_pages=None),
         )
 
 
@@ -32,7 +32,7 @@ def test_preflight_requires_credential_for_http_sink():
                 auctra_api_base_url="https://api.example.com",
                 _env_file=None,
             ),
-            BaankNetConfig(),
+            BaankNetConfig(max_pages=None),
         )
 
 

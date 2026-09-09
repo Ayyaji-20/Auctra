@@ -64,6 +64,26 @@ class IdempotencyRecordingSink:
         return None
 
 
+class _ServerSequenceSink(IdempotencyRecordingSink):
+    """HTTP-like sink: resume learns last accepted sequence from the server."""
+
+    def __init__(self, *, server_last_accepted_sequence: int) -> None:
+        super().__init__()
+        self._server_last_accepted_sequence = server_last_accepted_sequence
+
+    @property
+    def crawl_run_id(self) -> str:
+        return "00000000-0000-4000-8000-000000000099"
+
+    @property
+    def max_batch_records(self) -> int:
+        return 100
+
+    @property
+    def server_last_accepted_sequence(self) -> int:
+        return self._server_last_accepted_sequence
+
+
 class Flaky503BatchSink:
     """Fails the first N accept attempts per sequence, then succeeds."""
 
@@ -161,6 +181,10 @@ def recovery_settings(tmp_path) -> Settings:
         ingestion_handoff_max_attempts=3,
         ingestion_handoff_base_delay_seconds=0.001,
         ingestion_handoff_max_delay_seconds=0.001,
+        sqs_final_drain_timeout_seconds=1,
+        sqs_wait_time_seconds=1,
+        sqs_empty_receive_streak=1,
+        sqs_heartbeat_interval_seconds=1,
     )
 
 
@@ -188,6 +212,9 @@ def test_crash_after_acceptance_before_page_checkpoint(
         max_pages=None,
         output_dir=recovery_source_config.output_dir,
     )
+    def interrupt_before_batch_sequence_checkpoint(*args, **kwargs):
+        raise KeyboardInterrupt()
+
     scraper = BaankNetScraper(
         recovery_settings,
         source_config=source_config,
@@ -203,8 +230,8 @@ def test_crash_after_acceptance_before_page_checkpoint(
         ),
     ), patch.object(
         BaankNetScraper,
-        "_advance_checkpoint_after_page",
-        side_effect=KeyboardInterrupt(),
+        "_sync_checkpoint_batch_sequence",
+        side_effect=interrupt_before_batch_sequence_checkpoint,
     ):
         with pytest.raises(KeyboardInterrupt):
             scraper.scrape()
@@ -213,9 +240,9 @@ def test_crash_after_acceptance_before_page_checkpoint(
     checkpoint = inner.load(run_id)
     assert checkpoint is not None
     assert checkpoint.status == "active"
-    assert checkpoint.next_page == 1
-    assert checkpoint.last_completed_page is None
-    assert checkpoint.last_accepted_batch_sequence == 2
+    assert checkpoint.next_page == 2
+    assert checkpoint.last_completed_page == 1
+    assert checkpoint.last_accepted_batch_sequence == 0
     assert sink.submissions == [
         (f"{run_id}:0001", f"{run_id}:0001", 1, 1),
         (f"{run_id}:0002", f"{run_id}:0002", 2, 1),
@@ -224,7 +251,7 @@ def test_crash_after_acceptance_before_page_checkpoint(
     resume_settings = recovery_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
     )
-    resume_sink = IdempotencyRecordingSink()
+    resume_sink = _ServerSequenceSink(server_last_accepted_sequence=2)
     resume_scraper = BaankNetScraper(
         resume_settings,
         source_config=source_config,
@@ -235,7 +262,6 @@ def test_crash_after_acceptance_before_page_checkpoint(
     with patch(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(
-            json.dumps(page1).encode(),
             json.dumps(page2).encode(),
         ),
     ):
@@ -273,7 +299,8 @@ def test_handoff_failure_preserves_unaccepted_checkpoint(
 
     checkpoint = store.load(scraper.last_checkpoint.client_run_id)
     assert checkpoint is not None
-    assert checkpoint.next_page == 1
+    assert checkpoint.next_page == 2
+    assert checkpoint.last_completed_page == 1
     assert checkpoint.last_accepted_batch_sequence == 0
 
 
@@ -367,14 +394,16 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
     assert 3 not in sink.sequences
     checkpoint = store.load(scraper.last_checkpoint.client_run_id)
     assert checkpoint is not None
-    assert checkpoint.next_page == 1
-    assert checkpoint.last_completed_page is None
+    assert checkpoint.next_page == 2
+    assert checkpoint.last_completed_page == 1
     assert checkpoint.last_accepted_batch_sequence == 0
 
 
 def test_resume_after_handoff_failure_retries_same_idempotency_key(
     recovery_settings, recovery_source_config, tmp_path
 ):
+    from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+
     settings = recovery_settings.model_copy(update={"ingestion_handoff_max_attempts": 1})
     page1 = load_fixture("listing_page1_envelope.json")
     sink = IdempotencyRecordingSink()
@@ -383,11 +412,14 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
         max_pages=1,
         output_dir=recovery_source_config.output_dir,
     )
+    shared_queue = InMemoryPropertyWorkQueue()
+    queue_factory = lambda: shared_queue
 
     fail_scraper = BaankNetScraper(
         settings,
         source_config=source_config,
         batch_sink_factory=lambda _run_id: _HandoffFailSink(),
+        property_work_queue_factory=queue_factory,
     )
     fail_scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(fail_scraper.checkpoint_dir)
@@ -411,6 +443,7 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
         resume_settings,
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
+        property_work_queue_factory=queue_factory,
     )
     resume_scraper.output_file = str(tmp_path / "discovery.json")
 

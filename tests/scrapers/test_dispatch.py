@@ -39,3 +39,13 @@ def test_main_parses_source_argv(monkeypatch: pytest.MonkeyPatch):
     main(["baanknet", "--resume", run_id])
     assert captured["source"] == "baanknet"
     assert captured["argv"] == ["--resume", run_id]
+
+
+def test_main_help_lists_supervisor(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as exited:
+        main(["--help"])
+    assert exited.value.code == 0
+    out = capsys.readouterr().out
+    assert "python run.py scrapers" in out
+    assert "baanknet daemon" in out
+    assert "combined" not in out.lower()

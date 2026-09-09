@@ -1,6 +1,7 @@
 """Discovery and pagination tests for BaankNet (issue #8)."""
 
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -229,6 +230,9 @@ def test_scrape_writes_discovery_summary(
     assert payload["listingRefs"][0]["propertyDetailId"] == "1001"
     assert payload["listingRefs"][0]["recordKey"] == "BAANKNET:1001"
     assert payload["uniqueDiscoveredCount"] == 4
+    assert "properties" not in payload
+    assert not (Path(discovery_source_config.output_dir) / "listings").exists()
+    assert not (Path(discovery_source_config.output_dir) / "processed").exists()
     assert len(auctions) == 4
 
 

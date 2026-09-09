@@ -291,16 +291,27 @@ def test_batch_handoff_failure_does_not_complete_run(tmp_path):
 
     def urlopen_side_effect(request, *_args, **_kwargs):
         url = request.full_url
-        if "baanknet.com" in url:
+        if "baanknet.com" in url or "cdn." in url:
+            if request.method == "PUT":
+                return json_response(200, b"")
             return json_response(200, page1)
         if url.endswith("/runs"):
             return json_response(201, _run_start_envelope(request))
+        if url.endswith("/assets/uploadUrl"):
+            return json_response(201, _asset_upload_url_envelope())
+        if url.endswith("/assets/complete"):
+            return json_response(200, _asset_complete_envelope())
         if url.endswith("/batches"):
             raise http_error(503, error_body("DEPENDENCY_UNAVAILABLE", "down", retryable=True))
         if url.endswith("/complete"):
             raise AssertionError("complete_run must not be called after handoff failure")
+        if url.startswith("http://localhost:9000/"):
+            return json_response(200, b"")
         raise AssertionError(f"unexpected request url: {url}")
 
-    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
+    with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect), patch(
+        "utils.binary_http.urlopen",
+        side_effect=urlopen_side_effect,
+    ):
         with pytest.raises(ScrapeError):
             scraper.run()

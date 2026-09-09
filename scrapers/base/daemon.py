@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import signal
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -12,6 +11,7 @@ from scrapers.base.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.base.runtime_config import ScraperRuntimeConfig, log_runtime_policy
 from scrapers.handoff import HandoffError
+from utils.interrupt_signals import install_interrupt_handlers
 from utils.logger import get_logger
 
 # Longest single sleep between shutdown checks. Keeps Ctrl-C responsive while
@@ -41,11 +41,11 @@ class ShutdownController:
     requested: bool = False
 
     def install_handlers(self) -> None:
-        signal.signal(signal.SIGINT, self._on_signal)
-        signal.signal(signal.SIGTERM, self._on_signal)
+        install_interrupt_handlers(self._on_signal)
 
     def _on_signal(self, _signum: int, _frame: object) -> None:
         self.requested = True
+        raise KeyboardInterrupt
 
 
 class RuntimeConfigSource(Protocol):
@@ -248,14 +248,17 @@ def run_daemon_loop(
         daemon_config.checkpoint_max_age_hours,
     )
 
-    while True:
-        runtime = poll_runtime_config(config_client, logger=ctx.logger)
-        state = resolve_daemon_state(
-            runtime,
-            now=ctx.now_fn(),
-            shutdown=ctx.shutdown,
-        )
-        if not dispatch_daemon_state(state, ctx, runtime=runtime):
-            break
+    try:
+        while True:
+            runtime = poll_runtime_config(config_client, logger=ctx.logger)
+            state = resolve_daemon_state(
+                runtime,
+                now=ctx.now_fn(),
+                shutdown=ctx.shutdown,
+            )
+            if not dispatch_daemon_state(state, ctx, runtime=runtime):
+                break
+    except KeyboardInterrupt:
+        ctx.shutdown.requested = True
 
     ctx.logger.warning("Daemon shutting down")

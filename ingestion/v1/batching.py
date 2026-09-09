@@ -88,6 +88,13 @@ class BatchBuffer:
     def last_sequence(self) -> int:
         return self._next_commit_sequence - 1
 
+    def pending_record_keys(self) -> set[str]:
+        return {
+            record["recordKey"]
+            for record in self._records
+            if isinstance(record.get("recordKey"), str)
+        }
+
     def add(self, wire_record: dict[str, Any]) -> list[tuple[dict[str, Any], BatchMeta]]:
         record_key = wire_record.get("recordKey")
         if not isinstance(record_key, str) or not record_key:

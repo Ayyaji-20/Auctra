@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+CURRENT_SCHEMA_VERSION = 1
+KIND_PROPERTY = "property"
+KIND_ENUMERATION_COMPLETE = "enumeration_complete"
+
+
+@dataclass(frozen=True)
+class PropertyWorkItem:
+    client_run_id: str
+    property_detail_id: str
+    discovered_on_page: int
+    schema_version: int = CURRENT_SCHEMA_VERSION
+    kind: str = KIND_PROPERTY
+    listing: dict[str, Any] | None = None
+    discovered_count: int | None = None
+    enumeration_is_complete: bool | None = None
+
+    def is_enumeration_complete(self) -> bool:
+        return self.kind == KIND_ENUMERATION_COMPLETE
+
+    def to_wire(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "schemaVersion": self.schema_version,
+            "kind": self.kind,
+            "clientRunId": self.client_run_id,
+            "propertyDetailId": self.property_detail_id,
+            "discoveredOnPage": self.discovered_on_page,
+        }
+        if self.listing is not None:
+            payload["listing"] = self.listing
+        if self.discovered_count is not None:
+            payload["discoveredCount"] = self.discovered_count
+        if self.enumeration_is_complete is not None:
+            payload["enumerationIsComplete"] = self.enumeration_is_complete
+        return payload
+
+    @classmethod
+    def from_wire(cls, payload: dict[str, Any]) -> PropertyWorkItem:
+        schema_version = payload.get("schemaVersion")
+        if schema_version != CURRENT_SCHEMA_VERSION:
+            raise ValueError(f"unsupported schemaVersion: {schema_version!r}")
+
+        kind = payload.get("kind", KIND_PROPERTY)
+        if kind not in (KIND_PROPERTY, KIND_ENUMERATION_COMPLETE):
+            raise ValueError(f"unsupported kind: {kind!r}")
+
+        client_run_id = payload.get("clientRunId")
+        if not isinstance(client_run_id, str) or not client_run_id:
+            raise ValueError("clientRunId is required")
+
+        if kind == KIND_ENUMERATION_COMPLETE:
+            return cls._from_enumeration_complete(payload, client_run_id, schema_version)
+
+        property_detail_id = payload.get("propertyDetailId")
+        discovered_on_page = payload.get("discoveredOnPage")
+        if not isinstance(property_detail_id, str) or not property_detail_id:
+            raise ValueError("propertyDetailId is required")
+        if not isinstance(discovered_on_page, int) or discovered_on_page <= 0:
+            raise ValueError("discoveredOnPage must be a positive integer")
+        listing = payload.get("listing")
+        if listing is not None and not isinstance(listing, dict):
+            raise ValueError("listing must be a JSON object when present")
+        return cls(
+            client_run_id=client_run_id,
+            property_detail_id=property_detail_id,
+            discovered_on_page=discovered_on_page,
+            schema_version=schema_version,
+            kind=kind,
+            listing=listing,
+        )
+
+    @classmethod
+    def _from_enumeration_complete(
+        cls,
+        payload: dict[str, Any],
+        client_run_id: str,
+        schema_version: int,
+    ) -> PropertyWorkItem:
+        discovered_count = payload.get("discoveredCount", 0)
+        if not isinstance(discovered_count, int) or discovered_count < 0:
+            raise ValueError("discoveredCount must be a non-negative integer")
+        is_complete = payload.get("enumerationIsComplete", True)
+        if not isinstance(is_complete, bool):
+            raise ValueError("enumerationIsComplete must be a boolean")
+        return cls(
+            client_run_id=client_run_id,
+            property_detail_id="",
+            discovered_on_page=1,
+            schema_version=schema_version,
+            kind=KIND_ENUMERATION_COMPLETE,
+            discovered_count=discovered_count,
+            enumeration_is_complete=is_complete,
+        )
+
+    @classmethod
+    def enumeration_complete(
+        cls,
+        *,
+        client_run_id: str,
+        discovered_count: int,
+        is_complete: bool,
+    ) -> PropertyWorkItem:
+        return cls(
+            client_run_id=client_run_id,
+            property_detail_id="",
+            discovered_on_page=1,
+            kind=KIND_ENUMERATION_COMPLETE,
+            discovered_count=discovered_count,
+            enumeration_is_complete=is_complete,
+        )
+
+
+@dataclass(frozen=True)
+class ReceivedWorkItem:
+    item: PropertyWorkItem | None
+    receipt_handle: str
+    receive_count: int
+    raw_body: str
+
+
+def parse_message_body(body: str) -> PropertyWorkItem:
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ValueError("message body is not valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("message body must be a JSON object")
+    return PropertyWorkItem.from_wire(payload)
+
+
+def original_message_payload(raw_body: str) -> Any:
+    try:
+        return json.loads(raw_body)
+    except json.JSONDecodeError:
+        return raw_body

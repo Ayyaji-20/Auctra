@@ -88,6 +88,21 @@ class LocalJsonBatchSink:
         )
 
 
+def max_accepted_batch_sequence(run_dir: Path) -> int:
+    """Return the highest batch sequence already written for a local run."""
+    if not run_dir.is_dir():
+        return 0
+    last_sequence = 0
+    for path in run_dir.glob("batch-*.json"):
+        stem = path.stem.removeprefix("batch-")
+        try:
+            sequence = int(stem)
+        except ValueError:
+            continue
+        last_sequence = max(last_sequence, sequence)
+    return last_sequence
+
+
 def _contract_version_from_manifest() -> str:
     manifest_path = api_contracts_root() / "manifest.json"
     if not manifest_path.is_file():

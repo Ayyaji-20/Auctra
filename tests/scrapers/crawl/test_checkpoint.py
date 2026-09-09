@@ -177,6 +177,24 @@ def test_from_wire_accepts_checkpoints_written_before_run_start_tracking():
 
     assert restored.crawl_run_id is None
     assert restored.run_started_at == legacy["updatedAt"]
+    assert restored.enumeration_complete is False
+
+
+def test_checkpoint_tracks_enumeration_complete():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    advanced = checkpoint.after_page_enumerated(completed_page=3)
+    assert advanced.next_page == 4
+    finished = advanced.mark_enumeration_complete()
+    assert finished.enumeration_complete is True
+    assert finished.status == "active"
+    restored = CrawlCheckpoint.from_wire(finished.to_wire())
+    assert restored.enumeration_complete is True
 
 
 def test_local_file_checkpoint_store_save_load_finalize(tmp_path):

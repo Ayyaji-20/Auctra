@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Callable
+
+from scrapers.workqueue.base import PropertyWorkQueue
+
+logger = logging.getLogger(__name__)
+
+
+class VisibilityHeartbeat:
+    """Extend visibility for all in-flight SQS messages on a fixed interval."""
+
+    def __init__(
+        self,
+        queue: PropertyWorkQueue,
+        *,
+        interval_seconds: int,
+        visibility_seconds: int,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._queue = queue
+        self._interval_seconds = interval_seconds
+        self._visibility_seconds = visibility_seconds
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._handles: set[str] = set()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run,
+            name="sqs-visibility-heartbeat",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=self._interval_seconds + 1)
+        self._thread = None
+
+    def register(self, receipt_handle: str) -> None:
+        with self._lock:
+            self._handles.add(receipt_handle)
+
+    def deregister(self, receipt_handle: str) -> None:
+        with self._lock:
+            self._handles.discard(receipt_handle)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._sleep(float(self._interval_seconds))
+            if self._stop.is_set():
+                break
+            with self._lock:
+                handles = list(self._handles)
+            if not handles:
+                continue
+            try:
+                self._queue.heartbeat(
+                    handles,
+                    seconds=self._visibility_seconds,
+                )
+            except Exception:
+                logger.warning("SQS visibility heartbeat tick failed", exc_info=True)

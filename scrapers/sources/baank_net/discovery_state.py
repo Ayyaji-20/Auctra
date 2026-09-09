@@ -55,7 +55,7 @@ def discovery_summary_payload(
     client_run_id: str | None,
     mapping_errors: list[dict[str, JsonValue]],
 ) -> dict[str, JsonValue]:
-    return {
+    payload: dict[str, JsonValue] = {
         "source": source,
         "clientRunId": client_run_id,
         "runMode": run_mode_for(discovery),
@@ -77,8 +77,10 @@ def discovery_summary_payload(
         "paginationLoopDetected": discovery.pagination_loop_detected,
         "mappingErrors": mapping_errors,
         "listingRefs": [listing_ref_payload(ref) for ref in discovery.listing_refs],
-        "properties": discovery.raw_properties,
     }
+    if discovery.raw_properties:
+        payload["properties"] = discovery.raw_properties
+    return payload
 
 
 def read_discovery_payload(path: Path) -> tuple[dict[str, Any] | None, str | None]:

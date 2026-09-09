@@ -13,7 +13,7 @@ output/baank_net/runs/{clientRunId}/crawl-run-summary.json
 - **Start** — written when the crawl opens (`phase: "started"`, correlation fields only)
 - **Finish** — same file overwritten when the run settles (`phase: "finished"`, full counters)
 
-Existing `discoveries/` and `batches/` outputs are unchanged.
+Existing `discoveries/` (listingRefs index) and local-sink `batches/` outputs are unchanged.
 
 ## What is reported
 

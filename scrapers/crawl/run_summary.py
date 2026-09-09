@@ -220,6 +220,17 @@ def _metrics_payload(metrics: RunMetrics) -> dict[str, Any]:
     return {
         "handoffRetryCount": metrics.handoff_retry_count,
         "sourceHttpRetryCount": metrics.source_http_retry_count,
+        "queueEnqueuedCount": metrics.queue_enqueued_count,
+        "queueProcessedCount": metrics.queue_processed_count,
+        "queueTransientRetryCount": metrics.queue_transient_retry_count,
+        "queueDeadLetteredCount": metrics.queue_dead_lettered_count,
+        "queuePoisonCount": metrics.queue_poison_count,
+        "queueDuplicateSkippedCount": metrics.queue_duplicate_skipped_count,
+        "queueHeartbeatFailureCount": metrics.queue_heartbeat_failure_count,
+        "queueCircuitBreakerTrips": metrics.queue_circuit_breaker_trips,
+        "queueMappingBreakerTrips": metrics.queue_mapping_breaker_trips,
+        "queueFinalDrainTimedOut": metrics.queue_final_drain_timed_out,
+        "queueRunDowngradedComplete": metrics.queue_run_downgraded_complete,
     }
 
 

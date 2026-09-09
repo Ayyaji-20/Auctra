@@ -113,8 +113,8 @@ def test_handoff_failure_preserves_checkpoint(
     checkpoint = store.load(scraper.last_checkpoint.client_run_id)
     assert checkpoint is not None
     assert checkpoint.status == "active"
-    assert checkpoint.last_completed_page is None
-    assert checkpoint.next_page == 1
+    assert checkpoint.last_completed_page == 1
+    assert checkpoint.next_page == 2
     assert checkpoint.last_accepted_batch_sequence == 0
 
 

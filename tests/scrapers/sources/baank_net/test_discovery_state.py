@@ -71,6 +71,16 @@ def test_discovery_summary_payload_round_trips_listing_refs():
     assert refs[0].raw_source == {"propertyDetailId": 295100}
 
 
+def test_discovery_summary_payload_omits_raw_listings_when_empty():
+    payload = discovery_summary_payload(
+        _discovery(raw_properties=[]),
+        source="baank_net",
+        client_run_id="run-1",
+        mapping_errors=[],
+    )
+    assert "properties" not in payload
+
+
 def test_read_discovery_payload_missing_file_is_not_a_warning(tmp_path):
     payload, warning = read_discovery_payload(tmp_path / "absent.json")
     assert payload is None

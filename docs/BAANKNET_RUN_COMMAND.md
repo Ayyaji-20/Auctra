@@ -4,20 +4,22 @@ Operator reference for the scheduled one-shot crawl command (GitLab issue: sched
 
 ## Command
 
-```powershell
-py run.py baanknet run [--resume CLIENT_RUN_ID]
+```bash
+python run.py baanknet run [--resume CLIENT_RUN_ID]
 ```
 
-Backward-compatible alias: `py run.py baanknet --once [--resume CLIENT_RUN_ID]`
+Backward-compatible alias: `python run.py baanknet --once [--resume CLIENT_RUN_ID]`
 
-Long-lived daemon (unchanged): `py run.py baanknet` or `py run.py baanknet daemon`
+Long-lived production: `python run.py scrapers` (starts daemon + worker from `config/scrapers.yaml`).
+
+Debug a single process: `python run.py baanknet daemon` or `python run.py baanknet worker`.
 
 ## What it does
 
 1. **Preflight** — validates settings and scope before any BaankNet HTTP request
 2. **Policy check** (HTTP sink only) — `GET /api/v1/ingestion/me`; skips if `status != ACTIVE` or before `nextRunAt`
 3. **Resume** — uses `--resume` when given; otherwise auto-resumes a fresh in-scope checkpoint (< 24h)
-4. **Crawl** — existing `BaankNetScraper.scrape()` pipeline (unchanged)
+4. **Crawl** — `BaankNetScraper.scrape()` locally (enumerate then drain). Production uses daemon enqueue + worker drain.
 5. **Exit** — documented exit code for schedulers
 
 ## Configuration

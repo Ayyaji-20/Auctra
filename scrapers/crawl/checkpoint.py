@@ -29,6 +29,8 @@ class CrawlCheckpoint:
     run_started_at: str = field(default_factory=lambda: _utc_now_iso())
     # Server run id, recorded once the API accepts the run start.
     crawl_run_id: str | None = None
+    # True after the enumerator finished walking pages (workers may still be draining).
+    enumeration_complete: bool = False
 
     def validate_for_resume(
         self,
@@ -83,6 +85,30 @@ class CrawlCheckpoint:
             status="active",
             updated_at=_utc_now_iso(),
             run_started_at=run_started_at or _utc_now_iso(),
+        )
+
+    def after_page_enumerated(
+        self,
+        *,
+        completed_page: int,
+    ) -> CrawlCheckpoint:
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            next_page=completed_page + 1,
+            last_completed_page=completed_page,
+            status="active",
+            enumeration_complete=False,
+            updated_at=_utc_now_iso(),
+        )
+
+    def mark_enumeration_complete(self) -> CrawlCheckpoint:
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            enumeration_complete=True,
+            status="active",
+            updated_at=_utc_now_iso(),
         )
 
     def after_page_accepted(
@@ -144,6 +170,7 @@ class CrawlCheckpoint:
             "updatedAt": self.updated_at,
             "runStartedAt": self.run_started_at,
             "crawlRunId": self.crawl_run_id,
+            "enumerationComplete": self.enumeration_complete,
         }
 
     @classmethod
@@ -192,6 +219,11 @@ class CrawlCheckpoint:
         crawl_run_id = payload.get("crawlRunId")
         updated_at = str(payload["updatedAt"])
         run_started_at = payload.get("runStartedAt")
+        enumeration_complete = payload.get("enumerationComplete", False)
+        if not isinstance(enumeration_complete, bool):
+            raise CheckpointError(
+                f"Invalid checkpoint enumerationComplete: {enumeration_complete!r}"
+            )
 
         return cls(
             client_run_id=str(payload["clientRunId"]),
@@ -207,6 +239,7 @@ class CrawlCheckpoint:
             # own timestamp, which is stable for a given file.
             run_started_at=str(run_started_at) if run_started_at else updated_at,
             crawl_run_id=str(crawl_run_id) if crawl_run_id else None,
+            enumeration_complete=enumeration_complete,
         )
 
 

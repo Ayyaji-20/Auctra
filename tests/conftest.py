@@ -8,6 +8,30 @@ pytest_plugins = ["tests.ingestion.v1.conftest"]
 
 
 @pytest.fixture(autouse=True)
+def _isolate_cwd(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Keep relative output/ writes inside pytest's temp dir, never the repo."""
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch):
+    """Keep BaankNet tests offline unless a case opts into real SQS."""
+    from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+
+    def _default_queue():
+        return InMemoryPropertyWorkQueue()
+
+    monkeypatch.setattr(
+        "scrapers.workqueue.factory.create_property_work_queue",
+        lambda settings, **kwargs: _default_queue(),
+    )
+    monkeypatch.setattr(
+        "scrapers.sources.baank_net.scraper.create_property_work_queue",
+        lambda settings, **kwargs: _default_queue(),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
     """Prevent local shell env vars from affecting tests."""
     for key in list(os.environ):
@@ -17,6 +41,8 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
                 monkeypatch.delenv(key, raising=False)
         if upper.startswith("BAANK_NET_"):
             monkeypatch.delenv(key, raising=False)
+        if upper.startswith("AWS_") or upper.startswith("SQS_"):
+            monkeypatch.delenv(key, raising=False)
         if upper.startswith("INGESTION_"):
             monkeypatch.delenv(key, raising=False)
         # Ingestion API config only; AUCTRA_API_CONTRACTS must survive for CI.
@@ -24,6 +50,12 @@ def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
             "_SCRAPER_CREDENTIAL"
         ):
             monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SQS_QUEUE_NAME", "auctra-baanknet-properties")
+    monkeypatch.setenv("AWS_REGION", "ap-south-1")
+    monkeypatch.setenv("SQS_FINAL_DRAIN_TIMEOUT_SECONDS", "1")
+    monkeypatch.setenv("SQS_WAIT_TIME_SECONDS", "1")
+    monkeypatch.setenv("SQS_EMPTY_RECEIVE_STREAK", "1")
+    monkeypatch.setenv("SQS_HEARTBEAT_INTERVAL_SECONDS", "1")
 
 
 @pytest.fixture

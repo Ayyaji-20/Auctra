@@ -15,6 +15,7 @@ from scrapers.base.daemon import (
     utc_now,
 )
 from scrapers.base.daemon_config import DaemonConfig
+from scrapers.base.exceptions import CrawlPausedError
 from scrapers.base.runtime_config import (
     HttpRuntimeConfigClient,
     RuntimeConfigClient,
@@ -53,8 +54,6 @@ def build_should_continue(
     crawl: the checkpoint is already durable, so we keep going and re-check
     on the next page.
     """
-    from scrapers.base.exceptions import CrawlPausedError
-
     logger = get_logger(LOGGER_NAME)
 
     def should_continue() -> bool:
@@ -94,7 +93,7 @@ def run_one_crawl(
     )
     if shutdown is not None:
         scraper.rate_limit_should_stop = lambda: shutdown.requested
-    auctions = scraper.scrape(
+    auctions = scraper.enumerate_inventory(
         should_continue=build_should_continue(
             config_client,
             shutdown=shutdown,

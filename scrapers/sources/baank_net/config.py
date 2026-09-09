@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class BaankNetConfig(BaseModel):
@@ -14,9 +14,9 @@ class BaankNetConfig(BaseModel):
     bank_name: str | None = None
 
     start_page: int = 1
-    page_size: int = 25
+    page_size: int = 3
     end_page: int | None = None
-    max_pages: int | None = None
+    max_pages: int | None = 1
 
     submit_incomplete_records: bool = True
     listing_request_delay_seconds: float = 60.0

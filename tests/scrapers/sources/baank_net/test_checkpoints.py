@@ -310,7 +310,8 @@ def test_resume_accumulates_discovery_json_count(
 
     merged = json.loads(output_file.read_text(encoding="utf-8"))
     assert merged["count"] == 4
-    assert len(merged["properties"]) == 4
+    assert len(merged["listingRefs"]) == 4
+    assert "properties" not in merged
     assert merged["clientRunId"] == run_id
     assert merged["pagesVisited"] == 2
 

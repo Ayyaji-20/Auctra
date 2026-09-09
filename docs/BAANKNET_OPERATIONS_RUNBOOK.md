@@ -45,11 +45,13 @@ See [BAANKNET_SOURCE_CONTRACT.md](BAANKNET_SOURCE_CONTRACT.md) for field mapping
 
 | Mode | Command | When |
 |------|---------|------|
-| **One-shot (scheduler)** | `py run.py baanknet run` | systemd/cron, CI-style jobs |
-| **One-shot (alias)** | `py run.py baanknet --once` | Same as `run` |
-| **Daemon** | `py run.py baanknet` | Long-lived; polls `GET /me` every 300s |
-| **Local dev** | `INGESTION_SINK=local py run.py baanknet run` | No backend required |
-| **Resume** | `py run.py baanknet run --resume {clientRunId}` | After interrupt or policy pause |
+| **Supervisor** | `python run.py scrapers` | Production: start daemon + worker from `config/scrapers.yaml` |
+| **Worker** | `python run.py baanknet worker` | Debug: drain SQS only (one process per queue) |
+| **Daemon** | `python run.py baanknet daemon` | Debug: poll API and enqueue discoveries |
+| **Local one-shot** | `python run.py baanknet run` | Tests / local JSON sink (not production topology) |
+| **One-shot (alias)** | `python run.py baanknet --once` | Same as `run` |
+| **Local dev** | `INGESTION_SINK=local python run.py baanknet run` | No backend required |
+| **Resume** | `python run.py baanknet run --resume {clientRunId}` | Resume a local one-shot after interrupt |
 
 Exit codes: [BAANKNET_RUN_COMMAND.md](BAANKNET_RUN_COMMAND.md).
 
@@ -59,13 +61,16 @@ Runtime policy (`nextRunAt`, `status`): [BAANKNET_RUNTIME_POLICY.md](BAANKNET_RU
 
 ## 4. Expected outputs
 
-| Artifact | Path |
-|----------|------|
-| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` |
-| Discovery summary | `output/baank_net/discoveries/{clientRunId}.json` |
-| Batch envelopes | `output/baank_net/batches/{clientRunId}/batch-*.json` |
-| Batch run summary | `output/baank_net/batches/{clientRunId}/run-summary.json` |
-| **Crawl run summary (#18)** | `output/baank_net/runs/{clientRunId}/crawl-run-summary.json` |
+Prod HTTP sink writes only what resume and ops need. Listing bodies travel on SQS, not as extra files.
+
+| Artifact | Path | When |
+|----------|------|------|
+| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` | Always — resume cursor |
+| Discovery index | `output/baank_net/discoveries/{clientRunId}.json` | Always — listingRefs + counts (no raw listings) |
+| Crawl run summary | `output/baank_net/runs/{clientRunId}/crawl-run-summary.json` | Always — one small ops file |
+| Batch envelopes | `output/baank_net/batches/{clientRunId}/batch-*.json` | Local JSON sink only |
+
+SQS property messages include `{ schemaVersion, kind, clientRunId, propertyDetailId, discoveredOnPage, listing }`. Workers process from the message. The daemon also enqueues an `enumeration_complete` control message when discovery finishes. The API is the durable record of accepted properties.
 
 ### Log lines to watch
 
@@ -74,6 +79,8 @@ Run started: run start clientRunId=...
 Runtime policy: status=ACTIVE nextRunAt=...
 Page N: hits=... admitted=... duplicates=...
 Batch durably accepted batchId=... seq=...
+Checkpoint advanced after enumeration for run ... completed page N, next page N+1
+Draining queued properties before page enumeration
 Run summary: run clientRunId=... phase=finished ...
 ```
 
@@ -122,6 +129,9 @@ from scrapers.sources.baank_net.e2e_reconcile import (
 | Exit **130** | Ctrl+C / SIGTERM | Resume with `--resume` or auto-resume (<24h) |
 | Exit **1** | Scrape or handoff failure | Check `failure.category` in summary |
 | Handoff **401/403** | Bad or revoked credential | Rotate key in admin |
+| SQS queue missing | LocalStack not started / AWS queue not created | `docker compose -f docker-compose.localstack.yml up -d` |
+| Stuck properties after crash | Messages in-flight or not visible | Resume same `clientRunId`; drain runs at start |
+| `isComplete=false` with DLQ | Permanent mapping/validation failures | Inspect `{queue}-dlq` messages |
 | Count mismatch | Partial page before checkpoint | See §7; re-run reconcile |
 | Duplicate log lines | Logger propagation | Cosmetic; ignore |
 

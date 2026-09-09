@@ -4,7 +4,7 @@ import os
 
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ingestion.v1.constants import V1_LIMITS
@@ -38,10 +38,29 @@ class Settings(BaseSettings):
     daemon_polling_interval_seconds: int = 300
     daemon_checkpoint_max_age_hours: int = 24
 
+    # Property work queue (SQS). Required from .env (SQS_* / AWS_*).
+    sqs_queue_name: str = Field(min_length=1)
+    sqs_visibility_timeout_seconds: int = 120
+    sqs_heartbeat_interval_seconds: int = 30
+    sqs_wait_time_seconds: int = 10
+    sqs_max_messages_per_receive: int = 10
+    sqs_base_backoff_seconds: int = 30
+    sqs_max_backoff_seconds: int = 300
+    sqs_final_drain_timeout_seconds: int = 7200
+    sqs_circuit_breaker_threshold: int = 5
+    sqs_mapping_failure_threshold: int = 5
+    sqs_empty_receive_streak: int = 3
+    aws_region: str = Field(min_length=1)
+    aws_endpoint_url: str | None = None
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="allow",  # allows per-scraper keys like BANK_A_API_KEY in .env
+        extra="allow",
+        populate_by_name=True,
+        env_ignore_empty=True,
     )
 
     @field_validator("scraper_request_delay_seconds")
@@ -82,12 +101,73 @@ class Settings(BaseSettings):
     @field_validator(
         "daemon_polling_interval_seconds",
         "daemon_checkpoint_max_age_hours",
+        "sqs_visibility_timeout_seconds",
+        "sqs_heartbeat_interval_seconds",
+        "sqs_wait_time_seconds",
+        "sqs_max_messages_per_receive",
+        "sqs_base_backoff_seconds",
+        "sqs_max_backoff_seconds",
+        "sqs_final_drain_timeout_seconds",
+        "sqs_circuit_breaker_threshold",
+        "sqs_mapping_failure_threshold",
+        "sqs_empty_receive_streak",
     )
     @classmethod
-    def daemon_settings_must_be_positive(cls, value: int) -> int:
+    def positive_int_settings(cls, value: int) -> int:
         if value <= 0:
-            raise ValueError("daemon settings must be greater than 0")
+            raise ValueError("setting must be greater than 0")
         return value
+
+    @field_validator("sqs_max_messages_per_receive")
+    @classmethod
+    def sqs_max_messages_per_receive_cap(cls, value: int) -> int:
+        if value > 10:
+            raise ValueError("sqs_max_messages_per_receive must be <= 10")
+        return value
+
+    @field_validator("sqs_heartbeat_interval_seconds")
+    @classmethod
+    def heartbeat_must_be_less_than_visibility(
+        cls,
+        value: int,
+        info,
+    ) -> int:
+        visibility = info.data.get("sqs_visibility_timeout_seconds")
+        if isinstance(visibility, int) and value >= visibility:
+            raise ValueError(
+                "sqs_heartbeat_interval_seconds must be strictly less than "
+                "sqs_visibility_timeout_seconds"
+            )
+        return value
+
+    @field_validator("aws_endpoint_url", mode="before")
+    @classmethod
+    def aws_endpoint_url_empty_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
+
+    @field_validator(
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        mode="before",
+    )
+    @classmethod
+    def aws_optional_secret_empty_is_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
+
+    def aws_sqs_client_kwargs(self) -> dict[str, object]:
+        """boto3 SQS kwargs from .env (endpoint + keys for LocalStack; region-only for AWS)."""
+        kwargs: dict[str, object] = {"region_name": self.aws_region}
+        if self.aws_endpoint_url:
+            kwargs["endpoint_url"] = self.aws_endpoint_url
+        if self.aws_access_key_id:
+            kwargs["aws_access_key_id"] = self.aws_access_key_id
+        if self.aws_secret_access_key:
+            kwargs["aws_secret_access_key"] = self.aws_secret_access_key
+        return kwargs
 
     @field_validator(
         "ingestion_handoff_base_delay_seconds",

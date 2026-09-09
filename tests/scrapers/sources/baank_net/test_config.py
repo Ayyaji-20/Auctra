@@ -7,12 +7,12 @@ from scrapers.sources.baank_net import BaankNetConfig
 
 def test_baank_net_defaults():
     config = BaankNetConfig()
-    assert config.city_id == 3974
-    assert config.city_name == "Bengaluru"
-    assert config.bank_id == 11
-    assert config.bank_name == "Union Bank of India"
+    assert config.city_id is None
+    assert config.city_name is None
+    assert config.bank_id is None
+    assert config.bank_name is None
     assert config.start_page == 1
-    assert config.page_size == 1
+    assert config.page_size == 3
     assert config.end_page is None
     assert config.max_pages == 1
     assert config.submit_incomplete_records is True

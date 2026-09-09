@@ -1,0 +1,10 @@
+services:
+  localstack:
+    image: localstack/localstack:4.4.0
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: sqs
+      AWS_DEFAULT_REGION: ap-south-1
+    volumes:
+      - ./scripts/localstack/init-sqs.sh:/etc/localstack/init/ready.d/init-sqs.sh

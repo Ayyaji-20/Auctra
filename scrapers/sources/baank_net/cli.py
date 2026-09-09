@@ -7,17 +7,21 @@ from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig
 from scrapers.sources.baank_net.daemon import run_daemon
 from scrapers.sources.baank_net.run_command import run_to_completion
+from scrapers.sources.baank_net.worker import run_worker
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the BAANKNET scraper (scheduled run or long-lived daemon).",
+        description=(
+            "BAANKNET ingestion. Production is daemon + worker "
+            "(python run.py scrapers)."
+        ),
     )
     subparsers = parser.add_subparsers(dest="command")
 
     run_parser = subparsers.add_parser(
         "run",
-        help="Scheduled run-to-completion: crawl once, finalize, and exit.",
+        help="Local one-shot crawl for tests and the local JSON sink.",
     )
     run_parser.add_argument(
         "--resume",
@@ -27,7 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser(
         "daemon",
-        help="Long-lived daemon that polls runtime policy and crawls on schedule.",
+        help="Long-lived daemon: poll API schedule and enqueue listing discoveries.",
+    )
+
+    subparsers.add_parser(
+        "worker",
+        help="Long-lived worker: poll SQS and process queued property details.",
     )
 
     # Backward-compatible flags when no subcommand is given.
@@ -47,6 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _resolve_mode(args: argparse.Namespace, settings: Settings) -> str:
     if args.command == "daemon":
         return "daemon"
+    if args.command == "worker":
+        return "worker"
     if args.command == "run" or args.once or args.resume is not None:
         return "run"
     if settings.ingestion_sink == "http":
@@ -67,6 +78,10 @@ def main(argv: list[str] | None = None) -> None:
 
     if mode == "daemon":
         run_daemon(settings, source_config)
+        raise SystemExit(0)
+
+    if mode == "worker":
+        run_worker(settings, source_config)
         raise SystemExit(0)
 
     raise SystemExit(

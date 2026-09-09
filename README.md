@@ -6,8 +6,9 @@ Collection of scrapers for extracting auction data, pre-processing, and dispatch
 
 ```
 auctra-scrapers/
-├── config/                 # App settings only (.env): HTTP, ingestion, checkpoints
-│   └── settings.py
+├── config/                 # App settings (.env) + supervisor toggles
+│   ├── settings.py
+│   └── scrapers.yaml       # Which sources `python run.py scrapers` starts
 ├── models/                 # Shared data shapes returned by every scraper
 │   └── auction.py          # AuctionSubmission, PropertySubmission, Address, ...
 ├── scrapers/
@@ -17,6 +18,7 @@ auctra-scrapers/
 │   │   ├── daemon_config.py  # Poll interval, checkpoint max age
 │   │   ├── runtime_config.py # GET /me policy: status, nextRunAt, interval
 │   │   └── exceptions.py   # ScrapeError, CrawlPausedError
+│   ├── supervisor/         # One-command process supervisor (daemon + worker)
 │   ├── sinks/              # Batch output sinks (local JSON, ingestion API, factory)
 │   ├── handoff/            # Recoverable batch submission with retries (#13)
 │   └── sources/            # One self-contained package per source
@@ -43,6 +45,8 @@ auctra-scrapers/
 | Path | Purpose |
 |------|---------|
 | `config/settings.py` | Source-agnostic app settings (.env): HTTP, ingestion, checkpoints |
+| `config/scrapers.yaml` | Operator toggles for `python run.py scrapers` (which sources to start) |
+| `scrapers/supervisor/` | Parent process that starts each enabled source's daemon and worker |
 | `scrapers/sources/baank_net/config.py` | BaankNet launch scope, pagination, pacing, and credential (edit in file) |
 | `models/auction.py` | Normalized output every scraper must produce |
 | `scrapers/base/` | Auth, HTTP, rate limiting, logging, validation — children only parse |
@@ -219,10 +223,10 @@ py scrapers\sources\baank_net\run.py
 
 ### Output
 
-- Per-run output file: `output/baank_net/discoveries/{clientRunId}.json` (gitignored); updated atomically after every accepted page
-- All BaankNet artifacts are grouped below `output/baank_net/`: `discoveries/`, `batches/`, and `checkpoints/`
+- Per-run output file: `output/baank_net/discoveries/{clientRunId}.json` (gitignored); slim index of `listingRefs` + run metadata, rewritten after each accepted page
+- All BaankNet artifacts are grouped below `output/baank_net/`: `discoveries/`, `checkpoints/`, `runs/`, and (local sink only) `batches/`
 - Resuming a run reuses that run's JSON file; starting a new run creates a new file and preserves previous run output
-- Includes `listingRefs`, raw `_source` properties, and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`)
+- Includes `listingRefs` and run metadata (`runMode`, `runState`, `isComplete`, `stopReason`, `durationSeconds`, `pagesVisited`, `duplicatesSkipped`, `visitedDiscoveryStates`, `paginationLoopDetected`). Raw listing bodies are not stored here; they travel on SQS.
 - `runMode` is `RUNNING` during a crawl, `ABORTED` after `Ctrl+C`, `FAILED` after an error, and `COMPLETE` only after source termination
 - Same-run dedupe uses an in-memory seen set keyed `BAANKNET:{propertyDetailId}`; it resets on the next run
 - Local/dev with a page bound (`end_page` or `max_pages`) in source config → `LIMITED` / `isComplete: false`
@@ -272,20 +276,20 @@ py run.py baanknet
 
 ## Scheduled run-to-completion
 
-Use this when a **scheduler, cron, or systemd timer** should run one full crawl and exit.
+Production scheduling is the long-running supervisor (`python run.py scrapers`), not cron. The `run` command is a local one-shot for tests and the JSON sink.
 
-```powershell
-# Official scheduler command
-py run.py baanknet run
+```bash
+# Local one-shot
+python run.py baanknet run
 
 # Auto-resume a fresh in-scope checkpoint (< 24h), or start new
-py run.py baanknet run
+python run.py baanknet run
 
 # Resume a specific run
-py run.py baanknet run --resume <clientRunId>
+python run.py baanknet run --resume <clientRunId>
 
 # Backward compatible alias
-py run.py baanknet --once
+python run.py baanknet --once
 ```
 
 Before any BaankNet HTTP work, the command:
@@ -349,18 +353,33 @@ pytest -m integration tests/integration/test_baanknet_e2e.py -q
 
 **Dev vs production:** set `INGESTION_RUN_MODE=DEVELOPMENT` with page caps for POC runs (`isComplete=false`). Production inventory runs use `TARGETED` with no `end_page` / `max_pages` — preflight rejects that mismatch.
 
-## Production daemon (HTTP sink)
+## Production daemon and worker (HTTP sink)
 
-When `INGESTION_SINK=http`, `py run.py baanknet` (no subcommand) runs as a **long-lived daemon**. Use `run` for one-shot scheduled work.
+```bash
+python run.py scrapers
+```
 
-```powershell
-# Long-lived daemon (polls /me, crawls on schedule)
-py run.py baanknet
-py run.py baanknet daemon
+From a virtualenv this works on Windows, macOS, and Linux. On Windows without `python` on PATH, use `py run.py scrapers`.
 
-# One-shot scheduled crawl
-py run.py baanknet run
-py run.py baanknet --once
+Toggle sources in `config/scrapers.yaml`. API `ACTIVE` / `DISABLED` remains the schedule switch.
+
+```bash
+python run.py scrapers --dry-run
+```
+
+| Command | Role |
+|---|---|
+| `python run.py scrapers` | Start daemon + worker for each enabled source |
+| `python run.py baanknet daemon` | Debug: `GET /me` → discover → enqueue |
+| `python run.py baanknet worker` | Debug: poll SQS → details/assets → batches |
+| `python run.py baanknet run` | Local one-shot for tests / local JSON sink |
+
+Run **one worker** per queue. If a child exits, the supervisor stops the others and exits non-zero. Schedule stays in the API (`nextRunAt`). Do not cron scrape times.
+
+```bash
+# Local one-shot (not the production topology)
+python run.py baanknet run
+python run.py baanknet --once
 ```
 
 ### Runtime policy
@@ -547,6 +566,57 @@ Handoff retries are separate from low-level `HTTP_RETRIES` on the transport; bot
 | `INGESTION_HANDOFF_MAX_DELAY_SECONDS` | `30.0` | Cap on backoff delay |
 
 Run completion uses `complete_run` when the crawl ends normally over HTTP (`isComplete` reflects discovery — `false` when `end_page` or `max_pages` is set in source config). Terminal handoff failures use `fail_run`.
+
+## Property work queue (SQS)
+
+BaankNet property processing is **SQS-only**. Production splits discovery and processing:
+
+- **daemon** walks listing pages and enqueues each listing (payload in the SQS message) plus a final `enumeration_complete` marker.
+- **worker** polls SQS, maps/enriches records, uploads assets, submits batches, and reports run-complete when the marker is seen and the queue is idle.
+
+`python run.py baanknet run` is a local/test helper that enumerates and drains in one process. Production is always daemon + worker.
+
+### Flow
+
+1. **Enumerate page** — fetch listing page; enqueue `{ clientRunId, propertyDetailId, discoveredOnPage, listing }`.
+2. **Checkpoint enumeration** — advance `nextPage` after enqueue.
+3. **Enumeration complete** — daemon enqueues a control message and sets `enumerationComplete` on the checkpoint. Workers do not need a shared disk to finish the run.
+4. **Worker drain** — fetch details, map records, upload assets (HTTP sink), buffer batches, hand off to API.
+5. **Run complete** — worker reports complete when the control message is processed, in-flight work is empty, and SQS looks idle.
+6. **Resume** — daemon resumes from checkpoint `nextPage`; worker acks leftovers and ignores in-process duplicates.
+
+Messages are deleted only after batch acceptance (property work) or after the control message is recorded. Handoff failures release in-flight leases so work is retried.
+
+### SQS configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SQS_QUEUE_NAME` | `auctra-baanknet-properties` | Main work queue name |
+| `AWS_REGION` | `ap-south-1` | AWS region |
+| `AWS_ENDPOINT_URL` | unset | Set to `http://localhost:4566` for LocalStack |
+| `SQS_VISIBILITY_TIMEOUT_SECONDS` | `120` | Initial message visibility |
+| `SQS_HEARTBEAT_INTERVAL_SECONDS` | `30` | Visibility extension interval |
+| `SQS_WAIT_TIME_SECONDS` | `10` | Long-poll wait on receive |
+| `SQS_MAX_MESSAGES_PER_RECEIVE` | `10` | Messages per receive (SQS cap is 10) |
+| `SQS_BASE_BACKOFF_SECONDS` | `30` | Transient failure release delay base |
+| `SQS_MAX_BACKOFF_SECONDS` | `300` | Cap on release delay |
+| `SQS_FINAL_DRAIN_TIMEOUT_SECONDS` | `7200` | End-of-run queue drain timeout |
+| `SQS_CIRCUIT_BREAKER_THRESHOLD` | `5` | Consecutive transient failures before abort |
+| `SQS_EMPTY_RECEIVE_STREAK` | `3` | Empty receives before drain considers queue idle |
+
+LocalStack for offline dev (see `.env.local.example`):
+
+```bash
+# Start LocalStack Desktop, then create queues once:
+#   .\scripts\localstack\create-queues.ps1
+# Copy .env.local.example → .env
+
+py run.py baanknet run
+```
+
+Production AWS (see `.env.production.example`): leave `AWS_ENDPOINT_URL` unset; set region, queue name, and IAM role or keys in `.env` only.
+
+Unit tests use an in-memory queue automatically (`tests/conftest.py`).
 
 ## Architecture
 

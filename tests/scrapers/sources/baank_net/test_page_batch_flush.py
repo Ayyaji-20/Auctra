@@ -140,9 +140,14 @@ def test_resume_aligns_starting_sequence_with_server(
     from scrapers.crawl.checkpoint import CrawlCheckpoint
     from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 
+    resume_source_config = make_source_config(
+        page_size=2,
+        max_pages=None,
+        output_dir=flush_source_config.output_dir,
+    )
     scope_scraper = BaankNetScraper(
         flush_settings,
-        source_config=flush_source_config,
+        source_config=resume_source_config,
     )
     store.save(
         CrawlCheckpoint(
@@ -165,7 +170,7 @@ def test_resume_aligns_starting_sequence_with_server(
     )
     scraper = BaankNetScraper(
         settings,
-        source_config=flush_source_config,
+        source_config=resume_source_config,
         batch_sink_factory=lambda _client_run_id: sink,
     )
     scraper.output_file = str(tmp_path / "discovery.json")

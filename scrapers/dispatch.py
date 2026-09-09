@@ -3,21 +3,12 @@ from __future__ import annotations
 import importlib
 import sys
 
-SOURCES: dict[str, str] = {
-    "baanknet": "scrapers.sources.baank_net.cli",
-}
-
-
-def _normalize(name: str) -> str:
-    return name.lower().replace("-", "").replace("_", "")
-
-
-def available_sources() -> list[str]:
-    return sorted(SOURCES)
+from scrapers.registry import SOURCES, available_sources, normalize_source_name
+from scrapers.supervisor.cli import main as supervisor_main
 
 
 def dispatch(source_name: str, *, argv: list[str] | None = None) -> None:
-    module_path = SOURCES.get(_normalize(source_name))
+    module_path = SOURCES.get(normalize_source_name(source_name))
     if module_path is None:
         known = ", ".join(available_sources())
         raise SystemExit(f"Unknown source {source_name!r}. Known sources: {known}")
@@ -36,14 +27,22 @@ def dispatch(source_name: str, *, argv: list[str] | None = None) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] in ("-h", "--help"):
-        print("Usage: py run.py <source> [options]")
+        print("Usage: python run.py <source> [options]")
+        print("       Windows without python on PATH: py run.py <source> [options]")
         print("Sources:", ", ".join(available_sources()))
         print()
-        print("  py run.py baanknet run              Scheduled run-to-completion")
-        print("  py run.py baanknet daemon           Long-running daemon (HTTP sink)")
-        print("  py run.py baanknet --once           Same as run (backward compatible)")
-        print("  py run.py baanknet run --resume ID  Resume one-shot crawl")
+        print("  python run.py scrapers                  Start enabled sources (daemon + worker)")
+        print("  python run.py scrapers --dry-run        Print processes that would start")
+        print("  python run.py baanknet daemon           Scheduler: discover + enqueue")
+        print("  python run.py baanknet worker           Process SQS property queue")
+        print("  python run.py baanknet run              Local one-shot (tests / local JSON sink)")
+        print("  python run.py baanknet --once           Same as run")
+        print("  python run.py baanknet run --resume ID  Resume a local one-shot crawl")
         raise SystemExit(0 if args else 2)
+
+    if args[0] == "scrapers":
+        supervisor_main(args[1:])
+        return
 
     source = args[0]
     source_argv = args[1:]

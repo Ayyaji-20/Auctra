@@ -27,6 +27,11 @@ def test_resolve_mode_daemon_subcommand():
     assert _resolve_mode(_Args(command="daemon"), settings) == "daemon"
 
 
+def test_resolve_mode_worker_subcommand():
+    settings = Settings(ingestion_sink="local", _env_file=None)
+    assert _resolve_mode(_Args(command="worker"), settings) == "worker"
+
+
 def test_resolve_mode_http_default_is_daemon():
     settings = Settings(ingestion_sink="http", _env_file=None)
     assert _resolve_mode(_Args(), settings) == "daemon"
@@ -48,6 +53,14 @@ def test_main_run_subcommand(mock_run):
         main(["run"])
     assert exc.value.code == 0
     mock_run.assert_called_once()
+
+
+@patch("scrapers.sources.baank_net.cli.run_worker")
+def test_main_worker_subcommand(mock_worker):
+    with pytest.raises(SystemExit) as exc:
+        main(["worker"])
+    assert exc.value.code == 0
+    mock_worker.assert_called_once()
 
 
 @patch("scrapers.sources.baank_net.cli.run_daemon")

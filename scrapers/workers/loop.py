@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+
+from scrapers.workqueue.base import PropertyWorkQueue
+from scrapers.workqueue.models import ReceivedWorkItem
+from scrapers.workqueue.shutdown import ShutdownSignal
+
+
+class PropertyWorkerLoop:
+    def __init__(
+        self,
+        *,
+        queue: PropertyWorkQueue,
+        handle_batch: Callable[[list[ReceivedWorkItem]], None],
+        shutdown: ShutdownSignal,
+        logger: logging.Logger,
+        max_messages: int,
+        idle_hook: Callable[[], None] | None = None,
+    ) -> None:
+        self._queue = queue
+        self._handle_batch = handle_batch
+        self._shutdown = shutdown
+        self._logger = logger
+        self._max_messages = max_messages
+        self._idle_hook = idle_hook
+
+    def run_forever(self) -> None:
+        self._logger.info("Property worker loop started")
+        try:
+            while not self._shutdown.requested:
+                received = self._queue.receive(max_messages=self._max_messages)
+                if not received:
+                    if self._idle_hook is not None:
+                        self._idle_hook()
+                    continue
+                self._logger.info(
+                    "Received %s SQS message(s) queuePending=%s inFlight=%s",
+                    len(received),
+                    self._queue.pending_count(),
+                    self._queue.not_visible_count(),
+                )
+                try:
+                    self._handle_batch(received)
+                except Exception:
+                    self._logger.exception("Worker batch handler failed")
+                    time.sleep(1.0)
+        except KeyboardInterrupt:
+            self._shutdown.request()
+        self._logger.info("Property worker loop stopped")

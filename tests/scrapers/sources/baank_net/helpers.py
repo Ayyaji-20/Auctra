@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from collections.abc import Callable
+
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 
@@ -59,6 +61,7 @@ FAST_PACING: dict[str, object] = {
     "detail_request_delay_seconds": 0.01,
     "jitter_min_seconds": 0.0,
     "jitter_max_seconds": 0.0,
+    "max_pages": None,
 }
 
 
@@ -88,13 +91,25 @@ class LocalOnlySink:
         raise AssertionError("write_run_summary should not be called")
 
 
+from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from scrapers.workqueue.base import PropertyWorkQueue
+
+
+def in_memory_work_queue_factory() -> PropertyWorkQueue:
+    return InMemoryPropertyWorkQueue()
+
+
 def make_scraper(
     *,
     app_settings: Settings | None = None,
     source_config: BaankNetConfig | None = None,
+    property_work_queue_factory: Callable[[], PropertyWorkQueue] | None = None,
     **source_overrides: object,
 ) -> BaankNetScraper:
     return BaankNetScraper(
         app_settings or make_settings(),
         source_config=source_config or make_source_config(**source_overrides),
+        property_work_queue_factory=(
+            property_work_queue_factory or in_memory_work_queue_factory
+        ),
     )

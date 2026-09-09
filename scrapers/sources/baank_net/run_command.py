@@ -21,6 +21,7 @@ from scrapers.base.runtime_config import (
     ScraperRuntimeConfig,
     log_runtime_policy,
 )
+from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.handoff import HandoffError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net import exit_codes as codes
@@ -29,7 +30,6 @@ from scrapers.sources.baank_net.checkpoint_policy import (
     plan_run_resume,
 )
 from scrapers.sources.baank_net.daemon import build_should_continue
-from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.sources.baank_net.run_outcome import resolve_exit_code
 from scrapers.sources.baank_net.run_policy import RunStartDecision, evaluate_run_start
 from scrapers.sources.baank_net.run_preflight import PreflightError, validate_run_preflight

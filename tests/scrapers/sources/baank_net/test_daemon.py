@@ -154,7 +154,7 @@ def test_should_continue_keeps_crawling_when_config_unavailable():
 @patch("scrapers.sources.baank_net.daemon.BaankNetScraper")
 def test_run_one_crawl_raises_pause_from_scraper(mock_scraper_cls):
     scraper = MagicMock()
-    scraper.scrape.side_effect = CrawlPausedError("paused")
+    scraper.enumerate_inventory.side_effect = CrawlPausedError("paused")
     mock_scraper_cls.return_value = scraper
     client = MagicMock()
     client.fetch.return_value = _runtime()
@@ -167,4 +167,4 @@ def test_run_one_crawl_raises_pause_from_scraper(mock_scraper_cls):
             resume_client_run_id=None,
         )
 
-    scraper.scrape.assert_called_once()
+    scraper.enumerate_inventory.assert_called_once()
