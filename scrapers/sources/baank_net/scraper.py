@@ -10,9 +10,8 @@ from typing import Any, ClassVar
 from urllib.parse import urlencode
 
 from config.settings import Settings
-from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
+from ingestion.v1.batching import BatchBuffer, BatchRunSummary
 from ingestion.v1.constants import CONTRACT_VERSION
-from ingestion.v1.envelope import build_run_start_request
 from ingestion.v1.identity import resolve_listing_identity
 from ingestion.assets import RecordAssetUploader
 from scrapers.sources.baank_net.source_snapshot import (
@@ -26,7 +25,6 @@ from ingestion.v1.inventory import (
     may_report_run_complete,
     resolve_is_complete,
 )
-from ingestion.v1.serializer import serialize_record
 from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
@@ -34,13 +32,12 @@ from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlChe
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_metrics import (
     RunMetrics,
-    record_handoff_retry,
     record_queue_enqueued,
     record_source_http_retry,
 )
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.crawl.run_summary import CrawlRunSummary
-from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
+from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -49,7 +46,10 @@ from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.models import PropertyWorkItem
 from scrapers.workqueue.stores import ProcessedMarkerStore
-from scrapers.workqueue.processor import PropertyWorkQueueProcessor
+from scrapers.workqueue.processor import (
+    PropertyWorkQueueProcessor,
+    assert_no_foreign_run_messages,
+)
 from scrapers.workqueue.shutdown import ShutdownSignal
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.sources.baank_net.config import BaankNetConfig
@@ -66,8 +66,6 @@ from scrapers.sources.baank_net.constants import (
 )
 from scrapers.sources.baank_net.detail_enrichment import (
     detail_record,
-    enrich_from_detail_api,
-    enrich_from_property_detail_api,
     property_detail_record,
 )
 from scrapers.sources.baank_net.discovery_state import (
@@ -89,6 +87,7 @@ from scrapers.sources.baank_net.models import (
 )
 from scrapers.sources.baank_net.record_mapper import (
     MappingIssue,
+    map_baanknet_item,
     map_listing_item,
 )
 from scrapers.sources.baank_net.parsing import (
@@ -699,6 +698,7 @@ class BaankNetScraper(BaseScraper):
         self._asset_uploader = self._create_asset_uploader(batch_sink)
 
         work_queue = self._create_property_work_queue()
+        assert_no_foreign_run_messages(work_queue, identity.client_run_id)
         queue_processor: PropertyWorkQueueProcessor | None = None
         if drain_queue:
             shutdown = ShutdownSignal()
@@ -706,14 +706,18 @@ class BaankNetScraper(BaseScraper):
             queue_processor = PropertyWorkQueueProcessor(
                 settings=self.settings,
                 queue=work_queue,
-                processed_store=ProcessedMarkerStore(),
+                processed_store=self._processed_marker_store(identity.client_run_id),
                 metrics=self.run_metrics,
                 logger=self.logger,
                 client_run_id=identity.client_run_id,
-                process_listing=self._process_one_listing_ref,
+                process_listing=lambda raw, pid, page: self._process_one_listing_ref(
+                    raw,
+                    pid,
+                    page,
+                    collect=True,
+                ),
                 shutdown=shutdown,
             )
-            queue_processor.assert_queue_available_for_run()
 
         return CrawlRunContext(
             checkpoint_store=checkpoint_store,
@@ -1033,6 +1037,11 @@ class BaankNetScraper(BaseScraper):
             self.checkpoint_dir,
         )
 
+    def _processed_marker_store(self, client_run_id: str) -> ProcessedMarkerStore:
+        return ProcessedMarkerStore(
+            self.checkpoint_dir / f"{client_run_id}.processed.json"
+        )
+
     def _load_resume_checkpoint(
         self,
         checkpoint_store: CheckpointStore,
@@ -1141,34 +1150,6 @@ class BaankNetScraper(BaseScraper):
             updated.next_page,
         )
 
-    def _advance_checkpoint_after_page(
-        self,
-        checkpoint_store: CheckpointStore,
-        *,
-        client_run_id: str,
-        completed_page: int,
-        batch_buffer: BatchBuffer,
-    ) -> None:
-        current = self.last_checkpoint
-        if current is None or current.client_run_id != client_run_id:
-            raise ScrapeError(
-                f"Missing checkpoint state while advancing crawl run {client_run_id!r}"
-            )
-        updated = current.after_page_accepted(
-            completed_page=completed_page,
-            last_accepted_batch_sequence=batch_buffer.last_sequence,
-        )
-        checkpoint_store.save(updated)
-        self.last_checkpoint = updated
-        self.logger.info(
-            "Checkpoint advanced for run %s: completed page %s, next page %s, "
-            "last batch sequence %s",
-            client_run_id,
-            completed_page,
-            updated.next_page,
-            updated.last_accepted_batch_sequence,
-        )
-
     def _create_batch_buffer(
         self,
         identity: CrawlRunIdentity,
@@ -1227,7 +1208,10 @@ class BaankNetScraper(BaseScraper):
     def _create_property_work_queue(self) -> PropertyWorkQueue:
         if self._property_work_queue_factory is not None:
             return self._property_work_queue_factory()
-        return create_property_work_queue(self.settings)
+        return create_property_work_queue(
+            self.settings,
+            queue_name=self.source_config.sqs_queue_name,
+        )
 
     def _create_asset_uploader(
         self,
@@ -1370,15 +1354,14 @@ class BaankNetScraper(BaseScraper):
                 ]
                 queue_processor.complete_batch(record_keys)
 
-    def _create_handoff_coordinator(self) -> PageHandoffCoordinator:
-        return PageHandoffCoordinator(
-            HandoffConfig(
-                max_attempts=self.settings.ingestion_handoff_max_attempts,
-                base_delay_seconds=self.settings.ingestion_handoff_base_delay_seconds,
-                max_delay_seconds=self.settings.ingestion_handoff_max_delay_seconds,
-            ),
-            logger=self.logger,
-            on_retry=lambda: record_handoff_retry(self.run_metrics),
+    def _create_handoff_coordinator(
+        self,
+        metrics: RunMetrics | None = None,
+    ) -> PageHandoffCoordinator:
+        return WorkerSessionRegistry.build_handoff(
+            self.logger,
+            self.settings,
+            metrics if metrics is not None else self.run_metrics,
         )
 
     def _attach_worker_identity(
@@ -1416,7 +1399,7 @@ class BaankNetScraper(BaseScraper):
         self._bind_server_crawl_run(checkpoint_store, batch_sink)
         asset_uploader = self._create_asset_uploader(batch_sink)
         skip_baseline = self.local_skip_count
-        processed_store = ProcessedMarkerStore()
+        processed_store = self._processed_marker_store(client_run_id)
         metrics = RunMetrics()
         processor = PropertyWorkQueueProcessor(
             settings=self.settings,
@@ -1433,11 +1416,7 @@ class BaankNetScraper(BaseScraper):
             ),
             shutdown=shutdown,
         )
-        handoff = WorkerSessionRegistry.build_handoff(
-            self.logger,
-            self.settings,
-            metrics,
-        )
+        handoff = self._create_handoff_coordinator(metrics)
         batch_buffer = self._create_batch_buffer(
             identity,
             batch_sink=batch_sink,
@@ -1731,36 +1710,35 @@ class BaankNetScraper(BaseScraper):
             scope["endPage"] = self.end_page
         return scope
 
-    def _emit_auctions_to_batches(
+    def _map_one_listing(
         self,
-        auctions: list[AuctionSubmission],
+        raw_source: dict[str, JsonValue],
+        property_detail_id: str,
         *,
-        batch_buffer: BatchBuffer,
-        batch_sink: BatchSink,
-        handoff: PageHandoffCoordinator,
-        observed_at: datetime,
-        page: int,
-    ) -> None:
-        pending: list[tuple[dict[str, Any], BatchMeta]] = []
-        for auction in sorted(auctions, key=lambda item: item.external_id):
-            wire = serialize_record(
-                auction,
-                observed_at=observed_at,
-                image_ids=auction.image_document_ids(),
-                lenient=self.source_config.submit_incomplete_records,
-            )
-            pending.extend(batch_buffer.add(wire))
-
-        if not pending:
-            return
-
-        handoff.submit_page_batches(
-            batch_sink,
-            pending,
-            buffer=batch_buffer,
-            page=page,
-            crawl_run_id=self.last_crawl_run_id,
+        asset_uploader: RecordAssetUploader | None = None,
+    ) -> AuctionSubmission | None:
+        snapshot = BaankNetSourceSnapshot(
+            property_detail_id=property_detail_id,
+            listing=raw_source,
         )
+        mapped = self._assemble_mapped_record(
+            raw_source,
+            property_detail_id,
+            snapshot=snapshot,
+        )
+        if mapped is None:
+            return None
+        uploader = (
+            self._asset_uploader if asset_uploader is None else asset_uploader
+        )
+        if uploader is not None:
+            record_key = resolve_listing_identity(mapped).record_key
+            mapped = uploader.upload_record_assets(
+                mapped,
+                record_key=record_key,
+                snapshot_body=build_source_snapshot_bytes(snapshot),
+            )
+        return mapped
 
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         crawl_run = self._begin_crawl_run()
@@ -1800,31 +1778,18 @@ class BaankNetScraper(BaseScraper):
         discovered_on_page: int,
         *,
         asset_uploader: RecordAssetUploader | None = None,
+        collect: bool = False,
     ) -> AuctionSubmission | None:
-        mapped = self._try_map_item(raw_source)
+        mapped = self._map_one_listing(
+            raw_source,
+            property_detail_id,
+            asset_uploader=asset_uploader,
+        )
         if mapped is None:
             self.local_skip_count += 1
             return None
-        snapshot = BaankNetSourceSnapshot(
-            property_detail_id=property_detail_id,
-            listing=raw_source,
-        )
-        mapped = self._enrich_listing_record(
-            mapped,
-            property_detail_id,
-            snapshot=snapshot,
-        )
-        uploader = (
-            self._asset_uploader if asset_uploader is None else asset_uploader
-        )
-        if uploader is not None:
-            record_key = resolve_listing_identity(mapped).record_key
-            mapped = uploader.upload_record_assets(
-                mapped,
-                record_key=record_key,
-                snapshot_body=build_source_snapshot_bytes(snapshot),
-            )
-        self._drained_auctions.append(mapped)
+        if collect:
+            self._drained_auctions.append(mapped)
         return mapped
 
     def _map_listing_refs(
@@ -1835,26 +1800,10 @@ class BaankNetScraper(BaseScraper):
         self.mapping_errors = []
         page_skips = 0
         for ref in listing_refs:
-            mapped = self._try_map_item(ref.raw_source)
+            mapped = self._map_one_listing(ref.raw_source, ref.property_detail_id)
             if mapped is None:
                 page_skips += 1
                 continue
-            snapshot = BaankNetSourceSnapshot(
-                property_detail_id=ref.property_detail_id,
-                listing=ref.raw_source,
-            )
-            mapped = self._enrich_listing_record(
-                mapped,
-                ref.property_detail_id,
-                snapshot=snapshot,
-            )
-            if self._asset_uploader is not None:
-                record_key = resolve_listing_identity(mapped).record_key
-                mapped = self._asset_uploader.upload_record_assets(
-                    mapped,
-                    record_key=record_key,
-                    snapshot_body=build_source_snapshot_bytes(snapshot),
-                )
             auctions.append(mapped)
 
         self._last_page_map_skips = page_skips
@@ -1903,12 +1852,6 @@ class BaankNetScraper(BaseScraper):
                 run.pagination_loop_detected if run is not None else False
             ),
         )
-
-    def _listing_refs_from_discovery_payload(
-        self,
-        payload: dict[str, Any],
-    ) -> list[BaankNetListingRef]:
-        return listing_refs_from_payload(payload)
 
     def _load_discovery_state_for_resume(
         self,
@@ -2077,7 +2020,7 @@ class BaankNetScraper(BaseScraper):
         return extract_properties(body)
 
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
-        """Map listing `_source` into AuctionSubmission. Detail enrichment is separate."""
+        """Map listing `_source` only. Production mapping uses `_assemble_mapped_record`."""
         outcome = map_listing_item(
             item,
             allow_incomplete=self.source_config.submit_incomplete_records,
@@ -2088,28 +2031,30 @@ class BaankNetScraper(BaseScraper):
             self.logger.warning("%s", warning)
         return outcome.auction
 
-    def _enrich_listing_record(
+    def _assemble_mapped_record(
         self,
-        auction: AuctionSubmission,
+        listing: dict[str, JsonValue],
         property_detail_id: str,
         *,
         snapshot: BaankNetSourceSnapshot | None = None,
-    ) -> AuctionSubmission:
-        detail = self._fetch_detail_record(property_detail_id)
-        if detail is not None:
-            if snapshot is not None:
-                snapshot.detail = detail
-            auction = enrich_from_detail_api(auction, detail)
+    ) -> AuctionSubmission | None:
+        """Fetch property-detail then detail, then map with listing as fallback."""
         property_detail = self._fetch_property_detail_record(property_detail_id)
-        if property_detail is not None:
-            if snapshot is not None:
-                snapshot.property_detail = property_detail
-            auction = enrich_from_property_detail_api(
-                auction,
-                property_detail,
-                property_detail_id=property_detail_id,
-            )
-        return auction
+        detail = self._fetch_detail_record(property_detail_id)
+        if snapshot is not None:
+            snapshot.property_detail = property_detail
+            snapshot.detail = detail
+        outcome = map_baanknet_item(
+            listing,
+            detail=detail,
+            property_detail=property_detail,
+            allow_incomplete=self.source_config.submit_incomplete_records,
+        )
+        if outcome.issue is not None:
+            self._record_mapping_error(outcome.issue)
+        for warning in outcome.warnings:
+            self.logger.warning("%s", warning)
+        return outcome.auction
 
     def _detail_headers(self, property_detail_id: str) -> dict[str, str]:
         return {

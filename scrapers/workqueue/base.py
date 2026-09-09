@@ -28,3 +28,10 @@ class PropertyWorkQueue(Protocol):
     def pending_count(self) -> int: ...
 
     def not_visible_count(self) -> int: ...
+
+    def peek_foreign_client_run_ids(
+        self,
+        *,
+        active_client_run_id: str,
+        max_messages: int = 10,
+    ) -> set[str]: ...

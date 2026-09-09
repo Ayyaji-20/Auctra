@@ -1,21 +1,39 @@
-# Pure listing-to-submission mapping. No HTTP, no logging, no scraper state.
+# Map BaankNet listing + detail + property-detail into AuctionSubmission.
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from models.auction import Address, AuctionSubmission, PropertySubmission
+from models.auction import (
+    Address,
+    AreaMeasure,
+    AreaUnit,
+    AuctionSubmission,
+    PropertySubmission,
+)
 from scrapers.sources.baank_net.constants import SOURCE_DETAIL_URL, SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
 from scrapers.sources.baank_net.mapping import (
-    address_line1,
-    map_area,
+    SourceMaps,
+    classify_areas,
     map_images,
-    map_property_type,
-    non_empty_str,
+    map_property_type_from_sources,
     normalize_name,
+    non_empty_str,
     optional_id,
-    parse_datetime,
-    reserve_price,
+    pick_bool,
+    pick_coord,
+    pick_date,
+    pick_datetime,
+    pick_id,
+    pick_int,
+    pick_positive_float,
+    pick_raw,
+    pick_str,
+    pick_string_list,
+    pick_area_unit,
+    reserve_price_from_values,
+    usable_locality,
 )
 from utils.json_types import JsonValue
 
@@ -60,12 +78,25 @@ class RequiredListingFields:
         ]
 
 
+def _sources(
+    listing: dict[str, JsonValue],
+    detail: dict[str, JsonValue] | None,
+    property_detail: dict[str, JsonValue] | None,
+) -> SourceMaps:
+    return (property_detail, detail, listing)
+
+
 def resolve_required_fields(item: dict[str, JsonValue]) -> RequiredListingFields:
+    sources = _sources(item, None, None)
+    return _required_from_sources(sources)
+
+
+def _required_from_sources(sources: SourceMaps) -> RequiredListingFields:
     return RequiredListingFields(
-        bank_name=normalize_name(non_empty_str(item.get("bankName"))),
-        city=normalize_name(non_empty_str(item.get("cityName"))),
-        state=normalize_name(non_empty_str(item.get("stateName"))),
-        line1=normalize_name(address_line1(item)),
+        bank_name=pick_str(sources, "bankName"),
+        city=pick_str(sources, "cityName", "city"),
+        state=pick_str(sources, "stateName", "state"),
+        line1=_address_line1(sources),
     )
 
 
@@ -90,71 +121,168 @@ def auction_availability_warnings(
     return warnings
 
 
-def build_property_submission(
-    item: dict[str, JsonValue],
+def _address_locality(sources: SourceMaps) -> str | None:
+    return usable_locality(pick_str(sources, "locality"))
+
+
+def _address_line1(sources: SourceMaps) -> str | None:
+    line1 = pick_str(sources, "propertyAddress", "addressLine1", "address")
+    if line1 is not None:
+        return line1
+    title = pick_str(sources, "propertyTitle")
+    if title is not None:
+        return title
+    return _address_locality(sources)
+
+
+def _postal_code(sources: SourceMaps) -> str | None:
+    raw = pick_raw(sources, "pincode", "postalCode", "pinCode")
+    if raw is None:
+        return None
+    return str(raw)
+
+
+def _area_measure(
+    value: float | None,
+    unit: AreaUnit | None,
+) -> AreaMeasure | None:
+    if value is None or unit is None:
+        return None
+    return AreaMeasure(value=value, unit=unit)
+
+
+def _property_from_sources(
+    sources: SourceMaps,
     *,
     property_detail_id: str,
+    listing: dict[str, JsonValue],
     required: RequiredListingFields,
 ) -> PropertySubmission:
-    area_value, area_unit = map_area(item)
-    pincode = item.get("pincode")
+    unit = pick_area_unit(sources)
+    plot, built, carpet, unit = classify_areas(
+        pick_positive_float(sources, "area"),
+        pick_positive_float(sources, "builtUpArea"),
+        pick_positive_float(sources, "carpetArea"),
+        unit,
+    )
+    possession = pick_str(sources, "propertyPossessionType", "possessionStatus")
     return PropertySubmission(
-        property_type=map_property_type(item),
+        property_type=map_property_type_from_sources(sources),  # type: ignore[arg-type]
+        sub_type=pick_str(sources, "propertySubType"),
         address=Address(
             line1=required.line1,
+            locality=_address_locality(sources),
+            district=pick_str(sources, "districtName", "district"),
             city=required.city,
             state=required.state,
-            postal_code=str(pincode) if pincode is not None else None,
+            postal_code=_postal_code(sources),
         ),
-        title=non_empty_str(item.get("propertyHeading")),
-        description=non_empty_str(item.get("propertyTitle")),
-        occupancy_status=normalize_name(
-            non_empty_str(item.get("propertyPossessionType"))
-        ),
-        area_value=area_value,
-        area_unit=area_unit,
-        images=map_images(item, property_detail_id),
+        title=pick_str(sources, "propertyHeading", "propertyTitle"),
+        description=_description(sources, line1=required.line1),
+        occupancy_status=possession,
+        ownership_type=pick_str(sources, "ownershipType"),
+        title_deed_type=pick_str(sources, "titleDeedType"),
+        area_value=plot,
+        area_unit=unit,
+        built_up_area=_area_measure(built, unit),
+        carpet_area=_area_measure(carpet, unit),
+        latitude=pick_coord(sources, "latitude", "lat"),
+        longitude=pick_coord(sources, "longitude", "lng", "long"),
+        nearest_landmark=pick_str(sources, "nearestLandmark", "landmark"),
+        is_corner=pick_bool(sources, "isCorner"),
+        facing=pick_str(sources, "facing"),
+        furnishing=pick_str(sources, "furnishing"),
+        floor=pick_str(sources, "floor"),
+        total_floors=pick_str(sources, "totalFloors"),
+        units_on_floor=pick_int(sources, "unitsOnFloor"),
+        rooms=pick_int(sources, "rooms"),
+        bathrooms=pick_int(sources, "bathrooms"),
+        car_parking=pick_int(sources, "carParking"),
+        amenities=pick_string_list(sources, "amenities"),
+        project_name=pick_str(sources, "projectName"),
+        developer_name=pick_str(sources, "developerName"),
+        age_of_construction=_age_of_construction(sources),
+        water_availability=pick_str(sources, "waterAvailability"),
+        electricity_status=pick_str(sources, "electricityStatus"),
+        highlights=pick_str(sources, "highlights"),
+        symbolic_possession_on=pick_date(sources, "symbolicPossessionOn"),
+        physical_possession_on=pick_date(sources, "physicalPossessionOn"),
+        images=map_images(listing, property_detail_id),
     )
 
 
-def build_auction_submission(
-    item: dict[str, JsonValue],
+def _description(sources: SourceMaps, *, line1: str | None) -> str | None:
+    address = pick_str(sources, "propertyAddress")
+    title = pick_str(sources, "propertyTitle")
+    if title is not None and title != line1:
+        return title
+    if address is not None and address != line1:
+        return address
+    return title or address
+
+
+def _age_of_construction(sources: SourceMaps) -> str | int | None:
+    raw = pick_raw(sources, "ageOfConstruction")
+    as_whole = pick_int(sources, "ageOfConstruction")
+    if as_whole is not None:
+        return as_whole
+    return normalize_name(non_empty_str(raw))
+
+
+def _auction_from_sources(
+    sources: SourceMaps,
     *,
     property_detail_id: str,
+    listing: dict[str, JsonValue],
     required: RequiredListingFields,
+    property_detail: dict[str, JsonValue] | None,
 ) -> AuctionSubmission:
-    possession = normalize_name(non_empty_str(item.get("propertyPossessionType")))
-    auction_status = item.get("auctionStatus")
-    is_available = item.get("isAuctionAvailable")
+    possession = pick_str(sources, "propertyPossessionType", "possessionStatus")
+    auction_status = pick_raw(sources, "auctionStatus")
+    is_available = pick_raw(sources, "isAuctionAvailable")
     return AuctionSubmission(
         source_name=SOURCE_LISTING_PREFIX,
         external_id=property_detail_id,
-        external_property_id=non_empty_str(item.get("propertyUniqueId")),
+        external_property_id=pick_id(
+            sources, "propertyUniqueId", "bankPropertyId"
+        ),
         bank_name=required.bank_name,
-        bank_branch=normalize_name(non_empty_str(item.get("departmentName"))),
-        property=build_property_submission(
-            item,
+        bank_branch=pick_str(sources, "branch", "departmentName"),
+        bank_address=pick_str(sources, "bankAddress"),
+        branch_ifsc=pick_str(sources, "branchIfsc", "ifsc"),
+        property=_property_from_sources(
+            sources,
             property_detail_id=property_detail_id,
+            listing=listing,
             required=required,
         ),
-        reserve_price=reserve_price(item),
-        emd_amount=None,  # not present on listing `_source`
-        source_auction_id=optional_id(item.get("auctionId")),
+        reserve_price=reserve_price_from_values(
+            pick_positive_float(sources, "propertyPrice"),
+            pick_positive_float(sources, "auctionPrice"),
+        ),
+        source_auction_id=pick_id(sources, "auctionId"),
         source_auction_status=(
             str(auction_status) if auction_status is not None else None
         ),
         is_auction_available=(
-            bool(is_available) if is_available is not None else None
+            bool(is_available) if isinstance(is_available, bool) else None
         ),
         currency="INR",
         source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
-        auction_start_at=parse_datetime(item.get("auctionStartTime")),
-        auction_end_at=parse_datetime(item.get("auctionEndTime")),
-        emd_deadline_at=parse_datetime(item.get("emdEndTime")),
-        inspection_at=parse_datetime(item.get("inspectionStart")),
+        auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
+        auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),
+        emd_deadline_at=pick_datetime(sources, "emdEndTime", "emdDeadlineAt"),
+        emd_starts_at=pick_datetime(sources, "emdStartTime", "emdStartsAt"),
+        inspection_at=pick_datetime(sources, "inspectionStart", "inspectionAt"),
+        inspection_ends_at=pick_datetime(
+            sources, "inspectionEnd", "inspectionEndsAt"
+        ),
+        legal_action=pick_str(sources, "legalAction"),
         possession_status=possession,
-        contact_name=normalize_name(non_empty_str(item.get("inspectionName"))),
-        contact_phone=non_empty_str(item.get("inspectionMobileNo")),
+        documents=documents_from_property_detail(
+            property_detail,
+            property_detail_id=property_detail_id,
+        ),
     )
 
 
@@ -163,8 +291,21 @@ def map_listing_item(
     *,
     allow_incomplete: bool,
 ) -> MappingOutcome:
-    """Map one listing `_source` hit. Detail enrichment is applied separately."""
-    external_id = item.get("propertyDetailId")
+    """Map listing `_source` only. Prefer map_baanknet_item when details exist."""
+    return map_baanknet_item(item, allow_incomplete=allow_incomplete)
+
+
+def map_baanknet_item(
+    listing: dict[str, JsonValue],
+    *,
+    detail: dict[str, JsonValue] | None = None,
+    property_detail: dict[str, JsonValue] | None = None,
+    allow_incomplete: bool,
+) -> MappingOutcome:
+    """Property-detail first, then detail, then listing. Empty values lose."""
+    external_id = optional_id(listing.get("propertyDetailId"))
+    if external_id is None and property_detail is not None:
+        external_id = optional_id(property_detail.get("propertyDetailId"))
     if external_id is None:
         return MappingOutcome(
             issue=MappingIssue(
@@ -174,8 +315,9 @@ def map_listing_item(
             )
         )
 
-    property_detail_id = str(external_id)
-    required = resolve_required_fields(item)
+    property_detail_id = external_id
+    sources = _sources(listing, detail, property_detail)
+    required = _required_from_sources(sources)
     missing = required.missing()
 
     issue: MappingIssue | None = None
@@ -189,11 +331,13 @@ def map_listing_item(
             return MappingOutcome(issue=issue)
 
     return MappingOutcome(
-        auction=build_auction_submission(
-            item,
+        auction=_auction_from_sources(
+            sources,
             property_detail_id=property_detail_id,
+            listing=listing,
             required=required,
+            property_detail=property_detail,
         ),
         issue=issue,
-        warnings=auction_availability_warnings(item, property_detail_id),
+        warnings=auction_availability_warnings(listing, property_detail_id),
     )

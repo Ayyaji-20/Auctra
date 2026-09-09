@@ -39,6 +39,21 @@ from scrapers.workqueue.stores import ProcessedMarkerStore
 from utils.logger import redact_secrets
 
 
+def assert_no_foreign_run_messages(
+    queue: PropertyWorkQueue,
+    client_run_id: str,
+) -> None:
+    foreign = queue.peek_foreign_client_run_ids(
+        active_client_run_id=client_run_id,
+    )
+    if foreign:
+        sample = ", ".join(sorted(foreign)[:3])
+        raise ScrapeError(
+            f"Cannot start crawl run {client_run_id!r}: "
+            f"SQS queue contains messages from other run(s): {sample}"
+        )
+
+
 @dataclass
 class PendingLease:
     lease: MessageLease
@@ -88,15 +103,7 @@ class PropertyWorkQueueProcessor:
         return self._state
 
     def assert_queue_available_for_run(self) -> None:
-        foreign = self._queue.peek_foreign_client_run_ids(
-            active_client_run_id=self._client_run_id,
-        )
-        if foreign:
-            sample = ", ".join(sorted(foreign)[:3])
-            raise ScrapeError(
-                f"Cannot start crawl run {self._client_run_id!r}: "
-                f"SQS queue contains messages from other run(s): {sample}"
-            )
+        assert_no_foreign_run_messages(self._queue, self._client_run_id)
 
     def drain_until_idle(
         self,
@@ -165,6 +172,8 @@ class PropertyWorkQueueProcessor:
         page: int | None = None,
     ) -> None:
         if self._shutdown.requested:
+            return
+        if self._state.circuit_breaker_tripped or self._state.mapping_breaker_tripped:
             return
         self._handle_message(
             received,
@@ -257,11 +266,11 @@ class PropertyWorkQueueProcessor:
         property_id = item.property_detail_id
         if item.client_run_id != self._client_run_id:
             self._logger.warning(
-                "Skipping SQS message for other run propertyDetailId=%s clientRunId=%s",
+                "Releasing SQS message for other run propertyDetailId=%s clientRunId=%s",
                 property_id,
                 item.client_run_id,
             )
-            lease.resolve(LeaseResolution.COMPLETE)
+            lease.resolve(LeaseResolution.ABANDON)
             return
 
         if self._processed_store.is_processed(property_id):
@@ -462,18 +471,16 @@ class PropertyWorkQueueProcessor:
         mapping_failure: bool,
     ) -> None:
         self._in_flight_remove(received.item.property_detail_id)
+        trip_mapping_breaker = False
         if mapping_failure:
             self._state.consecutive_mapping_failures += 1
-            if (
+            trip_mapping_breaker = (
                 self._state.consecutive_mapping_failures
                 >= self._settings.sqs_mapping_failure_threshold
-            ):
+            )
+            if trip_mapping_breaker:
                 record_queue_mapping_breaker_trip(self._metrics)
                 self._state.mapping_breaker_tripped = True
-                lease.resolve(LeaseResolution.ABANDON)
-                raise ScrapeError(
-                    "Source mapping failed repeatedly; source contract may have changed"
-                )
         else:
             self._state.consecutive_mapping_failures = 0
 
@@ -493,6 +500,10 @@ class PropertyWorkQueueProcessor:
             error_code=error_code,
             error_message=message,
         )
+        if trip_mapping_breaker:
+            raise ScrapeError(
+                "Source mapping failed repeatedly; source contract may have changed"
+            )
 
     def _apply_resolution(
         self,

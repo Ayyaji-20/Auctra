@@ -26,6 +26,7 @@ class BaankNetConfig(BaseModel):
 
     batch_size: int | None = None
     output_dir: str = "output/baank_net"
+    sqs_queue_name: str | None = None
 
     @field_validator("city_id", "bank_id", mode="before")
     @classmethod
@@ -54,6 +55,7 @@ class BaankNetConfig(BaseModel):
         "batch_size",
         "city_name",
         "bank_name",
+        "sqs_queue_name",
         mode="before",
     )
     @classmethod

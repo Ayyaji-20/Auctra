@@ -10,6 +10,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
     make_source_config,
+    no_detail_http,
 )
 from utils.http_client import HttpResponse
 
@@ -28,7 +29,8 @@ def _parse_fixture(scraper: BaankNetScraper, name: str, tmp_path: Path):
     scraper.output_file = str(tmp_path / "out.json")
     body = load_fixture(name)
     response = HttpResponse(status_code=200, text="", body=body)
-    return scraper.parse_response(response)
+    with no_detail_http(scraper):
+        return scraper.parse_response(response)
 
 
 def test_listing_normal_maps_ids_url_price_dates_area_location(
@@ -45,7 +47,9 @@ def test_listing_normal_maps_ids_url_price_dates_area_location(
     assert auction.source_url == "https://baanknet.com/property-detail/293156"
     assert auction.bank_name == "Union Bank of India"
     assert auction.property.property_type == "LAND_PLOT"
-    assert auction.property.address.line1 == "UTTARAHALLI"
+    assert auction.property.address.line1.startswith("All that piece")
+    assert auction.property.address.locality == "UTTARAHALLI"
+    assert auction.property.address.district == "Bengaluru Urban"
     assert auction.property.address.city == "Bengaluru"
     assert auction.property.address.state == "Karnataka"
     assert auction.property.address.postal_code == "560098"
@@ -119,7 +123,8 @@ def test_listing_missing_required_field_fails_run(
     response = HttpResponse(status_code=200, text="", body=body)
 
     with pytest.raises(ScrapeError, match="none had the required fields"):
-        scraper.parse_response(response)
+        with no_detail_http(scraper):
+            scraper.parse_response(response)
 
 
 def test_malformed_envelope_raises_scrape_error(baank_settings, baank_source_config):

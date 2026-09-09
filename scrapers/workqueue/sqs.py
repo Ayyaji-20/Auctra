@@ -19,6 +19,7 @@ from scrapers.workqueue.models import (
 logger = logging.getLogger(__name__)
 
 _BATCH_SEND_SIZE = 10
+_MAX_PARTIAL_SEND_RETRIES = 5
 _INVALID_HANDLE_CODES = frozenset(
     {
         "ReceiptHandleIsInvalid",
@@ -83,6 +84,7 @@ class SqsPropertyWorkQueue:
         if not items:
             return
         pending = list(items)
+        partial_retries = 0
         while pending:
             batch = pending[:_BATCH_SEND_SIZE]
             pending = pending[_BATCH_SEND_SIZE:]
@@ -99,21 +101,29 @@ class SqsPropertyWorkQueue:
             )
             failed = response.get("Failed") or []
             if not failed:
+                partial_retries = 0
                 continue
-            failed_ids = {entry["Id"] for entry in failed}
-            retry_items = [batch[int(entry_id)] for entry_id in sorted(failed_ids)]
-            pending = retry_items + pending
+            codes = ", ".join(entry.get("Code", "?") for entry in failed)
             if len(failed) == len(batch):
-                codes = ", ".join(entry.get("Code", "?") for entry in failed)
                 raise WorkQueueError(
                     f"send_message_batch failed for all entries: {codes}"
                 )
+            partial_retries += 1
+            if partial_retries >= _MAX_PARTIAL_SEND_RETRIES:
+                raise WorkQueueError(
+                    f"send_message_batch failed after {_MAX_PARTIAL_SEND_RETRIES} "
+                    f"partial retries: {codes}"
+                )
+            failed_ids = {entry["Id"] for entry in failed}
+            retry_items = [batch[int(entry_id)] for entry_id in sorted(failed_ids)]
+            pending = retry_items + pending
 
     def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]:
         response = self._client.receive_message(
             QueueUrl=self.queue_url,
             MaxNumberOfMessages=min(max_messages, 10),
             WaitTimeSeconds=self._wait_time_seconds,
+            VisibilityTimeout=self._visibility_timeout_seconds,
             AttributeNames=["ApproximateReceiveCount"],
         )
         messages = response.get("Messages") or []
@@ -152,10 +162,22 @@ class SqsPropertyWorkQueue:
                 {"Id": str(index), "ReceiptHandle": handle}
                 for index, handle in enumerate(chunk)
             ]
-            self._client.delete_message_batch(
+            response = self._client.delete_message_batch(
                 QueueUrl=self.queue_url,
                 Entries=entries,
             )
+            failed = response.get("Failed") or []
+            for entry in failed:
+                code = entry.get("Code")
+                if code in _INVALID_HANDLE_CODES:
+                    logger.debug(
+                        "delete dropped stale receipt handle (%s)",
+                        code,
+                    )
+                    continue
+                raise WorkQueueError(
+                    f"delete_message_batch failed: {entry.get('Message')}"
+                )
 
     def release(self, receipt_handle: str, *, delay_seconds: int) -> None:
         self._client.change_message_visibility(

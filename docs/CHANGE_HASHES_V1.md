@@ -29,8 +29,11 @@ Both digests are SHA-256 over a canonical JSON object (`sort_keys=True`, compact
 | `title` | `property.title` |
 | `description` | `property.description` |
 | `propertyType` | `property.property_type` |
-| `line1`, `city`, `state`, `postalCode` | `property.address.*` |
+| `subType` | `property.sub_type` |
+| `line1`, `locality`, `district`, `city`, `state`, `postalCode` | `property.address.*` |
 | `area` | `{area_value}:{area_unit}` when both present, else `""` |
+| `builtUpArea` | `{value}:{unit}` when `property.built_up_area` is present, else `""` |
+| `carpetArea` | `{value}:{unit}` when `property.carpet_area` is present, else `""` |
 | `possessionStatus` | `property.occupancy_status` |
 | `externalPropertyId` | `external_property_id` |
 | `imageIds` | Stable image ids, sorted (e.g. `{propertyDetailId}:{fileId}`) |
@@ -50,8 +53,13 @@ Both digests are SHA-256 over a canonical JSON object (`sort_keys=True`, compact
 | `auctionStartAt` | `auction_start_at` |
 | `auctionEndAt` | `auction_end_at` |
 | `inspectionAt` | `inspection_at` |
+| `inspectionEndsAt` | `inspection_ends_at` |
+| `emdStartsAt` | `emd_starts_at` |
 | `bankName` | `bank_name` |
 | `bankBranch` | `bank_branch` |
+| `bankAddress` | `bank_address` |
+| `branchIfsc` | `branch_ifsc` |
+| `legalAction` | `legal_action` |
 
 **Excluded:** listing/property fields, transient request metadata.
 
@@ -73,13 +81,9 @@ Hashes must use the same money rounding as the wire serializer or a digest would
 
 ## Version bumps
 
-Bump `hashVersion` in `constants.py` when you:
+Keep `hashVersion` at `"1"`. The API does not use it for change detection. It compares `listingHash` to stored `identityHash` and `auctionHash` to stored `contentHash`.
 
-- add or remove a hashed field,
-- change field order or normalization rules, or
-- change which model field maps to a hash input.
-
-Do **not** bump for bug fixes that restore documented v1 behavior before any production data exists.
+Adding or changing hashed fields still changes the digest. The first ingest after a recipe change looks like every existing listing changed. That is expected. Do not bump `hashVersion` to avoid it, and do not start with a full production inventory — run a small targeted crawl first, then inventory once review volume looks right.
 
 ## Outcomes
 

@@ -24,8 +24,8 @@ Configured run (default: Bengaluru + Union Bank of India)
   -> POST listing filter API
   -> read hits from data.data[]._source
   -> same-run dedupe by BAANKNET:{propertyDetailId}
-  -> skip records missing required fields (record why)
-  -> optional detail fetch (not required for current required fields)
+  -> fetch property-detail, then listing detail (merge: PD > detail > listing)
+  -> skip records missing required fields after merge (record why)
   -> normalize into AuctionSubmission
   -> stop on source termination, configured limit, or failure
 ```
@@ -526,6 +526,10 @@ When a hash changes, the scraper emits the normalized source observation accordi
 
 The Python model is the internal normalization model, not the HTTP wire contract. Wire serialization (`camelCase`, decimal money, `SQ_FT`) is issue #12.
 
+**Current production merge:** property-detail payload wins, then listing detail, then listing `_source`. First non-empty value wins. Required fields (`bankName`, `city`, `state`, `line1`) are checked **after** merge.
+
+Do not map borrower / NPA / inspection names / phones. Country is always `IN`.
+
 
 | Model field                    | Source field(s)                                               | Required now                | Mapping rule                                                                                            |
 | ------------------------------ | ------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -534,16 +538,18 @@ The Python model is the internal normalization model, not the HTTP wire contract
 | `external_property_id`         | `propertyUniqueId`                                            | No                          | pass through                                                                                            |
 | `source_url`                   | derived                                                       | Yes                         | `https://baanknet.com/property-detail/{propertyDetailId}`                                               |
 | `bank_name`                    | `bankName`                                                    | Yes                         | trim/collapse whitespace only                                                                           |
-| `bank_branch`                  | `departmentName`                                              | No                          | branch/department label                                                                                 |
+| `bank_branch`                  | `departmentName` / `branch`                                   | No                          | branch/department label                                                                                 |
 | `property.property_type`       | `propertyType` + `propertySubType`                            | Yes                         | see type table; `OTHER` if insufficient                                                                 |
-| `property.address.line1`       | `locality` (if usable), else `propertyTitle`, else `borrowerAddress` (pending Q11) | Yes                         | see **Address `line1` rule** below                                                                      |
+| `property.address.line1`       | `propertyAddress` / `addressLine1` / `address`, else title    | Yes                         | see **Address `line1` rule** below. Not listing locality.                                               |
+| `property.address.locality`    | `locality`                                                    | No                          | usable locality only; type tokens such as `RESIDENTIAL` are dropped                                     |
+| `property.address.district`    | `districtName`                                                | No                          | pass through                                                                                            |
 | `property.address.city`        | `cityName`                                                    | Yes                         | trim/collapse whitespace                                                                                |
 | `property.address.state`       | `stateName`                                                   | Yes                         | trim/collapse whitespace                                                                                |
 | `property.address.postal_code` | `pincode`                                                     | No                          | string                                                                                                  |
 | `property.address.country`     | none                                                          | No                          | `IN` is the model default, not a BAANKNET field                                                         |
 | `property.title`               | `propertyHeading`                                             | No                          | short title                                                                                             |
-| `property.description`         | `propertyTitle`                                               | No                          | long legal description; preserve raw text                                                               |
-| `property.area_value`          | `area` if `> 0`; else `builtUpArea` if `> 0` pending Q4       | No                          | `0` means missing, not zero area                                                                        |
+| `property.description`         | `propertyTitle` / `propertyAddress`                           | No                          | long legal description; preserve raw text                                                               |
+| `property.area_value`          | `area` and `builtUpArea` via `classify_areas`                 | No                          | `0` means missing. Listing `area=5` + `builtUpArea=1089` publishes `area`/`builtUpArea` 1089, `carpetArea` 5 |
 | `property.area_unit`           | `measurementAbb` / `measurementName`                          | No                          | emit only with a value; never convert                                                                   |
 | `reserve_price`                | `propertyPrice`; corroborate with `auctionPrice` when present | No, expected when published | decimal-safe numeric INR; no currency code in source                                                    |
 | `emd_amount`                   | **not in listing** `_source`                                  | No                          | leave `None`                                                                                            |
@@ -553,19 +559,23 @@ The Python model is the internal normalization model, not the HTTP wire contract
 | `emd_deadline_at`              | `emdEndTime`                                                  | No                          | deadline only; not an amount                                                                            |
 | `inspection_at`                | `inspectionStart`                                             | No                          | often null                                                                                              |
 | `possession_status`            | `propertyPossessionType`                                      | No                          | e.g. `Symbolic`                                                                                         |
-| `contact_name`                 | `inspectionName`                                              | No                          | present when auction is scheduled                                                                       |
-| `contact_phone`                | `inspectionMobileNo`                                          | No                          | present when auction is scheduled                                                                       |
+| `contact_name`                 | —                                                             | No                          | **not mapped** (PII)                                                                                    |
+| `contact_phone`                | —                                                             | No                          | **not mapped** (PII)                                                                                    |
 | auction status                 | `isAuctionAvailable`, `auctionStatus`                         | n/a                         | Python model has no status field; v1 wire has `auction.status`; keep raw code until Q2                  |
-| images                         | `photos[]`                                                    | No                          | capture URL + `{propertyDetailId}:{fileId}`; not listing identity                                       |
+| images                         | listing `photos[]`                                            | No                          | capture URL + `{propertyDetailId}:{fileId}`; included in listingHash                                    |
+| documents                      | PD `propertyDocuments` + `propertyPhotos`                     | No                          | `propertyPhotos[].isMainImage` → `documents[].isPrimary`; PHOTO ids also feed listingHash               |
 
 
 ### Address `line1` rule
 
-1. `locality` — only if non-empty after trim **and** not a case-insensitive type token such as `residential`, `commercial`, `industrial`, or `agricultural` (observed forms include `RESIDENTIAL` and `Residential`).
-2. `propertyTitle` — long legal description; use when locality is missing or is a type token.
-3. `borrowerAddress` — **not used** until Q11 approves it under the privacy contract.
+1. `propertyAddress` / `addressLine1` / `address` — first non-empty after merge (property-detail, then detail, then listing).
+2. `propertyHeading` / `propertyTitle` — use when no address string is present.
+3. Usable `locality` — last fallback only when it is not a type token.
+4. `borrowerAddress` — **never used**.
 
-Examples that match section 11: `locality=UTTARAHALLI` → `UTTARAHALLI`; `locality=RESIDENTIAL` → `propertyTitle`; `locality=null` → `propertyTitle`.
+Listing `locality` and `districtName` are stored on `address.locality` / `address.district`, not as `line1`.
+
+The sample table in section 11 was captured under an earlier locality-first rule; production mapping uses the rule above.
 
 ### Address/privacy rule
 

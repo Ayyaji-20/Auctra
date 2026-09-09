@@ -25,9 +25,17 @@ class Address:
     line1: str | None = None
     city: str | None = None
     state: str | None = None
+    locality: str | None = None
+    district: str | None = None
     line2: str | None = None
     postal_code: str | None = None
     country: str = "IN"
+
+
+@dataclass
+class AreaMeasure:
+    value: float
+    unit: AreaUnit
 
 
 @dataclass
@@ -59,6 +67,7 @@ class DocumentRef:
     source_document_id: str | None = None
     original_filename: str | None = None
     mime_type: str | None = None
+    is_primary: bool | None = None
     storage: StoredAssetRef | None = None
 
     @property
@@ -74,10 +83,34 @@ class PropertySubmission:
     title: str | None = None
     description: str | None = None
     occupancy_status: str | None = None
+    sub_type: str | None = None
+    ownership_type: str | None = None
+    title_deed_type: str | None = None
     area_value: float | None = None
     area_unit: AreaUnit | None = None
-    latitude: float | None = None
-    longitude: float | None = None
+    built_up_area: AreaMeasure | None = None
+    carpet_area: AreaMeasure | None = None
+    latitude: str | None = None
+    longitude: str | None = None
+    nearest_landmark: str | None = None
+    is_corner: bool | None = None
+    facing: str | None = None
+    furnishing: str | None = None
+    floor: str | None = None
+    total_floors: str | None = None
+    units_on_floor: int | None = None
+    rooms: int | None = None
+    bathrooms: int | None = None
+    car_parking: int | None = None
+    amenities: list[str] = field(default_factory=list)
+    project_name: str | None = None
+    developer_name: str | None = None
+    age_of_construction: str | int | None = None
+    water_availability: str | None = None
+    electricity_status: str | None = None
+    highlights: str | None = None
+    symbolic_possession_on: date | None = None
+    physical_possession_on: date | None = None
     images: list[ImageRef] = field(default_factory=list)
 
 
@@ -92,10 +125,15 @@ class AuctionSubmission:
     external_property_id: str | None = None
     source_url: str | None = None
     bank_branch: str | None = None
+    bank_address: str | None = None
+    branch_ifsc: str | None = None
     auction_start_at: datetime | date | None = None
     auction_end_at: datetime | date | None = None
     emd_deadline_at: datetime | date | None = None
+    emd_starts_at: datetime | date | None = None
     inspection_at: datetime | date | None = None
+    inspection_ends_at: datetime | date | None = None
+    legal_action: str | None = None
     reserve_price: float | None = None
     emd_amount: float | None = None
     source_auction_id: str | None = None
@@ -113,9 +151,19 @@ class AuctionSubmission:
     source_snapshot: StoredAssetRef | None = None
 
     def image_document_ids(self) -> list[str]:
-        """Stable BAANKNET image ids for listing-hash input (sorted)."""
-        return sorted(
-            image.source_document_id
-            for image in self.property.images
-            if image.source_document_id
-        )
+        """Stable image ids for listing-hash input (sorted, unique).
+
+        Includes listing ``property.images`` and property-detail photos stored
+        as ``documents[]`` with ``document_type == PHOTO``.
+        """
+        ids: set[str] = set()
+        for image in self.property.images:
+            if image.source_document_id:
+                ids.add(image.source_document_id)
+        for document in self.documents:
+            if (
+                document.document_type.upper() == "PHOTO"
+                and document.source_document_id
+            ):
+                ids.add(document.source_document_id)
+        return sorted(ids)

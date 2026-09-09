@@ -410,7 +410,7 @@ Deploy with **systemd** (`Restart=always`) to keep the process alive — do not 
 
 ## Bounded batches and local sink (issue #6)
 
-During `scrape()`, mapped listings are serialized to the v1 wire format and flushed in **bounded batches** as each discovery page is processed. Batch files are written locally for dev and contract validation; M3 will swap in an HTTP API sink.
+Production enumerates in the **daemon** and submits batches from the **worker**. `scrape()` is the local/test helper that enumerates and drains in one process. Mapped listings are serialized to the v1 wire format and flushed in **bounded batches**. Batch files are written locally for dev and contract validation; HTTP sink is used when `INGESTION_SINK=http`.
 
 ### Batch output layout
 
@@ -448,7 +448,7 @@ INGESTION_BATCH_SIZE=5 py run.py baanknet
 
 ## Crawl checkpoints and resume (issue #10)
 
-During `scrape()`, the scraper persists a **durable checkpoint** after each discovery page when all batches for that page are durably accepted. Checkpoints survive process crashes; on success the checkpoint is retained with `status: completed` for audit and cleanup. **Ctrl+C / kill** leaves the checkpoint active so you can resume with the same `clientRunId`.
+The **daemon** persists a **durable checkpoint** after each discovery page is enqueued. The **worker** persists accepted property IDs next to that checkpoint (`{clientRunId}.processed.json`) so a restart does not re-upload already accepted listings. Checkpoints survive process crashes; on success the checkpoint is retained with `status: completed` for audit and cleanup. **Ctrl+C / kill** leaves the checkpoint active so you can resume with the same `clientRunId`. `scrape()` uses the same files for local combined runs.
 
 ### Checkpoint layout
 
@@ -591,8 +591,8 @@ Messages are deleted only after batch acceptance (property work) or after the co
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SQS_QUEUE_NAME` | `auctra-baanknet-properties` | Main work queue name |
-| `AWS_REGION` | `ap-south-1` | AWS region |
+| `SQS_QUEUE_NAME` | required | Main work queue name (`.env`). Source yaml `sqs_queue_name` overrides when set |
+| `AWS_REGION` | required | AWS region |
 | `AWS_ENDPOINT_URL` | unset | Set to `http://localhost:4566` for LocalStack |
 | `SQS_VISIBILITY_TIMEOUT_SECONDS` | `120` | Initial message visibility |
 | `SQS_HEARTBEAT_INTERVAL_SECONDS` | `30` | Visibility extension interval |

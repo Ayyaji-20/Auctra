@@ -15,6 +15,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_source_config,
     make_filtered_source_config,
     mock_urlopen_response,
+    no_detail_http,
     urlopen_side_effect_for_scrape,
 )
 from utils.http_client import HttpResponse
@@ -128,7 +129,8 @@ def test_try_map_item_maps_required_fields(baank_settings, baank_source_config):
     assert auction.bank_name == "Union Bank of India"
     assert auction.property.address.city == "Bengaluru"
     assert auction.property.address.state == "Karnataka"
-    assert auction.property.address.line1 == "Indiranagar"
+    assert auction.property.address.line1 == "Residential Plot"
+    assert auction.property.address.locality == "Indiranagar"
     assert auction.reserve_price == 5_500_000.0
     assert auction.source_url == "https://baanknet.com/property-detail/1001"
 
@@ -160,7 +162,8 @@ def test_parse_response_keeps_all_page_hits(baank_settings, baank_source_config,
         body=_listing_response(*properties),
     )
 
-    auctions = scraper.parse_response(response)
+    with no_detail_http(scraper):
+        auctions = scraper.parse_response(response)
 
     assert len(auctions) == limit + 3
 
@@ -181,7 +184,8 @@ def test_parse_response_skips_malformed_and_keeps_valid(
         body=_listing_response(valid, invalid),
     )
 
-    auctions = scraper.parse_response(response)
+    with no_detail_http(scraper):
+        auctions = scraper.parse_response(response)
 
     assert len(auctions) == 1
     assert auctions[0].external_id == "2001"
@@ -199,7 +203,8 @@ def test_parse_response_skips_duplicate_listing_id(
         body=_listing_response(duplicate, duplicate),
     )
 
-    auctions = scraper.parse_response(response)
+    with no_detail_http(scraper):
+        auctions = scraper.parse_response(response)
 
     assert len(auctions) == 1
     assert auctions[0].external_id == "3001"

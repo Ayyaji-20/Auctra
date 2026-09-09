@@ -7,15 +7,15 @@ from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.hashes import auction_hash, listing_hash, record_hashes
 from ingestion.v1.identity import resolve_listing_identity
 from ingestion.v1.serializer import serialize_record
-from models.auction import Address, AuctionSubmission, PropertySubmission
+from models.auction import Address, AreaMeasure, AuctionSubmission, PropertySubmission
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 # Digests are pinned so an accidental change to normalization fails loudly instead
 # of silently invalidating every stored hash.
-EXPECTED_LISTING_HASH = "2b59bd16f3354872b4a28643422d8ca057742a2f5a0ad6bece5ba6f641ad8f6a"
-EXPECTED_AUCTION_HASH = "b751c5b0e0a6e54688bf35a032015c516a194043620409ec2e42b0fbb46b03bb"
+EXPECTED_LISTING_HASH = "7a8a2c3de91895499ac4fe621519654aa5b8685a1ff6b4d5864cb8b54114db56"
+EXPECTED_AUCTION_HASH = "0f5a50b116a15aacde253220fd955f56ac2663102cbe52ff1a39e3ddca476977"
 
 
 def build_auction(tz: timezone = timezone.utc) -> AuctionSubmission:
@@ -185,6 +185,7 @@ def test_baanknet_fixture_maps_auction_fields_for_hash(tmp_path):
         load_fixture,
         make_settings,
         make_source_config,
+        no_detail_http,
     )
     from utils.http_client import HttpResponse
 
@@ -193,12 +194,56 @@ def test_baanknet_fixture_maps_auction_fields_for_hash(tmp_path):
         source_config=make_source_config(),
     )
     scraper.output_file = str(tmp_path / "out.json")
-    auctions = scraper.parse_response(
-        HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
-    )
+    with no_detail_http(scraper):
+        auctions = scraper.parse_response(
+            HttpResponse(
+                status_code=200, text="", body=load_fixture("listing_normal.json")
+            )
+        )
     auction = auctions[0]
 
     assert auction.source_auction_id == "339016"
     assert auction.source_auction_status == "1"
     assert auction.is_auction_available is True
     assert auction_hash(auction) != auction_hash(build_auction())
+
+
+def test_split_area_fields_change_listing_hash(auction):
+    split = replace(
+        auction,
+        property=replace(
+            auction.property,
+            built_up_area=AreaMeasure(value=1089.0, unit="SQFT"),
+            carpet_area=AreaMeasure(value=5.0, unit="SQFT"),
+        ),
+    )
+
+    assert listing_hash(split) != listing_hash(auction)
+    assert auction_hash(split) == auction_hash(auction)
+
+
+def test_locality_and_district_change_listing_hash(auction):
+    moved = replace(
+        auction,
+        property=replace(
+            auction.property,
+            address=replace(
+                auction.property.address,
+                locality="Bommasandra",
+                district="Bengaluru Urban",
+            ),
+        ),
+    )
+
+    assert listing_hash(moved) != listing_hash(auction)
+    assert auction_hash(moved) == auction_hash(auction)
+
+
+def test_inspection_ends_at_changes_auction_hash(auction):
+    changed = replace(
+        auction,
+        inspection_ends_at=datetime(2026, 9, 9, 6, 30, tzinfo=timezone.utc),
+    )
+
+    assert auction_hash(changed) != auction_hash(auction)
+    assert listing_hash(changed) == listing_hash(auction)

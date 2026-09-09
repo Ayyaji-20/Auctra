@@ -36,7 +36,7 @@ def run_worker(
 
     logger.info(
         "Worker SQS config queue=%s visibility=%ss heartbeat=%ss wait=%ss maxMessages=%s",
-        settings.sqs_queue_name,
+        source_config.sqs_queue_name or settings.sqs_queue_name,
         settings.sqs_visibility_timeout_seconds,
         settings.sqs_heartbeat_interval_seconds,
         settings.sqs_wait_time_seconds,
@@ -50,7 +50,10 @@ def _run_worker_loop(
     source_config: BaankNetConfig,
     logger,
 ) -> None:
-    queue = create_property_work_queue(settings)
+    queue = create_property_work_queue(
+        settings,
+        queue_name=source_config.sqs_queue_name,
+    )
     shutdown = ShutdownSignal()
     shutdown.install_handlers()
     scraper = BaankNetScraper(settings, source_config=source_config)

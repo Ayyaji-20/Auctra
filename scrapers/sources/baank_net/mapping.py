@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
-from models.auction import AuctionSubmission, ImageRef
+from models.auction import AreaUnit, ImageRef
 from utils.datetime_utils import parse_iso_datetime
 from utils.json_types import JsonValue
+
+SourceMaps = tuple[dict[str, JsonValue] | None, ...]
 
 _TYPE_TOKEN_LOCALITIES = frozenset(
     {"RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURAL"}
@@ -28,6 +30,7 @@ _PHOTO_FILE_ID_RE = re.compile(
     r"/Property/Images/.+/(\d+)/(\d+)\.[A-Za-z0-9]+(?:\?.*)?$",
     re.IGNORECASE,
 )
+_LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)")
 
 
 def optional_id(value: JsonValue) -> str | None:
@@ -58,8 +61,164 @@ def as_float(value: JsonValue) -> float | None:
         return None
 
 
+def as_int(value: JsonValue) -> int | None:
+    number = as_float(value)
+    if number is None:
+        return None
+    if number < 0 or not number.is_integer():
+        return None
+    return int(number)
+
+
+def as_bool(value: JsonValue) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def parse_datetime(value: JsonValue) -> datetime | date | None:
     return parse_iso_datetime(value)
+
+
+def parse_calendar_date(value: JsonValue) -> date | None:
+    parsed = parse_datetime(value)
+    if isinstance(parsed, datetime):
+        return parsed.date()
+    if isinstance(parsed, date):
+        return parsed
+    raw = non_empty_str(value)
+    if raw is None or len(raw) < 10:
+        return None
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def _is_missing(value: JsonValue) -> bool:
+    return value is None or value == ""
+
+
+def pick_raw(sources: SourceMaps, *keys: str) -> JsonValue:
+    """First non-empty value across sources, then keys. Sources are already ordered."""
+    for source in sources:
+        if not source:
+            continue
+        for key in keys:
+            if key not in source:
+                continue
+            value = source[key]
+            if not _is_missing(value):
+                return value
+    return None
+
+
+def pick_str(sources: SourceMaps, *keys: str) -> str | None:
+    return normalize_name(non_empty_str(pick_raw(sources, *keys)))
+
+
+def pick_id(sources: SourceMaps, *keys: str) -> str | None:
+    return optional_id(pick_raw(sources, *keys))
+
+
+def pick_positive_float(sources: SourceMaps, *keys: str) -> float | None:
+    for source in sources:
+        if not source:
+            continue
+        for key in keys:
+            value = parse_area_number(source.get(key))
+            if value is not None:
+                return value
+    return None
+
+
+def pick_int(sources: SourceMaps, *keys: str) -> int | None:
+    return as_int(pick_raw(sources, *keys))
+
+
+def pick_bool(sources: SourceMaps, *keys: str) -> bool | None:
+    return as_bool(pick_raw(sources, *keys))
+
+
+def pick_datetime(sources: SourceMaps, *keys: str) -> datetime | date | None:
+    return parse_datetime(pick_raw(sources, *keys))
+
+
+def pick_date(sources: SourceMaps, *keys: str) -> date | None:
+    return parse_calendar_date(pick_raw(sources, *keys))
+
+
+def pick_string_list(sources: SourceMaps, *keys: str) -> list[str]:
+    raw = pick_raw(sources, *keys)
+    if not isinstance(raw, list):
+        return []
+    values: list[str] = []
+    for item in raw:
+        text = normalize_name(non_empty_str(item))
+        if text is not None:
+            values.append(text)
+    return values
+
+
+def pick_coord(sources: SourceMaps, *keys: str) -> str | None:
+    raw = pick_raw(sources, *keys)
+    text = non_empty_str(raw)
+    if text is not None:
+        return text
+    number = as_float(raw)
+    if number is None:
+        return None
+    return format(number, "f").rstrip("0").rstrip(".") or "0"
+
+
+def parse_area_number(value: JsonValue) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value > 0:
+        return float(value)
+    text = non_empty_str(value)
+    if text is None:
+        return None
+    match = _LEADING_NUMBER_RE.match(text.replace(",", ""))
+    if match is None:
+        return None
+    number = float(match.group(1))
+    if number <= 0:
+        return None
+    return number
+
+
+def map_area_unit(value: JsonValue) -> AreaUnit | None:
+    text = non_empty_str(value)
+    if text is None:
+        return None
+    return _AREA_UNIT_MAP.get(text.strip().lower())
+
+
+def pick_area_unit(sources: SourceMaps) -> AreaUnit | None:
+    mapped = map_area_unit(pick_raw(sources, "measurementAbb", "measurementName"))
+    if mapped is not None:
+        return mapped
+    for source in sources:
+        if not source:
+            continue
+        for key in ("area", "builtUpArea", "carpetArea"):
+            unit = map_area_unit(source.get(key))
+            if unit is not None:
+                return unit
+            text = non_empty_str(source.get(key))
+            if text is None:
+                continue
+            for token, unit_name in _AREA_UNIT_MAP.items():
+                if token in text.lower():
+                    return unit_name  # type: ignore[return-value]
+    return None
+
+
+def usable_locality(value: str | None) -> str | None:
+    if value is None or value.strip().upper() in _TYPE_TOKEN_LOCALITIES:
+        return None
+    return value
 
 
 def map_property_type(item: dict[str, JsonValue]) -> str:
@@ -90,41 +249,36 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
     return "OTHER"
 
 
-def address_line1(item: dict[str, JsonValue]) -> str | None:
-    locality = non_empty_str(item.get("locality"))
-    if locality is not None and locality.strip().upper() not in _TYPE_TOKEN_LOCALITIES:
-        return locality
-    return non_empty_str(item.get("propertyTitle"))
+def map_property_type_from_sources(sources: SourceMaps) -> str:
+    return map_property_type(
+        {
+            "propertyType": pick_raw(sources, "propertyType") or "",
+            "propertySubType": pick_raw(sources, "propertySubType") or "",
+        }
+    )
 
 
-def map_area(item: dict[str, JsonValue]) -> tuple[float | None, str | None]:
-    raw_area = item.get("area")
-    if isinstance(raw_area, (int, float)) and not isinstance(raw_area, bool) and raw_area > 0:
-        value = float(raw_area)
-    else:
-        raw_built = item.get("builtUpArea")
-        if (
-            isinstance(raw_built, (int, float))
-            and not isinstance(raw_built, bool)
-            and raw_built > 0
-        ):
-            value = float(raw_built)
-        else:
-            return None, None
-
-    unit_key = str(item.get("measurementAbb") or item.get("measurementName") or "")
-    unit = _AREA_UNIT_MAP.get(unit_key.strip().lower())
-    if unit is None:
-        return None, None
-    return value, unit
+def classify_areas(
+    plot: float | None,
+    built: float | None,
+    carpet: float | None,
+    unit: AreaUnit | None,
+) -> tuple[float | None, float | None, float | None, AreaUnit | None]:
+    """Prefer built-up as publishable area when listing `area` is the smaller carpet."""
+    if plot is not None and built is not None and plot < built:
+        if carpet is None:
+            carpet = plot
+        plot = built
+    elif plot is None and built is not None:
+        plot = built
+    return plot, built, carpet, unit
 
 
-def reserve_price(item: dict[str, JsonValue]) -> float | None:
-    primary = as_float(item.get("propertyPrice"))
-    corroborating = as_float(item.get("auctionPrice"))
+def reserve_price_from_values(
+    primary: float | None,
+    corroborating: float | None,
+) -> float | None:
     if primary is not None:
-        if corroborating is not None and abs(primary - corroborating) > 0.01:
-            return primary
         return primary
     return corroborating
 
@@ -160,28 +314,6 @@ def map_images(
 
     images.sort(key=lambda image: image.source_document_id or image.url)
     return images
-
-
-def detail_enrichment_needed(auction: AuctionSubmission) -> bool:
-    return (
-        auction.bank_branch is None
-        or auction.external_property_id is None
-        or auction.property.description is None
-    )
-
-
-def apply_detail_enrichment(
-    auction: AuctionSubmission,
-    detail: dict[str, JsonValue],
-) -> AuctionSubmission:
-    """Fill only empty optionals; listing evidence always wins."""
-    if auction.bank_branch is None:
-        auction.bank_branch = normalize_name(non_empty_str(detail.get("branch")))
-    if auction.external_property_id is None:
-        auction.external_property_id = non_empty_str(detail.get("bankPropertyId"))
-    if auction.property.description is None:
-        auction.property.description = non_empty_str(detail.get("propertyAddress"))
-    return auction
 
 
 def _image_document_id(url: str, property_detail_id: str) -> str | None:

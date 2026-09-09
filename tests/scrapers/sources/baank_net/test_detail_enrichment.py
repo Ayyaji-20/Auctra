@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from scrapers.sources.baank_net.detail_enrichment import (
-    enrich_from_property_detail_api,
     map_property_documents,
     map_property_photos,
 )
+from scrapers.sources.baank_net.record_mapper import map_baanknet_item
 from tests.scrapers.sources.baank_net.helpers import load_fixture
 
 
@@ -22,25 +22,21 @@ def test_map_property_documents_extracts_urls_and_types():
     assert documents[1].document_type == "PHOTO"
 
 
-def test_enrich_from_property_detail_api_sets_documents_and_npa():
-    from scrapers.sources.baank_net.record_mapper import map_listing_item
-
+def test_map_baanknet_item_sets_documents_not_npa():
     listing = load_fixture("listing_missing_branch.json")["data"]["data"][0]["_source"]
-    outcome = map_listing_item(listing, allow_incomplete=True)
-    assert outcome.auction is not None
-    auction = outcome.auction
-    assert auction.documents == []
-
     property_detail = load_fixture("property_detail_normal.json")["data"]
-    enriched = enrich_from_property_detail_api(
-        auction,
-        property_detail,
-        property_detail_id="295100",
-    )
 
-    assert enriched.external_property_id == "UBINBLRTEST295100"
-    assert enriched.indicative_market_value == 6_300_000.0
-    assert len(enriched.documents) == 2
+    outcome = map_baanknet_item(
+        listing,
+        property_detail=property_detail,
+        allow_incomplete=True,
+    )
+    auction = outcome.auction
+    assert auction is not None
+    assert auction.external_property_id == "UBINBLRTEST295100"
+    assert auction.indicative_market_value is None
+    assert len(auction.documents) == 3
+    assert any(doc.is_primary is True for doc in auction.documents)
 
 
 def test_map_property_photos_extracts_file_urls():
@@ -58,3 +54,18 @@ def test_map_property_photos_extracts_file_urls():
     assert photos[0].document_type == "PHOTO"
     assert photos[0].mime_type == "image/jpeg"
     assert photos[0].source_document_id == "635804"
+
+
+def test_map_property_photos_maps_main_image_to_is_primary():
+    raw = [
+        {
+            "fileUrl": "https://cdn.example.com/photo.jpg",
+            "revisedFileName": "front.jpg",
+            "fileId": "635804",
+            "isMainImage": True,
+        }
+    ]
+
+    photos = map_property_photos(raw, property_detail_id="295517")
+
+    assert photos[0].is_primary is True

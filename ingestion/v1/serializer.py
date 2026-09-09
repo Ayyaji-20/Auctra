@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from models.auction import Address, AuctionSubmission, DocumentRef, StoredAssetRef
+from models.auction import Address, AreaMeasure, AuctionSubmission, DocumentRef, StoredAssetRef
 
 from ingestion.v1.constants import (
     INTERNAL_TO_WIRE_AREA_UNIT,
@@ -25,6 +25,12 @@ def _area(value: float, unit: str) -> dict[str, str]:
     return {"value": decimal_string(value), "unit": wire_unit}
 
 
+def _wire_area_measure(measure: AreaMeasure | None) -> dict[str, str] | None:
+    if measure is None:
+        return None
+    return _area(measure.value, measure.unit)
+
+
 def _wire_property_type(internal_type: str) -> str:
     return INTERNAL_TO_WIRE_PROPERTY_TYPE.get(internal_type, "OTHER")
 
@@ -41,30 +47,62 @@ def _auction_starts_at(auction: AuctionSubmission, observed_at: datetime) -> str
     return to_utc_z(observed_at)
 
 
+def _put(dest: dict[str, Any], key: str, value: Any) -> None:
+    if value is not None:
+        dest[key] = value
+
+
+def _calendar_date(value: date | datetime | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    return value.isoformat()
+
+
 def _wire_address(addr: Address, *, lenient: bool) -> dict[str, Any]:
     if not lenient:
         if not addr.line1 or not addr.city or not addr.state:
             raise ValueError(
                 "address line1, city, and state are required for wire serialization"
             )
-        return {
+        address: dict[str, Any] = {
             "line1": addr.line1,
             "city": addr.city,
             "state": addr.state,
             "postalCode": addr.postal_code,
             "country": addr.country or "IN",
         }
+        _put(address, "locality", addr.locality)
+        _put(address, "district", addr.district)
+        return address
 
-    address: dict[str, Any] = {"country": addr.country or "IN"}
-    if addr.line1:
-        address["line1"] = addr.line1
-    if addr.city:
-        address["city"] = addr.city
-    if addr.state:
-        address["state"] = addr.state
-    if addr.postal_code:
-        address["postalCode"] = addr.postal_code
+    address = {"country": addr.country or "IN"}
+    _put(address, "line1", addr.line1)
+    _put(address, "locality", addr.locality)
+    _put(address, "district", addr.district)
+    _put(address, "city", addr.city)
+    _put(address, "state", addr.state)
+    _put(address, "postalCode", addr.postal_code)
     return address
+
+
+def _optional_utc(value: datetime | date | None) -> str | None:
+    return to_utc_z(value) if value else None
+
+
+def _put_optional_auction_fields(
+    block: dict[str, Any],
+    auction: AuctionSubmission,
+) -> None:
+    _put(block, "bankAddress", auction.bank_address)
+    _put(block, "branchIfsc", auction.branch_ifsc)
+    _put(block, "emdStartsAt", _optional_utc(auction.emd_starts_at))
+    _put(block, "emdDeadlineAt", _optional_utc(auction.emd_deadline_at))
+    _put(block, "inspectionAt", _optional_utc(auction.inspection_at))
+    _put(block, "inspectionEndsAt", _optional_utc(auction.inspection_ends_at))
+    _put(block, "legalAction", auction.legal_action)
+    _put(block, "sourceAuctionId", auction.source_auction_id)
 
 
 def _wire_auction_block(
@@ -100,18 +138,18 @@ def _wire_auction_block(
                 ),
             }
         )
+        _put_optional_auction_fields(block, auction)
         return block
 
-    if auction.bank_name:
-        block["bankName"] = auction.bank_name
-    if auction.bank_branch:
-        block["bankBranch"] = auction.bank_branch
+    _put(block, "bankName", auction.bank_name)
+    _put(block, "bankBranch", auction.bank_branch)
     if auction.reserve_price is not None:
         block["reservePrice"] = _money(auction.reserve_price, auction.currency)
     if auction.emd_amount is not None:
         block["emdAmount"] = _money(auction.emd_amount, auction.currency)
     if auction.auction_end_at is not None:
         block["auctionEndsAt"] = to_utc_z(auction.auction_end_at)
+    _put_optional_auction_fields(block, auction)
     return block
 
 
@@ -143,8 +181,54 @@ def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
                 entry["originalFilename"] = document.original_filename
             if document.mime_type:
                 entry["mimeType"] = document.mime_type
+        if document.is_primary is not None:
+            entry["isPrimary"] = document.is_primary
         wire.append(entry)
     return wire
+
+
+def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> dict[str, Any]:
+    prop = auction.property
+    block: dict[str, Any] = {
+        "propertyType": _wire_property_type(prop.property_type),
+        "title": prop.title,
+        "description": prop.description,
+        "address": _wire_address(prop.address, lenient=lenient),
+        "area": (
+            _area(prop.area_value, prop.area_unit)
+            if prop.area_value is not None and prop.area_unit is not None
+            else None
+        ),
+    }
+    _put(block, "subType", prop.sub_type)
+    _put(block, "possessionStatus", prop.occupancy_status or auction.possession_status)
+    _put(block, "ownershipType", prop.ownership_type)
+    _put(block, "titleDeedType", prop.title_deed_type)
+    _put(block, "builtUpArea", _wire_area_measure(prop.built_up_area))
+    _put(block, "carpetArea", _wire_area_measure(prop.carpet_area))
+    _put(block, "latitude", prop.latitude)
+    _put(block, "longitude", prop.longitude)
+    _put(block, "nearestLandmark", prop.nearest_landmark)
+    _put(block, "isCorner", prop.is_corner)
+    _put(block, "facing", prop.facing)
+    _put(block, "furnishing", prop.furnishing)
+    _put(block, "floor", prop.floor)
+    _put(block, "totalFloors", prop.total_floors)
+    _put(block, "unitsOnFloor", prop.units_on_floor)
+    _put(block, "rooms", prop.rooms)
+    _put(block, "bathrooms", prop.bathrooms)
+    _put(block, "carParking", prop.car_parking)
+    if prop.amenities:
+        block["amenities"] = prop.amenities
+    _put(block, "projectName", prop.project_name)
+    _put(block, "developerName", prop.developer_name)
+    _put(block, "ageOfConstruction", prop.age_of_construction)
+    _put(block, "waterAvailability", prop.water_availability)
+    _put(block, "electricityStatus", prop.electricity_status)
+    _put(block, "highlights", prop.highlights)
+    _put(block, "symbolicPossessionOn", _calendar_date(prop.symbolic_possession_on))
+    _put(block, "physicalPossessionOn", _calendar_date(prop.physical_possession_on))
+    return block
 
 
 def serialize_record(
@@ -157,7 +241,6 @@ def serialize_record(
     if not auction.source_url:
         raise ValueError("source_url is required for wire serialization")
 
-    prop = auction.property
     identity = resolve_listing_identity(auction)
 
     record: dict[str, Any] = {
@@ -172,17 +255,7 @@ def serialize_record(
             "fingerprintVersion": identity.fingerprint_version,
         },
         "hashes": record_hashes(auction, image_ids=image_ids),
-        "property": {
-            "propertyType": _wire_property_type(prop.property_type),
-            "title": prop.title,
-            "description": prop.description,
-            "address": _wire_address(prop.address, lenient=lenient),
-            "area": (
-                _area(prop.area_value, prop.area_unit)
-                if prop.area_value is not None and prop.area_unit is not None
-                else None
-            ),
-        },
+        "property": _wire_property_block(auction, lenient=lenient),
         "auction": _wire_auction_block(
             auction,
             observed_at=observed_at,

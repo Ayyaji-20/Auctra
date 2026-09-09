@@ -1,14 +1,10 @@
-"""Pure detail and property-detail API enrichment (no HTTP)."""
+"""Parse BaankNet detail envelopes and map property documents/photos."""
 
 from __future__ import annotations
 
-from models.auction import AuctionSubmission, DocumentRef
-from scrapers.sources.baank_net.mapping import (
-    apply_detail_enrichment,
-    as_float,
-    non_empty_str,
-)
+from models.auction import DocumentRef
 from scrapers.base.exceptions import ScrapeError
+from scrapers.sources.baank_net.mapping import as_bool, non_empty_str
 from scrapers.sources.baank_net.parsing import require_detail_data
 from utils.asset_mime import filename_from_url, infer_document_mime, infer_photo_mime
 from utils.json_types import JsonValue
@@ -27,26 +23,23 @@ def property_detail_record(body: JsonValue) -> dict[str, JsonValue] | None:
     return detail_record(body)
 
 
-def enrich_from_detail_api(
-    auction: AuctionSubmission,
-    detail: dict[str, JsonValue],
-) -> AuctionSubmission:
-    return apply_detail_enrichment(auction, detail)
+def merge_property_assets(
+    documents: list[DocumentRef],
+    photos: list[DocumentRef],
+) -> list[DocumentRef]:
+    merged = documents + photos
+    merged.sort(key=lambda doc: doc.source_document_id or doc.source_url)
+    return merged
 
 
-def enrich_from_property_detail_api(
-    auction: AuctionSubmission,
-    property_detail: dict[str, JsonValue],
+def documents_from_property_detail(
+    property_detail: dict[str, JsonValue] | None,
     *,
     property_detail_id: str,
-) -> AuctionSubmission:
-    if auction.external_property_id is None:
-        auction.external_property_id = non_empty_str(
-            property_detail.get("propertyUniqueId")
-        ) or non_empty_str(property_detail.get("bankPropertyId"))
-    if auction.indicative_market_value is None:
-        auction.indicative_market_value = as_float(property_detail.get("npaAmount"))
-    auction.documents = _merge_property_assets(
+) -> list[DocumentRef]:
+    if property_detail is None:
+        return []
+    return merge_property_assets(
         map_property_documents(
             property_detail.get("propertyDocuments"),
             property_detail_id=property_detail_id,
@@ -56,16 +49,6 @@ def enrich_from_property_detail_api(
             property_detail_id=property_detail_id,
         ),
     )
-    return auction
-
-
-def _merge_property_assets(
-    documents: list[DocumentRef],
-    photos: list[DocumentRef],
-) -> list[DocumentRef]:
-    merged = documents + photos
-    merged.sort(key=lambda doc: doc.source_document_id or doc.source_url)
-    return merged
 
 
 def map_property_documents(
@@ -110,6 +93,7 @@ def map_property_documents(
                 source_document_id=stable_id,
                 original_filename=original_filename,
                 mime_type=mime_type,
+                is_primary=as_bool(item.get("isPrimary")),
             )
         )
     documents.sort(key=lambda doc: doc.source_document_id or doc.source_url)
@@ -151,6 +135,14 @@ def map_property_photos(
                 source_document_id=stable_id,
                 original_filename=original_filename,
                 mime_type=mime_type,
+                is_primary=_photo_is_primary(item),
             )
         )
     return photos
+
+
+def _photo_is_primary(item: dict[str, JsonValue]) -> bool | None:
+    primary = as_bool(item.get("isMainImage"))
+    if primary is not None:
+        return primary
+    return as_bool(item.get("isPrimary"))

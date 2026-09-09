@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import MagicMock
-
-from collections.abc import Callable
+from unittest.mock import MagicMock, patch
 
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
@@ -16,6 +16,16 @@ FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "baanknet"
 
 def load_fixture(name: str) -> dict:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+@contextmanager
+def no_detail_http(scraper: BaankNetScraper) -> Iterator[None]:
+    """Keep listing-only mapping without hitting BaankNet detail APIs."""
+    with (
+        patch.object(scraper, "_fetch_property_detail_record", return_value=None),
+        patch.object(scraper, "_fetch_detail_record", return_value=None),
+    ):
+        yield
 
 
 def mock_urlopen_response(status: int = 200, body: bytes = b"{}") -> MagicMock:

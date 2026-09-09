@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 
-from config.settings import Settings
 from ingestion.v1.envelope import (
     build_batch_request,
     build_complete_request,
@@ -11,8 +10,8 @@ from ingestion.v1.serializer import assert_camel_case_keys, serialize_record
 from models.auction import DocumentRef, StoredAssetRef
 from scrapers.sources.baank_net import BaankNetScraper
 from tests.ingestion.v1.conftest import validate_against_schema
+from tests.scrapers.sources.baank_net.helpers import make_settings
 
-FIXTURES = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 
@@ -22,7 +21,7 @@ def _auction_from_listing_fixture(name: str):
 
     path = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet" / name
     body = json.loads(path.read_text(encoding="utf-8"))
-    scraper = BaankNetScraper(FIXTURES)
+    scraper = BaankNetScraper(make_settings())
     hits = scraper._extract_properties(body)
     auction = scraper._try_map_item(hits[0])
     assert auction is not None
@@ -36,13 +35,35 @@ def test_serialize_baanknet_normal_validates_against_record_schema(record_schema
     assert wire["recordKey"] == "BAANKNET:293156"
     assert wire["sourceRecordId"] == "293156"
     assert wire["property"]["propertyType"] == "OTHER"  # LAND_PLOT → OTHER on wire
-    assert wire["property"]["address"]["line1"] == "UTTARAHALLI"
+    assert wire["property"]["address"]["line1"].startswith("All that piece")
+    assert wire["property"]["address"]["locality"] == "UTTARAHALLI"
+    assert wire["property"]["address"]["district"] == "Bengaluru Urban"
+    assert wire["property"]["subType"] == "Plot"
+    assert wire["auction"]["sourceAuctionId"] == "339016"
     assert wire["auction"]["reservePrice"]["amount"] == "6300000.00"
     assert wire["property"]["area"]["unit"] == "SQ_FT"
     assert wire["auction"]["status"] == "SCHEDULED"
     assert isinstance(wire["auction"]["reservePrice"]["amount"], str)
 
     assert_camel_case_keys(wire)
+    validate_against_schema(wire, record_schema)
+
+
+def test_serialize_document_is_primary(record_schema):
+    auction = _auction_from_listing_fixture("listing_normal.json")
+    auction.documents = [
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/photo.jpg",
+            original_filename="photo.jpg",
+            mime_type="image/jpeg",
+            is_primary=True,
+        )
+    ]
+
+    wire = serialize_record(auction, observed_at=OBSERVED_AT)
+
+    assert wire["documents"][0]["isPrimary"] is True
     validate_against_schema(wire, record_schema)
 
 

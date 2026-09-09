@@ -22,6 +22,7 @@ def test_baank_net_defaults():
     assert config.jitter_max_seconds == 1.2
     assert config.batch_size is None
     assert config.output_dir == "output/baank_net"
+    assert config.sqs_queue_name is None
 
 
 def test_daemon_config_defaults():

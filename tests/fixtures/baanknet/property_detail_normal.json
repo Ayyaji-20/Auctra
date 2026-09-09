@@ -19,6 +19,14 @@
         "mimeType": "image/jpeg",
         "documentId": "295100:photo1"
       }
+    ],
+    "propertyPhotos": [
+      {
+        "fileUrl": "https://cdn.example.com/main.jpg",
+        "revisedFileName": "main.jpg",
+        "fileId": "635804",
+        "isMainImage": true
+      }
     ]
   },
   "message": "Okay",
