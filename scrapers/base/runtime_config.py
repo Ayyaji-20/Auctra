@@ -30,11 +30,9 @@ class ScraperRuntimeConfig:
         return self.status == ACTIVE_STATUS
 
     def is_run_time(self, now: datetime) -> bool:
-        """Run when active, nextRunAt is set, and now >= nextRunAt (UTC).
 
-        A null nextRunAt means no crawl is scheduled — do not treat it as
-        "run immediately" (avoids unintended crawls after restart).
-        """
+
+        """A null nextRunAt means no crawl is scheduled"""
         if not self.is_active:
             return False
         if self.next_run_at is None:
