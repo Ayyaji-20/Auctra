@@ -63,7 +63,8 @@ def _context(run_crawl=None, clock: FakeClock | None = None) -> DaemonContext:
 @pytest.mark.parametrize(
     ("runtime", "expected"),
     [
-        (_runtime(), DaemonState.RUN_CRAWL),
+        (_runtime(), DaemonState.WAIT_SCHEDULE),
+        (_runtime(next_run_at=NOW), DaemonState.RUN_CRAWL),
         (None, DaemonState.WAIT_CONFIG_ERROR),
         (_runtime(status="DISABLED"), DaemonState.WAIT_INACTIVE),
         (
@@ -89,8 +90,9 @@ def test_resolve_daemon_state_shutdown_wins():
 def test_dispatch_daemon_state_runs_crawl_handler():
     run_crawl = MagicMock()
     ctx = _context(run_crawl)
+    runtime = _runtime(next_run_at=NOW)
 
-    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime())
+    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=runtime)
     run_crawl.assert_called_once()
 
 
@@ -127,32 +129,36 @@ def test_dispatch_wait_states_sleep_without_crawling(state):
 def test_crawl_pause_does_not_sleep():
     clock = FakeClock()
     ctx = _context(MagicMock(side_effect=CrawlPausedError("paused")), clock=clock)
+    runtime = _runtime(next_run_at=NOW)
 
-    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime())
+    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=runtime)
     assert clock.elapsed == 0.0
 
 
 def test_crawl_failure_backs_off_and_keeps_looping():
     clock = FakeClock()
     ctx = _context(MagicMock(side_effect=ScrapeError("boom")), clock=clock)
+    runtime = _runtime(next_run_at=NOW)
 
-    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime())
+    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=runtime)
     assert clock.elapsed >= ctx.polling_interval_seconds
 
 
 def test_crawl_success_backs_off_before_next_config_poll():
     clock = FakeClock()
     ctx = _context(MagicMock(), clock=clock)
+    runtime = _runtime(next_run_at=NOW)
 
-    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime())
+    assert dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=runtime)
     assert clock.elapsed >= ctx.polling_interval_seconds
 
 
 def test_keyboard_interrupt_requests_shutdown():
     ctx = _context(MagicMock(side_effect=KeyboardInterrupt()))
+    runtime = _runtime(next_run_at=NOW)
 
     assert (
-        dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=_runtime()) is False
+        dispatch_daemon_state(DaemonState.RUN_CRAWL, ctx, runtime=runtime) is False
     )
     assert ctx.shutdown.requested is True
 

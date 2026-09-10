@@ -123,7 +123,7 @@ from scrapers.sources.baank_net.e2e_reconcile import (
 
 | Symptom | Likely cause | Action |
 |---------|--------------|--------|
-| Exit **4** | Disabled or before `nextRunAt` | `GET /me`; PATCH scraper schedule or wait |
+| Exit **4** | Disabled, `nextRunAt` null, or before `nextRunAt` | `GET /me`; PATCH scraper `nextRunAt` or wait |
 | Exit **2** | Bad config / missing credential / TARGETED+caps | Fix `.env`; see preflight errors |
 | Exit **3** | Policy pause mid-crawl | Checkpoint kept; resume when active |
 | Exit **130** | Ctrl+C / SIGTERM | Resume with `--resume` or auto-resume (<24h) |

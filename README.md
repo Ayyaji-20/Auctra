@@ -387,7 +387,7 @@ python run.py baanknet --once
 | Source | Field | Default | Role |
 |---|---|---|---|
 | API `GET /me` | `status` | — | `ACTIVE` required to crawl; `DISABLED` → wait |
-| API `GET /me` | `nextRunAt` | `null` | Earliest time to start/resume; `null` = run when active |
+| API `GET /me` | `nextRunAt` | `null` | Earliest time to start/resume; `null` = no run scheduled |
 | API `GET /me` | `scheduleIntervalSeconds` | `86400` | After a **complete** crawl, API advances `nextRunAt` |
 | Base scraper / app settings | `daemon_polling_interval_seconds` | `300` | Sleep between config polls while waiting |
 | Base scraper / app settings | `daemon_checkpoint_max_age_hours` | `24` | Expired checkpoints are ignored; fresh crawl starts |
@@ -403,8 +403,8 @@ While waiting (inactive, before `nextRunAt`, or when `/me` is unreachable), the 
 | `SHUTDOWN` | SIGINT/SIGTERM received | Exit the loop |
 | `WAIT_CONFIG_ERROR` | `/me` fetch raised | Log, sleep one poll interval |
 | `WAIT_INACTIVE` | `status != ACTIVE` | Log, sleep one poll interval |
-| `WAIT_SCHEDULE` | `now < nextRunAt` | Log, sleep one poll interval |
-| `RUN_CRAWL` | Active and due | Run one crawl; back off on recoverable failure |
+| `WAIT_SCHEDULE` | `nextRunAt` is null or `now < nextRunAt` | Log, sleep one poll interval |
+| `RUN_CRAWL` | Active and `now >= nextRunAt` | Run one crawl; back off on recoverable failure |
 
 Deploy with **systemd** (`Restart=always`) to keep the process alive — do not use cron for run times; the API schedule drives when to crawl.
 

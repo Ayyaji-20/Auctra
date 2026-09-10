@@ -14,7 +14,7 @@ from scrapers.base.runtime_config import (
 from services.auctra_api.errors import ApiTransportError
 
 
-def test_parse_runtime_config_active_immediate():
+def test_parse_runtime_config_null_next_run_at_is_not_due():
     parsed = parse_runtime_config(
         {
             "status": "ACTIVE",
@@ -24,7 +24,7 @@ def test_parse_runtime_config_active_immediate():
     )
     assert parsed.is_active is True
     assert parsed.next_run_at is None
-    assert parsed.is_run_time(datetime(2026, 9, 3, 18, 0, tzinfo=timezone.utc))
+    assert parsed.is_run_time(datetime(2026, 9, 3, 18, 0, tzinfo=timezone.utc)) is False
 
 
 def test_parse_runtime_config_next_run_at():

@@ -125,10 +125,12 @@ def describe_wait_reason(
     if state is DaemonState.WAIT_INACTIVE:
         status = runtime.status if runtime is not None else "unknown"
         return f"scraper inactive (status={status!r})"
+    if runtime is not None and runtime.next_run_at is None:
+        return "no run scheduled (nextRunAt is null)"
     next_run = (
         runtime.next_run_at.isoformat()
         if runtime is not None and runtime.next_run_at is not None
-        else "immediate"
+        else "unknown"
     )
     return f"before scheduled run time ({next_run})"
 

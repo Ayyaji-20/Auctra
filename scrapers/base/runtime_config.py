@@ -30,11 +30,15 @@ class ScraperRuntimeConfig:
         return self.status == ACTIVE_STATUS
 
     def is_run_time(self, now: datetime) -> bool:
-        """Run when active and nextRunAt is null or now >= nextRunAt (UTC)."""
+        """Run when active, nextRunAt is set, and now >= nextRunAt (UTC).
+
+        A null nextRunAt means no crawl is scheduled — do not treat it as
+        "run immediately" (avoids unintended crawls after restart).
+        """
         if not self.is_active:
             return False
         if self.next_run_at is None:
-            return True
+            return False
         return now >= self.next_run_at
 
 
@@ -87,7 +91,7 @@ def format_runtime_policy_line(runtime: ScraperRuntimeConfig) -> str:
     next_run = (
         runtime.next_run_at.isoformat()
         if runtime.next_run_at is not None
-        else "immediate"
+        else "null"
     )
     parts = [
         f"status={runtime.status}",

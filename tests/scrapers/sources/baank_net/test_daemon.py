@@ -51,6 +51,11 @@ def test_resolve_wait_state_ready():
     assert resolve_wait_state(_runtime(next_run_at=next_run), now=now) is None
 
 
+def test_resolve_wait_state_waits_when_next_run_at_is_null():
+    now = datetime(2026, 9, 3, 19, 1, tzinfo=timezone.utc)
+    assert resolve_wait_state(_runtime(next_run_at=None), now=now) is not None
+
+
 def test_resolve_wait_state_waits_when_config_unavailable():
     now = datetime(2026, 9, 3, 19, 1, tzinfo=timezone.utc)
     assert resolve_wait_state(None, now=now) is not None
@@ -71,7 +76,8 @@ def test_sleep_polling_interval_honors_shutdown():
 )
 def test_run_daemon_starts_crawl_when_ready(mock_plan, mock_run):
     client = MagicMock()
-    client.fetch.return_value = _runtime()
+    due_at = datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc)
+    client.fetch.return_value = _runtime(next_run_at=due_at)
     shutdown = ShutdownController()
     mock_run.side_effect = lambda *_a, **_kw: setattr(shutdown, "requested", True)
 
@@ -81,7 +87,7 @@ def test_run_daemon_starts_crawl_when_ready(mock_plan, mock_run):
         daemon_config=DaemonConfig(polling_interval_seconds=1),
         config_client=client,
         shutdown=shutdown,
-        now_fn=lambda: datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc),
+        now_fn=lambda: due_at,
         sleep_fn=lambda _s: None,
     )
 

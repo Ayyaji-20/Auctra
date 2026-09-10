@@ -32,13 +32,12 @@ def evaluate_run_start(
             reason=f"scraper status is {runtime.status!r}, not ACTIVE",
         )
     if not runtime.is_run_time(now):
-        next_run = (
-            runtime.next_run_at.isoformat()
-            if runtime.next_run_at is not None
-            else "unknown"
-        )
+        if runtime.next_run_at is None:
+            reason = "no run scheduled (nextRunAt is null)"
+        else:
+            reason = f"before scheduled nextRunAt ({runtime.next_run_at.isoformat()})"
         return RunStartDecision(
             exit_code=codes.SKIPPED,
-            reason=f"before scheduled nextRunAt ({next_run})",
+            reason=reason,
         )
     return RunStartDecision(exit_code=codes.SUCCESS)

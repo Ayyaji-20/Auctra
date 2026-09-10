@@ -121,6 +121,22 @@ def test_run_to_completion_prefers_explicit_resume_id(mock_scraper_cls, mock_pla
 
 
 @patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+def test_run_to_completion_skips_when_next_run_at_is_null(mock_scraper_cls):
+    exit_code = run_to_completion(
+        settings=make_settings(
+            ingestion_sink="http",
+            auctra_api_base_url="https://api.example.com",
+            baank_net_scraper_credential="secret",
+        ),
+        source_config=make_source_config(),
+        runtime_loader=_FakeLoader(_runtime(next_run_at=None)),
+    )
+
+    assert exit_code == codes.SKIPPED
+    mock_scraper_cls.return_value.scrape.assert_not_called()
+
+
+@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
 def test_run_to_completion_skips_before_next_run_at(mock_scraper_cls):
     exit_code = run_to_completion(
         settings=make_settings(

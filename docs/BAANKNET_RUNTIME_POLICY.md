@@ -16,7 +16,7 @@ Poll interval is **scraper-owned** (`daemon_polling_interval_seconds`, default 3
 | Field | Type | Role |
 |-------|------|------|
 | `status` | string | `ACTIVE` — may crawl when due; `DISABLED` — wait (daemon keeps polling `/me`) |
-| `nextRunAt` | ISO 8601 UTC or `null` | Earliest crawl start; `null` = run as soon as `status === ACTIVE` |
+| `nextRunAt` | ISO 8601 UTC or `null` | Earliest crawl start; `null` = no run scheduled (poll and wait) |
 | `scheduleIntervalSeconds` | int | After a **complete** crawl (`isComplete: true` on run-complete), API sets `nextRunAt = endedAt + interval` |
 | `scraperId` | string | Correlation / logging |
 | `sourceId` | string | Correlation / logging |
@@ -37,7 +37,7 @@ Example:
 
 ## When the scraper crawls
 
-Crawl when **`status === ACTIVE`** and **`nextRunAt === null` or `now >= nextRunAt`** (UTC).
+Crawl when **`status === ACTIVE`**, **`nextRunAt` is set**, and **`now >= nextRunAt`** (UTC). If **`nextRunAt === null`**, do not crawl — keep polling until the API sets a schedule.
 
 Implemented in `ScraperRuntimeConfig.is_run_time()` and used by:
 

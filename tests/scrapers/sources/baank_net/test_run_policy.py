@@ -21,10 +21,17 @@ def _runtime(**kwargs) -> ScraperRuntimeConfig:
     return ScraperRuntimeConfig(**defaults)
 
 
-def test_evaluate_run_start_allows_active_immediate():
-    decision = evaluate_run_start(_runtime(), now=NOW)
+def test_evaluate_run_start_allows_when_next_run_at_is_due():
+    decision = evaluate_run_start(_runtime(next_run_at=NOW), now=NOW)
     assert decision.should_crawl is True
     assert decision.exit_code == codes.SUCCESS
+
+
+def test_evaluate_run_start_skips_when_next_run_at_is_null():
+    decision = evaluate_run_start(_runtime(), now=NOW)
+    assert decision.should_crawl is False
+    assert decision.exit_code == codes.SKIPPED
+    assert decision.reason == "no run scheduled (nextRunAt is null)"
 
 
 def test_evaluate_run_start_skips_when_disabled():
