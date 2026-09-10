@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,7 +46,7 @@ def _batch_id(client_run_id: str, sequence: int) -> str:
 
 
 class BatchBuffer:
-    """Bounded in-memory buffer that emits v1 wire batch requests when full."""
+    """Bounded in-memory buffer that emits v1 wire batches on size or max wait."""
 
     def __init__(
         self,
@@ -54,6 +56,7 @@ class BatchBuffer:
         source_name: str,
         scope: dict[str, Any],
         starting_sequence: int = 1,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than 0")
@@ -67,9 +70,11 @@ class BatchBuffer:
         self._client_run_id = client_run_id
         self._source_name = source_name
         self._scope = scope
+        self._monotonic = monotonic or time.monotonic
         if starting_sequence <= 0:
             raise ValueError("starting_sequence must be greater than 0")
         self._records: list[dict[str, Any]] = []
+        self._opened_at: float | None = None
         self._next_commit_sequence = starting_sequence
         self._next_assign_sequence = starting_sequence
         self._submitted_record_count = 0
@@ -88,6 +93,15 @@ class BatchBuffer:
     def last_sequence(self) -> int:
         return self._next_commit_sequence - 1
 
+    @property
+    def pending_count(self) -> int:
+        return len(self._records)
+
+    def pending_age_seconds(self) -> float | None:
+        if self._opened_at is None or not self._records:
+            return None
+        return max(0.0, self._monotonic() - self._opened_at)
+
     def pending_record_keys(self) -> set[str]:
         return {
             record["recordKey"]
@@ -103,6 +117,8 @@ class BatchBuffer:
         if record_key in pending_keys:
             raise ValueError(f"Duplicate recordKey in batch buffer: {record_key}")
 
+        if not self._records:
+            self._opened_at = self._monotonic()
         self._records.append(wire_record)
         if len(self._records) >= self._batch_size:
             return [self._prepare_batch()]
@@ -112,6 +128,20 @@ class BatchBuffer:
         if not self._records:
             return []
         return [self._prepare_batch()]
+
+    def flush_due(
+        self,
+        max_wait_seconds: float,
+    ) -> list[tuple[dict[str, Any], BatchMeta]]:
+        """Flush a partial batch when it has been open at least max_wait_seconds.
+
+        ``max_wait_seconds <= 0`` disables time-based flush.
+        """
+        if max_wait_seconds <= 0 or not self._records or self._opened_at is None:
+            return []
+        if self._monotonic() - self._opened_at < max_wait_seconds:
+            return []
+        return self.flush()
 
     def commit_accepted(self, meta: BatchMeta) -> None:
         """Record durable acceptance; sequence counters advance only after this."""
@@ -173,4 +203,5 @@ class BatchBuffer:
             batch_id=batch_id,
         )
         self._records = []
+        self._opened_at = None
         return batch, meta

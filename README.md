@@ -429,11 +429,12 @@ Inject a custom sink in tests or M3 integration via `BaankNetScraper(settings, b
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INGESTION_BATCH_SIZE` | `10` | App-wide default batch size (local/dev) |
+| `INGESTION_BATCH_SIZE` | `10` | App-wide default batch size (prefer 10–20 in production) |
+| `INGESTION_BATCH_MAX_WAIT_SECONDS` | `10` | Flush a partial batch after this many seconds (`0` disables) |
 | `BAANK_NET_BATCH_SIZE` | unset | Source-owned override (`BaankNetConfig.batch_size` in `config.py`) |
 | `INGESTION_BATCH_OUTPUT_DIR` | `output/batches` | Default root for sources without a source-owned output directory |
 
-Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB).
+Effective batch size is `min(configured, 100)` — the frozen v1 contract limit (`maxBatchRecords`). Each batch body must also stay within `maxBodyBytes` (1 MiB). Batches flush when **full** or when a partial buffer has been open for `INGESTION_BATCH_MAX_WAIT_SECONDS` (and on worker idle / graceful shutdown).
 
 After each discovery page, any **partial batch** (fewer than `INGESTION_BATCH_SIZE` records) is flushed and submitted before the checkpoint advances, so records are not held only in memory until the buffer fills. On resume, the scraper aligns its next batch sequence with the API's `lastAcceptedSequence` when the server is ahead of the local checkpoint.
 

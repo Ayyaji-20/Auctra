@@ -156,3 +156,77 @@ def test_missing_record_key_raises():
     buffer = _buffer(10)
     with pytest.raises(ValueError, match="recordKey"):
         buffer.add({"sourceRecordId": "1"})
+
+
+def test_flush_due_emits_partial_batch_after_max_wait():
+    clock = {"now": 100.0}
+
+    def monotonic() -> float:
+        return clock["now"]
+
+    buffer = BatchBuffer(
+        10,
+        client_run_id=CLIENT_RUN_ID,
+        source_name="BAANKNET",
+        scope=SCOPE,
+        monotonic=monotonic,
+    )
+    assert buffer.add(_wire_record_variant(1)) == []
+    assert buffer.flush_due(10.0) == []
+    clock["now"] = 109.9
+    assert buffer.flush_due(10.0) == []
+    clock["now"] = 110.0
+    flushed = buffer.flush_due(10.0)
+    assert len(flushed) == 1
+    assert flushed[0][1].record_count == 1
+    assert buffer.pending_count == 0
+    assert buffer.pending_age_seconds() is None
+    _commit(buffer, flushed)
+
+
+def test_flush_due_disabled_when_max_wait_is_zero():
+    clock = {"now": 0.0}
+
+    def monotonic() -> float:
+        return clock["now"]
+
+    buffer = BatchBuffer(
+        10,
+        client_run_id=CLIENT_RUN_ID,
+        source_name="BAANKNET",
+        scope=SCOPE,
+        monotonic=monotonic,
+    )
+    assert buffer.add(_wire_record_variant(1)) == []
+    clock["now"] = 1_000.0
+    assert buffer.flush_due(0.0) == []
+    assert buffer.pending_count == 1
+
+
+def test_size_flush_resets_buffer_open_time():
+    clock = {"now": 50.0}
+
+    def monotonic() -> float:
+        return clock["now"]
+
+    buffer = BatchBuffer(
+        2,
+        client_run_id=CLIENT_RUN_ID,
+        source_name="BAANKNET",
+        scope=SCOPE,
+        monotonic=monotonic,
+    )
+    assert buffer.add(_wire_record_variant(1)) == []
+    clock["now"] = 60.0
+    flushed = buffer.add(_wire_record_variant(2))
+    assert len(flushed) == 1
+    _commit(buffer, flushed)
+    assert buffer.add(_wire_record_variant(3)) == []
+    assert buffer.pending_age_seconds() == pytest.approx(0.0)
+    clock["now"] = 65.0
+    assert buffer.pending_age_seconds() == pytest.approx(5.0)
+    assert buffer.flush_due(10.0) == []
+    clock["now"] = 70.0
+    due = buffer.flush_due(10.0)
+    assert len(due) == 1
+    _commit(buffer, due)

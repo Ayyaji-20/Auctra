@@ -134,6 +134,13 @@ class PropertyWorkQueueProcessor:
                 )
                 if not received:
                     empty_streak += 1
+                    self._flush_due_batches(
+                        batch_buffer=batch_buffer,
+                        batch_sink=batch_sink,
+                        handoff=handoff,
+                        page=page,
+                        crawl_run_id=crawl_run_id,
+                    )
                     continue
                 empty_streak = 0
                 for index, item in enumerate(received):
@@ -228,6 +235,15 @@ class PropertyWorkQueueProcessor:
         crawl_run_id: str | None,
         submit_incomplete_records: bool,
     ) -> None:
+        # Flush aged partial batches before starting more detail work.
+        self._flush_due_batches(
+            batch_buffer=batch_buffer,
+            batch_sink=batch_sink,
+            handoff=handoff,
+            page=page,
+            crawl_run_id=crawl_run_id,
+        )
+
         def on_resolve(handle: str, resolution: LeaseResolution) -> None:
             heartbeat.deregister(handle)
             self._apply_resolution(received, resolution)
@@ -379,6 +395,36 @@ class PropertyWorkQueueProcessor:
             except HandoffError:
                 self.abandon_pending_leases()
                 raise
+
+    def _flush_due_batches(
+        self,
+        *,
+        batch_buffer: BatchBuffer,
+        batch_sink: BatchSink,
+        handoff: PageHandoffCoordinator,
+        page: int | None,
+        crawl_run_id: str | None,
+    ) -> None:
+        age = batch_buffer.pending_age_seconds()
+        pending_batches = batch_buffer.flush_due(
+            self._settings.ingestion_batch_max_wait_seconds,
+        )
+        if not pending_batches:
+            return
+        self._logger.info(
+            "Time-based batch flush records=%s ageSeconds=%.1f maxWaitSeconds=%s",
+            pending_batches[0][1].record_count,
+            age if age is not None else 0.0,
+            self._settings.ingestion_batch_max_wait_seconds,
+        )
+        self._submit_pending(
+            pending_batches,
+            batch_buffer=batch_buffer,
+            batch_sink=batch_sink,
+            handoff=handoff,
+            page=page,
+            crawl_run_id=crawl_run_id,
+        )
 
     def _submit_pending(
         self,

@@ -15,8 +15,10 @@ class Settings(BaseSettings):
     http_timeout: float = 30.0
     http_retries: int = 4
 
-    # Default batch size for local/dev.
+    # Default batch size for local/dev. Prefer 10–20 in production with a max wait.
     ingestion_batch_size: int = 10
+    # Flush a partial batch after this many seconds (0 disables time-based flush).
+    ingestion_batch_max_wait_seconds: float = 10.0
     ingestion_batch_output_dir: str = "output/batches"
 
     # Local checkpoint settings.
@@ -89,6 +91,16 @@ class Settings(BaseSettings):
     def ingestion_batch_size_must_be_positive(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("ingestion_batch_size must be greater than 0")
+        return value
+
+    @field_validator("ingestion_batch_max_wait_seconds")
+    @classmethod
+    def ingestion_batch_max_wait_seconds_must_be_non_negative(
+        cls,
+        value: float,
+    ) -> float:
+        if value < 0:
+            raise ValueError("ingestion_batch_max_wait_seconds must be >= 0")
         return value
 
     @field_validator("ingestion_handoff_max_attempts")
