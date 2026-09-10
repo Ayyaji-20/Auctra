@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from sys import stdout as sys_stdout
 from dataclasses import dataclass
 from typing import IO, Callable
 
@@ -48,7 +49,6 @@ def start_child(job: ChildJob, *, python_executable: str | None = None) -> Child
         daemon=True,
     )
     log_thread.start()
-    logger.info("Started %s pid=%s", job.label, process.pid)
     return ChildHandle(job=job, process=process, log_thread=log_thread)
 
 
@@ -74,13 +74,13 @@ def stop_children(children: tuple[ChildHandle, ...]) -> None:
     for child in children:
         if child.poll() is not None:
             continue
-        logger.warning("Terminating %s pid=%s", child.job.label, child.process.pid)
+        logger.debug("Terminating %s", child.job.label)
         child.process.terminate()
     _wait_all(children, _TERMINATE_WAIT_SECONDS)
     for child in children:
         if child.poll() is not None:
             continue
-        logger.warning("Killing %s pid=%s", child.job.label, child.process.pid)
+        logger.debug("Killing %s", child.job.label)
         child.process.kill()
         child.process.wait(timeout=_TERMINATE_WAIT_SECONDS)
     for child in children:
@@ -105,7 +105,7 @@ def _spawn_isolation_kwargs() -> dict[str, object]:
 
 
 def _request_stop(child: ChildHandle) -> None:
-    logger.info("Stopping %s pid=%s", child.job.label, child.process.pid)
+    logger.debug("Stopping %s", child.job.label)
     try:
         child.process.send_signal(_interrupt_signal())
     except (ProcessLookupError, OSError):
@@ -130,11 +130,14 @@ def _wait_all(children: tuple[ChildHandle, ...], seconds: float) -> None:
             continue
 
 
-def _forward_output(label: str, stream: IO[str] | None) -> None:
+def _forward_output(_label: str, stream: IO[str] | None) -> None:
+    """Pass child stdout through unchanged — avoids double-formatting via supervisor logger."""
     if stream is None:
         return
     try:
         for line in stream:
-            logger.info("[%s] %s", label, line.rstrip("\n"))
+            text = line.rstrip("\n")
+            if text:
+                print(text, file=sys_stdout, flush=True)
     finally:
         stream.close()

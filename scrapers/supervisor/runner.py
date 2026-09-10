@@ -20,11 +20,8 @@ def run_supervisor(
     *,
     start_job: Callable[[ChildJob], ChildHandle] = start_child,
 ) -> int:
-    logger.info(
-        "Supervisor starting %s process(es): %s",
-        len(jobs),
-        ", ".join(job.label for job in jobs),
-    )
+    labels = ", ".join(job.label for job in jobs)
+    logger.info("Supervisor started (%s)", labels)
     shutdown = _ShutdownGate()
     shutdown.install()
     children: list[ChildHandle] = []
