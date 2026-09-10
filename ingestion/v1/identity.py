@@ -58,7 +58,7 @@ def _fallback_payload(auction: AuctionSubmission) -> dict[str, str]:
 
     return {
         "line1": normalize_identity_text(addr.line1),
-        "propertyType": prop.property_type,
+        "propertyType": _norm(prop.property_type),
         "area": area_part,
         "city": normalize_identity_text(addr.city),
         "postalCode": normalize_identity_text(addr.postal_code),
@@ -71,7 +71,9 @@ def _is_ambiguous_fallback(auction: AuctionSubmission) -> bool:
     has_line1 = bool(normalize_identity_text(addr.line1))
     has_city = bool(normalize_identity_text(addr.city))
     has_state = bool(normalize_identity_text(addr.state))
-    has_type = prop.property_type != "OTHER"
+    has_type = (
+        prop.property_type is not None and prop.property_type != "OTHER"
+    )
     has_area = prop.area_value is not None and prop.area_unit is not None
     return not (has_line1 and has_city and has_state and (has_type or has_area))
 

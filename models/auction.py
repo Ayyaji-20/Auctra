@@ -16,6 +16,8 @@ PropertyType = Literal[
     "OTHER",
 ]
 
+AssetClassWire = Literal["PROPERTY", "VEHICLE", "MACHINERY"]
+
 AreaUnit = Literal["SQFT", "SQM", "ACRE", "HECTARE"]
 
 
@@ -78,8 +80,8 @@ class DocumentRef:
 @dataclass
 class PropertySubmission:
     # Property details from the source.
-    property_type: PropertyType
     address: Address
+    property_type: PropertyType | None = None
     title: str | None = None
     description: str | None = None
     occupancy_status: str | None = None
@@ -149,6 +151,7 @@ class AuctionSubmission:
     due_diligence_summary: str | None = None
     documents: list[DocumentRef] = field(default_factory=list)
     source_snapshot: StoredAssetRef | None = None
+    asset_class: AssetClassWire | None = None
 
     def image_document_ids(self) -> list[str]:
         """Stable image ids for listing-hash input (sorted, unique).

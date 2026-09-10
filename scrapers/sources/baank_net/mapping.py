@@ -270,10 +270,10 @@ def usable_locality(value: str | None) -> str | None:
     return value
 
 
-def map_property_type(item: dict[str, JsonValue]) -> str:
+def map_property_type(item: dict[str, JsonValue]) -> str | None:
     """
-    Derive a PropertyType enum from available evidence.
-    If we cannot map confidently, return OTHER.
+    Derive a PropertyType enum from BaankNet type/subtype labels.
+    Returns None when the source provides no type evidence (omit on wire).
     """
     raw_type = (
         label_from_value(
@@ -290,6 +290,8 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
         or ""
     )
     raw = f"{raw_type} {raw_subtype}".strip().lower()
+    if not raw:
+        return None
 
     def has(keyword: str) -> bool:
         return keyword.lower() in raw
@@ -311,7 +313,7 @@ def map_property_type(item: dict[str, JsonValue]) -> str:
     return "OTHER"
 
 
-def map_property_type_from_sources(sources: SourceMaps) -> str:
+def map_property_type_from_sources(sources: SourceMaps) -> str | None:
     return map_property_type(
         {
             "propertyType": pick_raw(sources, "propertyType"),

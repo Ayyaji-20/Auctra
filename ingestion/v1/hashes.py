@@ -55,7 +55,7 @@ def listing_hash(
     payload = {
         "title": _norm_text(prop.title),
         "description": _norm_text(prop.description),
-        "propertyType": prop.property_type,
+        "propertyType": _norm(prop.property_type),
         "subType": _norm_text(prop.sub_type),
         "line1": _norm_text(addr.line1),
         "locality": _norm_text(addr.locality),

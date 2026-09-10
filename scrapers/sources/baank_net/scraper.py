@@ -32,6 +32,7 @@ from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlChe
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_metrics import (
     RunMetrics,
+    record_asset_kind_classified,
     record_queue_enqueued,
     record_source_http_retry,
 )
@@ -2054,6 +2055,14 @@ class BaankNetScraper(BaseScraper):
             self._record_mapping_error(outcome.issue)
         for warning in outcome.warnings:
             self.logger.warning("%s", warning)
+        if outcome.asset_kind != "property":
+            record_asset_kind_classified(self.run_metrics, outcome.asset_kind)
+            self.logger.info(
+                "Classified BaankNet property %s assetKind=%s reason=%s",
+                property_detail_id,
+                outcome.asset_kind,
+                outcome.asset_kind_reason,
+            )
         return outcome.auction
 
     def _detail_headers(self, property_detail_id: str) -> dict[str, str]:

@@ -158,7 +158,7 @@ Default target unless configuration overrides it:
 | ----------------------- | ------------------------------------------------ | ------------------------- |
 | City                    | Bengaluru                                        | `cityId = 3974`           |
 | Bank                    | Union Bank of India                              | `bankId = 11`             |
-| Asset class             | Immovable properties returned by the listing API | implicit in this endpoint |
+| Asset class             | Real estate + movables under type 5 (Other); adapter classifies | see §3.2 |
 | POC / development limit | first page, `limit = 10`                         | `page`, `limit`           |
 | POC run mode            | `LIMITED`                                        | local run metadata        |
 | POC completeness        | `isComplete = false`                             | local run metadata        |
@@ -192,7 +192,8 @@ Removing the cap does **not** remove the filters. Default filters still restrict
 ### Out of scope / exclusion boundaries
 
 - Other cities or banks, unless configuration replaces the default IDs.
-- Movable-asset / bidder / login flows.
+- Bidder / login flows.
+- Movable assets are **ingested** with tags (not dropped): see §3.2.
 - HTML scraping as the primary discovery mechanism.
 - OCR or downloading auction-notice PDFs in this issue.
 - Using `page`, `_score`, or `sort` as listing identity.
@@ -201,6 +202,18 @@ Removing the cap does **not** remove the filters. Default filters still restrict
 - Full BAANKNET site-wide discovery without a separately approved crawl-scope design.
 
 A limited 10-record run is not a complete inventory of Bengaluru + Union Bank.
+
+### 3.2 Asset-kind classification (adapter)
+
+BaankNet type **5 (Other)** mixes land, vehicles, and plant/machinery. The adapter classifies at map time via `AssetKindClassifier` ([`asset_kind.py`](../scrapers/sources/baank_net/asset_kind.py)):
+
+| Kind | When | Wire |
+|---|---|---|
+| **property** | Types 1–4, or type 5 without movable keywords | Top-level `assetClass=PROPERTY`; BaankNet `propertyType` / `subType` unchanged |
+| **vehicle** | Type 5 + vehicle/car/brand keywords | Top-level `assetClass=VEHICLE`; BaankNet `propertyType` / `subType` unchanged |
+| **machinery** | Type 5 + plant/machinery keywords | Top-level `assetClass=MACHINERY`; BaankNet `propertyType` / `subType` unchanged |
+
+All kinds are **ingested** (not dropped). Send `assetClass` at record top level (`PROPERTY` \| `VEHICLE` \| `MACHINERY`). Do **not** overwrite BaankNet `subType` (e.g. `"Others"`) or send `assetClassReason`. Implementation is swappable (regex today; AI later) without changing call sites.
 
 ---
 

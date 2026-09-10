@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from ingestion.v1.envelope import (
     build_batch_request,
     build_complete_request,
@@ -73,7 +75,7 @@ def test_serialize_missing_optional_still_validates(record_schema):
 
     assert wire["recordKey"] == "BAANKNET:289007"
     assert wire["property"]["propertyType"] == "RESIDENTIAL"
-    assert wire["property"]["area"] is None
+    assert "area" not in wire["property"]
     assert wire["auction"]["status"] == "DRAFT"
     assert wire["auction"]["auctionStartsAt"] == "2026-08-15T08:31:00Z"
 
@@ -108,6 +110,39 @@ def test_lenient_serialize_omits_missing_line1():
 
     assert "line1" not in wire["property"]["address"]
     assert wire["property"]["address"]["city"] == "Bengaluru"
+
+
+def test_serialize_asset_class_vehicle_fixture(record_schema, contracts_root):
+    import json
+
+    fixture_path = contracts_root / "fixtures" / "record.valid-asset-class-vehicle.json"
+    if not fixture_path.is_file():
+        pytest.skip("record.valid-asset-class-vehicle.json not in API contracts")
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    validate_against_schema(fixture, record_schema)
+    assert fixture["assetClass"] == "VEHICLE"
+    assert fixture["property"]["subType"] == "Others"
+
+
+def test_lenient_serialize_sparse_incomplete_listing(record_schema):
+    auction = _auction_from_listing_fixture("listing_missing_optional.json")
+    auction.bank_name = None
+    auction.bank_branch = None
+    auction.reserve_price = None
+    auction.auction_start_at = None
+    auction.property.property_type = None
+
+    wire = serialize_record(auction, observed_at=OBSERVED_AT, lenient=True)
+
+    assert "propertyType" not in wire["property"]
+    assert "bankName" not in wire["auction"]
+    assert "reservePrice" not in wire["auction"]
+    assert "auctionStartsAt" not in wire["auction"]
+    assert "status" not in wire["auction"]
+    assert wire["auction"] == {}
+    assert wire["recordKey"] == "BAANKNET:289007"
+
+    validate_against_schema(wire, record_schema)
 
 
 def test_serialize_storage_backed_assets_validates(record_schema):

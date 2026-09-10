@@ -31,7 +31,9 @@ def _wire_area_measure(measure: AreaMeasure | None) -> dict[str, str] | None:
     return _area(measure.value, measure.unit)
 
 
-def _wire_property_type(internal_type: str) -> str:
+def _wire_property_type(internal_type: str | None) -> str | None:
+    if internal_type is None:
+        return None
     return INTERNAL_TO_WIRE_PROPERTY_TYPE.get(internal_type, "OTHER")
 
 
@@ -111,42 +113,41 @@ def _wire_auction_block(
     observed_at: datetime,
     lenient: bool,
 ) -> dict[str, Any]:
-    block: dict[str, Any] = {
-        "auctionStartsAt": _auction_starts_at(auction, observed_at),
-        "status": _auction_status(auction),
-    }
-
     if not lenient:
         if auction.reserve_price is None:
             raise ValueError("reserve_price is required for wire serialization")
         if not auction.bank_name:
             raise ValueError("bank_name is required for wire serialization")
-        block.update(
-            {
-                "bankName": auction.bank_name,
-                "bankBranch": auction.bank_branch,
-                "reservePrice": _money(auction.reserve_price, auction.currency),
-                "emdAmount": (
-                    _money(auction.emd_amount, auction.currency)
-                    if auction.emd_amount is not None
-                    else None
-                ),
-                "auctionEndsAt": (
-                    to_utc_z(auction.auction_end_at)
-                    if auction.auction_end_at is not None
-                    else None
-                ),
-            }
-        )
+        block: dict[str, Any] = {
+            "bankName": auction.bank_name,
+            "bankBranch": auction.bank_branch,
+            "reservePrice": _money(auction.reserve_price, auction.currency),
+            "auctionStartsAt": _auction_starts_at(auction, observed_at),
+            "status": _auction_status(auction),
+            "emdAmount": (
+                _money(auction.emd_amount, auction.currency)
+                if auction.emd_amount is not None
+                else None
+            ),
+            "auctionEndsAt": (
+                to_utc_z(auction.auction_end_at)
+                if auction.auction_end_at is not None
+                else None
+            ),
+        }
         _put_optional_auction_fields(block, auction)
         return block
 
+    block = {}
     _put(block, "bankName", auction.bank_name)
     _put(block, "bankBranch", auction.bank_branch)
     if auction.reserve_price is not None:
         block["reservePrice"] = _money(auction.reserve_price, auction.currency)
     if auction.emd_amount is not None:
         block["emdAmount"] = _money(auction.emd_amount, auction.currency)
+    if auction.auction_start_at is not None:
+        block["auctionStartsAt"] = to_utc_z(auction.auction_start_at)
+        block["status"] = _auction_status(auction)
     if auction.auction_end_at is not None:
         block["auctionEndsAt"] = to_utc_z(auction.auction_end_at)
     _put_optional_auction_fields(block, auction)
@@ -190,16 +191,13 @@ def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
 def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> dict[str, Any]:
     prop = auction.property
     block: dict[str, Any] = {
-        "propertyType": _wire_property_type(prop.property_type),
-        "title": prop.title,
-        "description": prop.description,
         "address": _wire_address(prop.address, lenient=lenient),
-        "area": (
-            _area(prop.area_value, prop.area_unit)
-            if prop.area_value is not None and prop.area_unit is not None
-            else None
-        ),
     }
+    _put(block, "propertyType", _wire_property_type(prop.property_type))
+    _put(block, "title", prop.title)
+    _put(block, "description", prop.description)
+    if prop.area_value is not None and prop.area_unit is not None:
+        block["area"] = _area(prop.area_value, prop.area_unit)
     _put(block, "subType", prop.sub_type)
     _put(block, "possessionStatus", prop.occupancy_status or auction.possession_status)
     _put(block, "ownershipType", prop.ownership_type)
@@ -263,6 +261,7 @@ def serialize_record(
         ),
         "documents": _wire_documents(auction.documents),
     }
+    _put(record, "assetClass", auction.asset_class)
     if auction.source_snapshot is not None:
         record["sourceSnapshot"] = _wire_stored_asset(auction.source_snapshot)
     return record

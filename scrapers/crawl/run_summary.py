@@ -231,6 +231,8 @@ def _metrics_payload(metrics: RunMetrics) -> dict[str, Any]:
         "queueMappingBreakerTrips": metrics.queue_mapping_breaker_trips,
         "queueFinalDrainTimedOut": metrics.queue_final_drain_timed_out,
         "queueRunDowngradedComplete": metrics.queue_run_downgraded_complete,
+        "assetKindVehicleCount": metrics.asset_kind_vehicle_count,
+        "assetKindMachineryCount": metrics.asset_kind_machinery_count,
     }
 
 

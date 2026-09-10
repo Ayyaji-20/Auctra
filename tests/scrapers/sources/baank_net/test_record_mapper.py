@@ -205,6 +205,11 @@ def test_label_from_value_unwraps_nested_baanknet_objects():
     assert label_from_value({"propertySubTypeId": 2}) is None
 
 
+def test_map_property_type_returns_none_without_source_evidence():
+    assert map_property_type({}) is None
+    assert map_property_type({"propertySubTypeId": 2}) is None
+
+
 @pytest.mark.parametrize(
     ("property_type", "property_subtype", "expected"),
     [

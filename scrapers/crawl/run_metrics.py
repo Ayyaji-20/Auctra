@@ -20,6 +20,8 @@ class RunMetrics:
     queue_mapping_breaker_trips: int = 0
     queue_final_drain_timed_out: bool = False
     queue_run_downgraded_complete: bool = False
+    asset_kind_vehicle_count: int = 0
+    asset_kind_machinery_count: int = 0
 
 
 def record_handoff_retry(metrics: RunMetrics) -> None:
@@ -50,6 +52,13 @@ def record_queue_dead_letter(metrics: RunMetrics, *, poison: bool = False) -> No
 
 def record_queue_duplicate_skipped(metrics: RunMetrics) -> None:
     metrics.queue_duplicate_skipped_count += 1
+
+
+def record_asset_kind_classified(metrics: RunMetrics, kind: str) -> None:
+    if kind == "vehicle":
+        metrics.asset_kind_vehicle_count += 1
+    elif kind == "machinery":
+        metrics.asset_kind_machinery_count += 1
 
 
 def record_queue_circuit_breaker_trip(metrics: RunMetrics) -> None:

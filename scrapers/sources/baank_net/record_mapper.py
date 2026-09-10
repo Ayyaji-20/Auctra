@@ -11,6 +11,11 @@ from models.auction import (
     AuctionSubmission,
     PropertySubmission,
 )
+from scrapers.sources.baank_net.asset_kind import (
+    AssetKind,
+    get_asset_kind_classifier,
+    wire_asset_class,
+)
 from scrapers.sources.baank_net.constants import SOURCE_DETAIL_URL, SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
 from scrapers.sources.baank_net.mapping import (
@@ -61,6 +66,8 @@ class MappingOutcome:
     auction: AuctionSubmission | None = None
     issue: MappingIssue | None = None
     warnings: list[str] = field(default_factory=list)
+    asset_kind: AssetKind = "property"
+    asset_kind_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -167,7 +174,7 @@ def _property_from_sources(
     )
     possession = pick_str(sources, "propertyPossessionType", "possessionStatus")
     return PropertySubmission(
-        property_type=map_property_type_from_sources(sources),  # type: ignore[arg-type]
+        property_type=map_property_type_from_sources(sources),
         sub_type=pick_str(sources, "propertySubType"),
         address=Address(
             line1=required.line1,
@@ -334,14 +341,24 @@ def map_baanknet_item(
         if not allow_incomplete:
             return MappingOutcome(issue=issue)
 
+    asset_decision = get_asset_kind_classifier().classify(
+        listing,
+        detail,
+        property_detail,
+    )
+    auction = _auction_from_sources(
+        sources,
+        property_detail_id=property_detail_id,
+        listing=listing,
+        required=required,
+        property_detail=property_detail,
+    )
+    if auction is not None:
+        auction.asset_class = wire_asset_class(asset_decision.kind)
     return MappingOutcome(
-        auction=_auction_from_sources(
-            sources,
-            property_detail_id=property_detail_id,
-            listing=listing,
-            required=required,
-            property_detail=property_detail,
-        ),
+        auction=auction,
         issue=issue,
         warnings=auction_availability_warnings(listing, property_detail_id),
+        asset_kind=asset_decision.kind,
+        asset_kind_reason=asset_decision.reason,
     )
