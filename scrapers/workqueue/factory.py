@@ -20,4 +20,5 @@ def create_property_work_queue(
         queue_name=queue_name,
         visibility_timeout_seconds=settings.sqs_visibility_timeout_seconds,
         wait_time_seconds=settings.sqs_wait_time_seconds,
+        enqueue_max_attempts=settings.sqs_enqueue_max_attempts,
     )

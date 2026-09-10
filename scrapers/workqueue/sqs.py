@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _BATCH_SEND_SIZE = 10
 _MAX_PARTIAL_SEND_RETRIES = 5
+_DEFAULT_ENQUEUE_MAX_ATTEMPTS = 5
 _INVALID_HANDLE_CODES = frozenset(
     {
         "ReceiptHandleIsInvalid",
@@ -42,11 +45,13 @@ class SqsPropertyWorkQueue:
         queue_name: str,
         visibility_timeout_seconds: int,
         wait_time_seconds: int,
+        enqueue_max_attempts: int = _DEFAULT_ENQUEUE_MAX_ATTEMPTS,
     ) -> None:
         self._client = client
         self._queue_name = queue_name
         self._visibility_timeout_seconds = visibility_timeout_seconds
         self._wait_time_seconds = wait_time_seconds
+        self._enqueue_max_attempts = enqueue_max_attempts
         self._queue_url: str | None = None
         self._dlq_url: str | None = None
 
@@ -88,35 +93,75 @@ class SqsPropertyWorkQueue:
         while pending:
             batch = pending[:_BATCH_SEND_SIZE]
             pending = pending[_BATCH_SEND_SIZE:]
+            failed_items = self._send_batch_with_retry(batch)
+            if not failed_items:
+                partial_retries = 0
+                continue
+            partial_retries += 1
+            if partial_retries >= _MAX_PARTIAL_SEND_RETRIES:
+                codes = "partial send exhaustion"
+                raise WorkQueueError(
+                    f"send_message_batch failed after {_MAX_PARTIAL_SEND_RETRIES} "
+                    f"partial retries: {codes}"
+                )
+            pending = failed_items + pending
+
+    def _send_batch_with_retry(
+        self,
+        batch: list[PropertyWorkItem],
+    ) -> list[PropertyWorkItem]:
+        """Send one SQS batch; return failed items (empty when fully accepted)."""
+        remaining = list(batch)
+        for attempt in range(1, self._enqueue_max_attempts + 1):
             entries = [
                 {
                     "Id": str(index),
                     "MessageBody": json.dumps(item.to_wire(), separators=(",", ":")),
                 }
-                for index, item in enumerate(batch)
+                for index, item in enumerate(remaining)
             ]
-            response = self._client.send_message_batch(
-                QueueUrl=self.queue_url,
-                Entries=entries,
-            )
+            try:
+                response = self._client.send_message_batch(
+                    QueueUrl=self.queue_url,
+                    Entries=entries,
+                )
+            except Exception as exc:
+                if attempt >= self._enqueue_max_attempts:
+                    raise WorkQueueError(
+                        f"send_message_batch failed for all entries after "
+                        f"{self._enqueue_max_attempts} attempt(s): {exc}"
+                    ) from exc
+                self._sleep_before_enqueue_retry(attempt, str(exc))
+                continue
+
             failed = response.get("Failed") or []
             if not failed:
-                partial_retries = 0
+                return []
+            if len(failed) == len(remaining):
+                codes = ", ".join(entry.get("Code", "?") for entry in failed)
+                if attempt >= self._enqueue_max_attempts:
+                    raise WorkQueueError(
+                        f"send_message_batch failed for all entries after "
+                        f"{self._enqueue_max_attempts} attempt(s): {codes}"
+                    )
+                self._sleep_before_enqueue_retry(attempt, codes)
                 continue
-            codes = ", ".join(entry.get("Code", "?") for entry in failed)
-            if len(failed) == len(batch):
-                raise WorkQueueError(
-                    f"send_message_batch failed for all entries: {codes}"
-                )
-            partial_retries += 1
-            if partial_retries >= _MAX_PARTIAL_SEND_RETRIES:
-                raise WorkQueueError(
-                    f"send_message_batch failed after {_MAX_PARTIAL_SEND_RETRIES} "
-                    f"partial retries: {codes}"
-                )
+
             failed_ids = {entry["Id"] for entry in failed}
-            retry_items = [batch[int(entry_id)] for entry_id in sorted(failed_ids)]
-            pending = retry_items + pending
+            return [remaining[int(entry_id)] for entry_id in sorted(failed_ids)]
+
+        raise AssertionError("unreachable")
+
+    def _sleep_before_enqueue_retry(self, attempt: int, detail: str) -> None:
+        delay = min(2.0 ** (attempt - 1), 8.0) + random.uniform(0.1, 0.5)
+        logger.warning(
+            "SQS enqueue retry in %.1fs (attempt %d/%d): %s",
+            delay,
+            attempt,
+            self._enqueue_max_attempts,
+            detail,
+        )
+        time.sleep(delay)
 
     def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]:
         response = self._client.receive_message(

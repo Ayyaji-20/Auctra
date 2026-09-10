@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     sqs_circuit_breaker_threshold: int = 5
     sqs_mapping_failure_threshold: int = 5
     sqs_empty_receive_streak: int = 3
+    sqs_enqueue_max_attempts: int = 5
+    ingestion_run_complete_max_attempts: int = 3
     aws_region: str = Field(min_length=1)
     aws_endpoint_url: str | None = None
     aws_access_key_id: str | None = None
@@ -123,6 +125,8 @@ class Settings(BaseSettings):
         "sqs_circuit_breaker_threshold",
         "sqs_mapping_failure_threshold",
         "sqs_empty_receive_streak",
+        "sqs_enqueue_max_attempts",
+        "ingestion_run_complete_max_attempts",
     )
     @classmethod
     def positive_int_settings(cls, value: int) -> int:

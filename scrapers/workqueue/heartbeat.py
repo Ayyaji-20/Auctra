@@ -20,11 +20,13 @@ class VisibilityHeartbeat:
         interval_seconds: int,
         visibility_seconds: int,
         sleep: Callable[[float], None] = time.sleep,
+        on_failure: Callable[[], None] | None = None,
     ) -> None:
         self._queue = queue
         self._interval_seconds = interval_seconds
         self._visibility_seconds = visibility_seconds
         self._sleep = sleep
+        self._on_failure = on_failure
         self._lock = threading.Lock()
         self._handles: set[str] = set()
         self._stop = threading.Event()
@@ -72,3 +74,5 @@ class VisibilityHeartbeat:
                 )
             except Exception:
                 logger.warning("SQS visibility heartbeat tick failed", exc_info=True)
+                if self._on_failure is not None:
+                    self._on_failure()

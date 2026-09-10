@@ -67,3 +67,7 @@ def record_queue_circuit_breaker_trip(metrics: RunMetrics) -> None:
 
 def record_queue_mapping_breaker_trip(metrics: RunMetrics) -> None:
     metrics.queue_mapping_breaker_trips += 1
+
+
+def record_queue_heartbeat_failure(metrics: RunMetrics) -> None:
+    metrics.queue_heartbeat_failure_count += 1

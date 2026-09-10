@@ -4,6 +4,8 @@ import logging
 import time
 from collections.abc import Callable
 
+from scrapers.base.exceptions import ScrapeError
+from scrapers.handoff import HandoffError
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
 from scrapers.workqueue.shutdown import ShutdownSignal
@@ -44,6 +46,14 @@ class PropertyWorkerLoop:
                 )
                 try:
                     self._handle_batch(received)
+                except HandoffError:
+                    self._logger.exception(
+                        "Terminal handoff failure; stopping worker loop"
+                    )
+                    raise
+                except ScrapeError:
+                    self._logger.exception("Crawl run aborted; stopping worker loop")
+                    raise
                 except Exception:
                     self._logger.exception("Worker batch handler failed")
                     time.sleep(1.0)

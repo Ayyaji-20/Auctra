@@ -87,8 +87,23 @@ def test_enqueue_many_raises_when_whole_batch_fails():
     }
     queue = _queue(client)
 
-    with pytest.raises(WorkQueueError, match="failed for all entries"):
+    with pytest.raises(WorkQueueError, match="after 5 attempt"):
         queue.enqueue_many([_item("1001")])
+
+    assert client.send_message_batch.call_count == 5
+
+
+def test_enqueue_many_retries_whole_batch_failure_then_succeeds():
+    client = MagicMock()
+    client.send_message_batch.side_effect = [
+        {"Failed": [{"Id": "0", "Code": "InternalError", "Message": "boom"}]},
+        {"Failed": []},
+    ]
+    queue = _queue(client)
+
+    queue.enqueue_many([_item("1001")])
+
+    assert client.send_message_batch.call_count == 2
 
 
 def test_factory_uses_explicit_queue_name(settings):

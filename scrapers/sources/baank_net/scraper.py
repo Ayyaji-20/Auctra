@@ -39,6 +39,10 @@ from scrapers.crawl.run_metrics import (
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.crawl.run_summary import CrawlRunSummary
 from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinator
+from scrapers.handoff.run_lifecycle import (
+    report_run_complete_with_retry,
+    report_run_failure,
+)
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -49,6 +53,8 @@ from scrapers.workqueue.models import PropertyWorkItem
 from scrapers.workqueue.stores import ProcessedMarkerStore
 from scrapers.workqueue.processor import (
     PropertyWorkQueueProcessor,
+    RunFailureContext,
+    RunFailureReporter,
     assert_no_foreign_run_messages,
 )
 from scrapers.workqueue.shutdown import ShutdownSignal
@@ -719,6 +725,10 @@ class BaankNetScraper(BaseScraper):
                     collect=True,
                 ),
                 shutdown=shutdown,
+                on_run_failure=self._build_run_failure_reporter(
+                    batch_sink,
+                    client_run_id=identity.client_run_id,
+                ),
             )
 
         return CrawlRunContext(
@@ -1417,6 +1427,10 @@ class BaankNetScraper(BaseScraper):
                 asset_uploader=asset_uploader,
             ),
             shutdown=shutdown,
+            on_run_failure=self._build_run_failure_reporter(
+                batch_sink,
+                client_run_id=client_run_id,
+            ),
         )
         handoff = self._create_handoff_coordinator(metrics)
         batch_buffer = self._create_batch_buffer(
@@ -1441,6 +1455,7 @@ class BaankNetScraper(BaseScraper):
             skip_count=lambda: max(0, self.local_skip_count - skip_baseline),
             checkpoint_store=checkpoint_store,
             metrics=metrics,
+            run_complete_max_attempts=self.settings.ingestion_run_complete_max_attempts,
         )
 
     def _drain_trailing_batches(
@@ -1645,32 +1660,52 @@ class BaankNetScraper(BaseScraper):
             discovered_count=len(discovery.listing_refs),
         )
 
+    def _build_run_failure_reporter(
+        self,
+        sink: BatchSink,
+        *,
+        client_run_id: str,
+    ) -> RunFailureReporter | None:
+        if not isinstance(sink, HttpBatchSink):
+            return None
+
+        def report(context: RunFailureContext) -> None:
+            report_run_failure(
+                sink,
+                client_run_id=client_run_id,
+                error_code=context.error_code,
+                message=context.message,
+                last_attempted_sequence=context.last_attempted_sequence,
+                logger=self.logger,
+            )
+
+        return report
+
     def _report_run_complete(
         self,
         sink: HttpBatchSink,
         summary: BatchRunSummary,
         inventory: DiscoveryInventory | None,
     ) -> None:
-        try:
-            sink.complete_run(
-                build_run_complete_request(
-                    ended_at=datetime.now(timezone.utc).replace(microsecond=0),
-                    summary=summary,
-                    inventory=inventory,
-                ),
-                idempotency_key=f"{summary.client_run_id}:complete",
-            )
+        request = build_run_complete_request(
+            ended_at=datetime.now(timezone.utc).replace(microsecond=0),
+            summary=summary,
+            inventory=inventory,
+        )
+        accepted = report_run_complete_with_retry(
+            sink,
+            request,
+            idempotency_key=f"{summary.client_run_id}:complete",
+            client_run_id=summary.client_run_id,
+            logger=self.logger,
+            max_attempts=self.settings.ingestion_run_complete_max_attempts,
+        )
+        if accepted:
             report_is_complete = resolve_is_complete(inventory)
             self.logger.info(
                 "Run-complete request sent for clientRunId=%s (reportIsComplete=%s)",
                 summary.client_run_id,
                 report_is_complete,
-            )
-        except Exception:
-            self.logger.warning(
-                "Could not report crawl completion for clientRunId=%s",
-                summary.client_run_id,
-                exc_info=True,
             )
 
     def _batch_run_state(self) -> str:

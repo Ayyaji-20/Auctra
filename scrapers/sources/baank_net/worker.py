@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.crawl.run_metrics import RunMetrics, record_queue_heartbeat_failure
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.run_preflight import PreflightError, validate_run_preflight
 from scrapers.workqueue.processor import (
@@ -68,10 +68,12 @@ def _run_worker_loop(
         logger=logger,
         shutdown=shutdown,
     )
+    worker_metrics = RunMetrics()
     heartbeat = VisibilityHeartbeat(
         queue,
         interval_seconds=settings.sqs_heartbeat_interval_seconds,
         visibility_seconds=settings.sqs_visibility_timeout_seconds,
+        on_failure=lambda: record_queue_heartbeat_failure(worker_metrics),
     )
     heartbeat.start()
 

@@ -154,4 +154,62 @@ def test_process_one_stops_after_mapping_breaker():
     )
 
     assert processed == []
-    assert queue.not_visible_count() == 1
+    assert queue.pending_count() == 1
+    assert queue.not_visible_count() == 0
+
+
+def test_circuit_breaker_reports_run_failure():
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many(
+        [
+            PropertyWorkItem(
+                client_run_id="run-mine",
+                property_detail_id="1001",
+                discovered_on_page=1,
+                listing={"propertyDetailId": "1001"},
+            )
+        ]
+    )
+    reports: list[str] = []
+
+    def on_run_failure(context) -> None:
+        reports.append(context.error_code)
+
+    processor = PropertyWorkQueueProcessor(
+        settings=Settings(_env_file=None),
+        queue=queue,
+        processed_store=ProcessedMarkerStore(),
+        metrics=RunMetrics(),
+        logger=logging.getLogger("test.workqueue"),
+        client_run_id="run-mine",
+        process_listing=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("upstream unavailable")
+        ),
+        on_run_failure=on_run_failure,
+    )
+    settings = processor._settings
+    settings.sqs_circuit_breaker_threshold = 1
+    heartbeat = VisibilityHeartbeat(
+        queue,
+        interval_seconds=30,
+        visibility_seconds=120,
+    )
+    received = queue.receive(max_messages=1)[0]
+    processor.process_one(
+        received,
+        heartbeat=heartbeat,
+        batch_buffer=BatchBuffer(
+            10,
+            client_run_id="run-mine",
+            source_name="BAANKNET",
+            scope={},
+        ),
+        batch_sink=MagicMock(),
+        handoff=MagicMock(),
+        observed_at=datetime.now(timezone.utc),
+        crawl_run_id=None,
+        submit_incomplete_records=True,
+    )
+
+    assert reports == ["TRANSIENT_CIRCUIT_BREAKER"]
+    assert processor.state.circuit_breaker_tripped is True

@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 from datetime import datetime
 from typing import Any
 
@@ -54,6 +55,17 @@ def assert_no_foreign_run_messages(
         )
 
 
+@dataclass(frozen=True)
+class RunFailureContext:
+    error_code: str
+    message: str
+    last_attempted_sequence: int = 0
+
+
+class RunFailureReporter(Protocol):
+    def __call__(self, context: RunFailureContext) -> None: ...
+
+
 @dataclass
 class PendingLease:
     lease: MessageLease
@@ -87,6 +99,7 @@ class PropertyWorkQueueProcessor:
             AuctionSubmission | None,
         ],
         shutdown: ShutdownSignal | None = None,
+        on_run_failure: RunFailureReporter | None = None,
     ) -> None:
         self._settings = settings
         self._queue = queue
@@ -96,6 +109,7 @@ class PropertyWorkQueueProcessor:
         self._client_run_id = client_run_id
         self._process_listing = process_listing
         self._shutdown = shutdown or ShutdownSignal()
+        self._on_run_failure = on_run_failure
         self._state = WorkQueueDrainState()
 
     @property
@@ -145,6 +159,10 @@ class PropertyWorkQueueProcessor:
                 empty_streak = 0
                 for index, item in enumerate(received):
                     if self._shutdown.requested:
+                        self._release_remaining_in_receive_batch(
+                            received,
+                            start_index=index - 1,
+                        )
                         break
                     try:
                         self._handle_message(
@@ -179,8 +197,10 @@ class PropertyWorkQueueProcessor:
         page: int | None = None,
     ) -> None:
         if self._shutdown.requested:
+            self._queue.release(received.receipt_handle, delay_seconds=0)
             return
         if self._state.circuit_breaker_tripped or self._state.mapping_breaker_tripped:
+            self._queue.release(received.receipt_handle, delay_seconds=0)
             return
         self._handle_message(
             received,
@@ -458,6 +478,10 @@ class PropertyWorkQueueProcessor:
         self._in_flight_remove(property_id)
         if decision.action is WorkFailureAction.ABORT_RUN:
             self._state.aborted_run = True
+            self._notify_run_failure(
+                error_code=decision.error_code,
+                message=decision.message,
+            )
             lease.resolve(LeaseResolution.ABANDON)
             raise ScrapeError(decision.message) from exc
         if decision.action is WorkFailureAction.DEAD_LETTER:
@@ -479,6 +503,13 @@ class PropertyWorkQueueProcessor:
         ):
             record_queue_circuit_breaker_trip(self._metrics)
             self._state.circuit_breaker_tripped = True
+            self._notify_run_failure(
+                error_code="TRANSIENT_CIRCUIT_BREAKER",
+                message=(
+                    f"Transient failures exceeded threshold after "
+                    f"{self._state.consecutive_transient_failures} consecutive errors"
+                ),
+            )
             lease.resolve(LeaseResolution.ABANDON)
             self._logger.warning(
                 "Transient circuit breaker tripped after %s consecutive failures "
@@ -547,9 +578,30 @@ class PropertyWorkQueueProcessor:
             error_message=message,
         )
         if trip_mapping_breaker:
+            self._notify_run_failure(
+                error_code="MAPPING_CIRCUIT_BREAKER",
+                message="Source mapping failed repeatedly; source contract may have changed",
+            )
             raise ScrapeError(
                 "Source mapping failed repeatedly; source contract may have changed"
             )
+
+    def _notify_run_failure(
+        self,
+        *,
+        error_code: str,
+        message: str,
+        last_attempted_sequence: int = 0,
+    ) -> None:
+        if self._on_run_failure is None:
+            return
+        self._on_run_failure(
+            RunFailureContext(
+                error_code=error_code,
+                message=message,
+                last_attempted_sequence=last_attempted_sequence,
+            )
+        )
 
     def _apply_resolution(
         self,

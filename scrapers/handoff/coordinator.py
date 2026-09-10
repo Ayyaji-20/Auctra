@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ingestion.v1.batching import BatchBuffer, BatchMeta
-from ingestion.v1.envelope import build_fail_request
 from scrapers.handoff.failure import HandoffError, HandoffFailure
+from scrapers.handoff.run_lifecycle import report_run_failure
 from scrapers.handoff.policy import (
     HandoffAction,
     HandoffDecision,
@@ -194,21 +194,11 @@ class PageHandoffCoordinator:
         sink: HttpBatchSink,
         failure: HandoffFailure,
     ) -> None:
-        try:
-            sink.fail_run(
-                build_fail_request(
-                    ended_at=datetime.now(timezone.utc).replace(microsecond=0),
-                    last_attempted_sequence=failure.sequence,
-                    last_acknowledged_sequence=max(failure.sequence - 1, 0),
-                    code=failure.error_code,
-                    message=failure.safe_message(),
-                    retryable=False,
-                ),
-                idempotency_key=f"{failure.client_run_id}:fail:{failure.error_code}",
-            )
-        except Exception:
-            self._logger.warning(
-                "Could not report terminal crawl failure for clientRunId=%s",
-                failure.client_run_id,
-                exc_info=True,
-            )
+        report_run_failure(
+            sink,
+            client_run_id=failure.client_run_id,
+            error_code=failure.error_code,
+            message=failure.safe_message(),
+            last_attempted_sequence=failure.sequence,
+            logger=self._logger,
+        )

@@ -21,7 +21,8 @@ from ingestion.v1.inventory import (
 )
 from scrapers.crawl.checkpoint import CheckpointStore
 from scrapers.crawl.run_metrics import RunMetrics, record_handoff_retry
-from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
+from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
+from scrapers.handoff.run_lifecycle import report_run_complete_with_retry
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
@@ -46,6 +47,7 @@ class WorkerRunSession:
     skip_count: Callable[[], int]
     checkpoint_store: CheckpointStore | None = None
     metrics: RunMetrics = field(default_factory=RunMetrics)
+    run_complete_max_attempts: int = 3
     run_complete_reported: bool = False
     enumeration_finished: bool = False
     discovered_count: int = 0
@@ -204,14 +206,34 @@ class WorkerRunSession:
         inventory: DiscoveryInventory,
     ) -> None:
         assert isinstance(self.batch_sink, HttpBatchSink)
-        self.batch_sink.complete_run(
-            build_run_complete_request(
-                ended_at=datetime.now(timezone.utc).replace(microsecond=0),
-                summary=summary,
-                inventory=inventory,
-            ),
-            idempotency_key=f"{summary.client_run_id}:complete",
+        request = build_run_complete_request(
+            ended_at=datetime.now(timezone.utc).replace(microsecond=0),
+            summary=summary,
+            inventory=inventory,
         )
+        accepted = report_run_complete_with_retry(
+            self.batch_sink,
+            request,
+            idempotency_key=f"{summary.client_run_id}:complete",
+            client_run_id=summary.client_run_id,
+            logger=self.processor._logger,
+            max_attempts=self.run_complete_max_attempts,
+        )
+        if not accepted:
+            raise HandoffError(
+                HandoffFailure(
+                    client_run_id=summary.client_run_id,
+                    batch_id="",
+                    sequence=0,
+                    page=None,
+                    attempt=self.run_complete_max_attempts,
+                    max_attempts=self.run_complete_max_attempts,
+                    error_code="RUN_COMPLETE_FAILED",
+                    message="Run-complete reporting failed after retries",
+                    retryable=False,
+                    crawl_run_id=self.crawl_run_id,
+                )
+            )
 
     def _finalize_local_run(self) -> None:
         if self.checkpoint_store is not None:
