@@ -570,6 +570,22 @@ Run completion uses `complete_run` when the crawl ends normally over HTTP (`isCo
 
 ## Property work queue (SQS)
 
+### Queue policy (per source)
+
+Each source owns its work queue. **Do not** use one global queue name in `.env` for all sources.
+
+| Layer | Purpose | Example |
+|---|---|---|
+| **Source config** | Default queue for this source (committed) | `BaankNetConfig.sqs_queue_name` → `auctra-baanknet-properties` |
+| **Per-source env override** | Rename queue per environment without code change | `BAANK_NET_SQS_QUEUE_NAME=auctra-baanknet-staging` |
+| **Global `.env`** | AWS transport only (same for all sources) | `AWS_REGION`, `AWS_ENDPOINT_URL`, `SQS_VISIBILITY_TIMEOUT_SECONDS` |
+
+**Runtime layout:** one daemon + one worker per enabled source ([`config/scrapers.yaml`](config/scrapers.yaml)). BaankNet daemon enqueues to the BaankNet queue; BaankNet worker consumes it. When you add Vijay Bank, give it its own `sqs_queue_name`, queue, daemon, and worker.
+
+**Black box:** scraper code talks to [`PropertyWorkQueue`](scrapers/workqueue/base.py) (`enqueue_many` / `receive` / `delete`), not SQS directly. SQS lives in [`scrapers/workqueue/sqs.py`](scrapers/workqueue/sqs.py) only. Swapping to Redis/topics later means changing [`create_property_work_queue`](scrapers/workqueue/factory.py), not the daemon, worker, or processor.
+
+**Shared queue rule:** use one queue for multiple sources only when every listener is interchangeable (same mapper, same message shape). BaankNet and other banks are **not** interchangeable — separate queues.
+
 BaankNet property processing is **SQS-only**. Production splits discovery and processing:
 
 - **daemon** walks listing pages and enqueues each listing (payload in the SQS message) plus a final `enumeration_complete` marker.
@@ -592,7 +608,8 @@ Messages are deleted only after batch acceptance (property work) or after the co
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BaankNetConfig.sqs_queue_name` | `auctra-baanknet-properties` | BaankNet work queue name (source-owned) |
+| `BaankNetConfig.sqs_queue_name` | `auctra-baanknet-properties` | BaankNet work queue name (source-owned default) |
+| `BAANK_NET_SQS_QUEUE_NAME` | unset | Ops override for `sqs_queue_name` (staging/prod) |
 | `AWS_REGION` | required | AWS region |
 | `AWS_ENDPOINT_URL` | unset | Set to `http://localhost:4566` for LocalStack |
 | `SQS_VISIBILITY_TIMEOUT_SECONDS` | `120` | Initial message visibility |
@@ -615,7 +632,7 @@ LocalStack for offline dev (see `.env.local.example`):
 py run.py baanknet run
 ```
 
-Production AWS (see `.env.production.example`): leave `AWS_ENDPOINT_URL` unset; set region, queue name, and IAM role or keys in `.env` only.
+Production AWS (see `.env.production.example`): leave `AWS_ENDPOINT_URL` unset; set region and IAM role or keys in `.env`. Queue name defaults in source config; override with `BAANK_NET_SQS_QUEUE_NAME` if needed. Do **not** set a global `SQS_QUEUE_NAME`.
 
 Unit tests use an in-memory queue automatically (`tests/conftest.py`).
 

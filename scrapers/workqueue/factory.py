@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from config.settings import Settings
+from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.sqs import SqsPropertyWorkQueue, create_sqs_client
 
 
@@ -9,7 +10,7 @@ def create_property_work_queue(
     *,
     queue_name: str,
     client=None,
-) -> SqsPropertyWorkQueue:
+) -> PropertyWorkQueue:
     """Build the SQS work queue for a source-owned queue name."""
     if not queue_name.strip():
         raise ValueError("queue_name must be non-empty")

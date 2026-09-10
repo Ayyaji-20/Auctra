@@ -2,7 +2,8 @@ import pytest
 from pydantic import ValidationError
 
 from scrapers.base.daemon_config import DaemonConfig
-from scrapers.sources.baank_net import BaankNetConfig
+from config.settings import Settings
+from scrapers.sources.baank_net import BaankNetConfig, load_baank_net_config
 
 
 def test_baank_net_defaults():
@@ -129,3 +130,16 @@ def test_invalid_baank_net_jitter_bounds_raise():
 def test_empty_sqs_queue_name_rejected():
     with pytest.raises(ValidationError, match="sqs_queue_name"):
         BaankNetConfig(sqs_queue_name="")
+
+
+def test_load_baank_net_config_uses_default_queue_name():
+    config = load_baank_net_config(Settings())
+    assert config.sqs_queue_name == "auctra-baanknet-properties"
+
+
+def test_load_baank_net_config_applies_sqs_queue_env_override(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("BAANK_NET_SQS_QUEUE_NAME", "auctra-baanknet-staging")
+    config = load_baank_net_config(Settings())
+    assert config.sqs_queue_name == "auctra-baanknet-staging"

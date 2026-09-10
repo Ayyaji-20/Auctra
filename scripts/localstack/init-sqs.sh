@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-QUEUE_NAME="${SQS_QUEUE_NAME:-auctra-baanknet-properties}"
+QUEUE_NAME="${BAANK_NET_SQS_QUEUE_NAME:-${SQS_QUEUE_NAME:-auctra-baanknet-properties}}"
 
 awslocal sqs create-queue --queue-name "${QUEUE_NAME}-dlq"
 DLQ_ARN="$(awslocal sqs get-queue-attributes \

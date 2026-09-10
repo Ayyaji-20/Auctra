@@ -5,7 +5,7 @@
 # Optional env overrides:
 #   $env:AWS_ENDPOINT_URL = "http://localhost:4566"
 #   $env:AWS_REGION = "ap-south-1"
-#   $env:SQS_QUEUE_NAME = "auctra-baanknet-properties"  # optional; matches BaankNetConfig default
+#   $env:BAANK_NET_SQS_QUEUE_NAME = "auctra-baanknet-properties"  # optional; matches BaankNetConfig default
 
 $ErrorActionPreference = "Stop"
 
@@ -32,7 +32,14 @@ function Invoke-AwsCli {
 
 $Endpoint = if ($env:AWS_ENDPOINT_URL) { $env:AWS_ENDPOINT_URL } else { "http://localhost:4566" }
 $Region = if ($env:AWS_REGION) { $env:AWS_REGION } else { "ap-south-1" }
-$QueueName = if ($env:SQS_QUEUE_NAME) { $env:SQS_QUEUE_NAME } else { "auctra-baanknet-properties" }
+$QueueName = if ($env:BAANK_NET_SQS_QUEUE_NAME) {
+    $env:BAANK_NET_SQS_QUEUE_NAME
+} elseif ($env:SQS_QUEUE_NAME) {
+    Write-Warning "SQS_QUEUE_NAME is deprecated; use BAANK_NET_SQS_QUEUE_NAME."
+    $env:SQS_QUEUE_NAME
+} else {
+    "auctra-baanknet-properties"
+}
 $DlqName = "$QueueName-dlq"
 
 Write-Host "Creating SQS queues on $Endpoint (region=$Region)..."

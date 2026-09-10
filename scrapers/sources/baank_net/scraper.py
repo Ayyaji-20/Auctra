@@ -54,6 +54,7 @@ from scrapers.workqueue.processor import (
 from scrapers.workqueue.shutdown import ShutdownSignal
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.sources.baank_net.config import BaankNetConfig
+from scrapers.sources.baank_net.config_loader import load_baank_net_config
 from scrapers.sources.baank_net.constants import (
     API_BASE_URL,
     DETAIL_PATH,
@@ -171,7 +172,7 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store_factory: Callable[[], CheckpointStore] | None = None,
         property_work_queue_factory: Callable[[], PropertyWorkQueue] | None = None,
     ):
-        self.source_config = source_config or BaankNetConfig()
+        self.source_config = source_config or load_baank_net_config(settings)
         super().__init__(settings)
         self.output_file = OUTPUT_FILE
         self.output_root = Path(self.source_config.output_dir)

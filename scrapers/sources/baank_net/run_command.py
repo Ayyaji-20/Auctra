@@ -23,7 +23,7 @@ from scrapers.base.runtime_config import (
 )
 from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.handoff import HandoffError
-from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper, load_baank_net_config
 from scrapers.sources.baank_net import exit_codes as codes
 from scrapers.sources.baank_net.checkpoint_policy import (
     log_run_resume_plan,
@@ -211,7 +211,7 @@ def run_to_completion(
     """Execute one configured BAANKNET crawl and return a documented exit code."""
     logger = get_logger(LOGGER_NAME)
     app_settings = settings or Settings()
-    config = source_config or BaankNetConfig()
+    config = source_config or load_baank_net_config(app_settings)
     resolved_daemon_config = daemon_config or DaemonConfig.from_settings(app_settings)
     controller = shutdown or ShutdownController()
     controller.install_handlers()
