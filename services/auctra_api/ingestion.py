@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from collections.abc import Callable
 
 from ingestion.v1.validation import (
     validate_asset_complete_request,
@@ -26,6 +26,7 @@ from services.auctra_api.models import (
     RunStartResult,
 )
 from services.auctra_api.transport import ApiTransport
+from utils.json_types import JsonObject
 
 INGESTION_PREFIX = "/api/v1/ingestion"
 
@@ -45,7 +46,7 @@ class IngestionService:
     ) -> IngestionService:
         return cls(ApiTransport(config, logger=logger))
 
-    def whoami(self) -> dict[str, Any]:
+    def whoami(self) -> JsonObject:
         """Credential smoke check; returns the scraper principal."""
         return self._transport.get(
             f"{INGESTION_PREFIX}/me", context="ingestion identity"
@@ -53,7 +54,7 @@ class IngestionService:
 
     def start_run(
         self,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> RunStartResult:
@@ -72,7 +73,7 @@ class IngestionService:
     def submit_batch(
         self,
         crawl_run_id: str,
-        batch: dict[str, Any],
+        batch: JsonObject,
         *,
         idempotency_key: str,
     ) -> BatchAcceptResult:
@@ -98,7 +99,7 @@ class IngestionService:
     def complete_run(
         self,
         crawl_run_id: str,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> CrawlRunStatus:
@@ -114,7 +115,7 @@ class IngestionService:
     def fail_run(
         self,
         crawl_run_id: str,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> CrawlRunStatus:
@@ -129,7 +130,7 @@ class IngestionService:
 
     def mint_asset_upload_url(
         self,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> AssetUploadUrlResult:
@@ -149,7 +150,7 @@ class IngestionService:
 
     def complete_asset_upload(
         self,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> AssetCompleteResult:
@@ -176,7 +177,7 @@ class IngestionService:
 
 
 def _validate_response(
-    validator: Any,
+    validator: Callable[[JsonObject], None],
     response: ApiResponse,
     *,
     label: str,

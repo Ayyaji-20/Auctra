@@ -5,17 +5,14 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+
+from utils.json_types import JsonObject
 
 _REPLACE_ATTEMPTS = 8
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Write JSON atomically via a sibling .tmp file and replace.
-
-    On Windows, replace can fail with WinError 5 if another process (worker)
-    has the destination open. Retry briefly instead of crashing the crawl.
-    """
+def atomic_write_json(path: Path, payload: JsonObject) -> None:
+    """Write JSON via a temp file, then replace (retries on Windows lock)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     tmp_path.write_text(

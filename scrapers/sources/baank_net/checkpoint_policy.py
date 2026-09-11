@@ -4,13 +4,13 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from utils.datetime_utils import require_iso_datetime_utc
+from utils.json_types import JsonObject
 
 ACTIVE_STATUS = "active"
 
@@ -64,7 +64,7 @@ def is_checkpoint_expired(
 def is_checkpoint_in_scope(
     checkpoint: CrawlCheckpoint,
     *,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
 ) -> bool:
     try:
         checkpoint.validate_for_resume(
@@ -80,7 +80,7 @@ def is_checkpoint_in_scope(
 def is_resumable(
     checkpoint: CrawlCheckpoint | None,
     *,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
     max_age_hours: int,
 ) -> bool:
     """A checkpoint is resumable when it is active, fresh, and same-scope."""
@@ -110,7 +110,7 @@ def load_checkpoints(
 def resolve_auto_resume(
     checkpoint_dir: Path,
     *,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
     max_age_hours: int,
 ) -> AutoResumeDecision:
     """Resume the newest fresh active checkpoint; count expired ones as discarded."""
@@ -143,7 +143,7 @@ def resolve_auto_resume(
 def find_resumable_checkpoint(
     checkpoint_dir: Path,
     *,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
     max_age_hours: int,
 ) -> CrawlCheckpoint | None:
     """Return the newest active checkpoint that is in scope and not expired."""
@@ -157,7 +157,7 @@ def find_resumable_checkpoint(
 def plan_run_resume(
     checkpoint_dir: Path,
     *,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
     max_age_hours: int,
     explicit_resume_id: str | None = None,
 ) -> RunResumePlan:

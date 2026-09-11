@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from typing import Callable
 
 from scrapers.workqueue.base import PropertyWorkQueue
+from utils.logger import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class VisibilityHeartbeat:
@@ -21,12 +21,18 @@ class VisibilityHeartbeat:
         visibility_seconds: int,
         sleep: Callable[[float], None] = time.sleep,
         on_failure: Callable[[], None] | None = None,
+        on_sustained_failure: Callable[[], None] | None = None,
+        max_consecutive_failures: int = 3,
     ) -> None:
         self._queue = queue
         self._interval_seconds = interval_seconds
         self._visibility_seconds = visibility_seconds
         self._sleep = sleep
         self._on_failure = on_failure
+        self._on_sustained_failure = on_sustained_failure
+        self._max_consecutive_failures = max_consecutive_failures
+        self._consecutive_failures = 0
+        self._sustained_notified = False
         self._lock = threading.Lock()
         self._handles: set[str] = set()
         self._stop = threading.Event()
@@ -72,7 +78,22 @@ class VisibilityHeartbeat:
                     handles,
                     seconds=self._visibility_seconds,
                 )
+                self._consecutive_failures = 0
             except Exception:
                 logger.warning("SQS visibility heartbeat tick failed", exc_info=True)
+                self._consecutive_failures += 1
                 if self._on_failure is not None:
                     self._on_failure()
+                self._maybe_escalate()
+
+    def _maybe_escalate(self) -> None:
+        if self._sustained_notified or self._on_sustained_failure is None:
+            return
+        if self._consecutive_failures < self._max_consecutive_failures:
+            return
+        self._sustained_notified = True
+        logger.error(
+            "SQS visibility heartbeat failed %s consecutive times; requesting shutdown",
+            self._consecutive_failures,
+        )
+        self._on_sustained_failure()

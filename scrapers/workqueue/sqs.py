@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import json
-import logging
 import random
 import time
 from datetime import datetime, timezone
-from typing import Any
 
 import boto3
 
@@ -17,8 +15,9 @@ from scrapers.workqueue.models import (
     original_message_payload,
     parse_message_body,
 )
+from utils.logger import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _BATCH_SEND_SIZE = 10
 _MAX_PARTIAL_SEND_RETRIES = 5

@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 from config.settings import Settings
 from services.auctra_api import ApiClientConfig, IngestionService
 from services.auctra_api.errors import AuctraApiError
 from utils.datetime_utils import require_iso_datetime_utc
+from utils.json_types import JsonObject
 
 DEFAULT_SCHEDULE_INTERVAL_SECONDS = 86400
 ACTIVE_STATUS = "ACTIVE"
@@ -44,19 +45,19 @@ class RuntimeConfigClient(Protocol):
     def fetch(self) -> ScraperRuntimeConfig: ...
 
 
-def parse_next_run_at(value: Any) -> datetime | None:
+def parse_next_run_at(value: object) -> datetime | None:
     if value is None or value == "":
         return None
     return require_iso_datetime_utc(value, "nextRunAt")
 
 
-def parse_permissions(value: Any) -> tuple[str, ...]:
+def parse_permissions(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         return ()
     return tuple(str(item) for item in value if item is not None and str(item))
 
 
-def parse_schedule_interval_seconds(value: Any) -> int:
+def parse_schedule_interval_seconds(value: object) -> int:
     try:
         seconds = int(value)
     except (TypeError, ValueError) as exc:
@@ -66,7 +67,7 @@ def parse_schedule_interval_seconds(value: Any) -> int:
     return seconds
 
 
-def parse_runtime_config(payload: dict[str, Any]) -> ScraperRuntimeConfig:
+def parse_runtime_config(payload: JsonObject) -> ScraperRuntimeConfig:
     scraper_id = payload.get("scraperId")
     source_id = payload.get("sourceId")
     return ScraperRuntimeConfig(

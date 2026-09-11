@@ -1,12 +1,4 @@
-"""Opt-in smoke test against a live Auctra API.
-
-Skipped unless both are exported before pytest starts:
-
-    AUCTRA_API_BASE_URL=http://localhost:3000
-    BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret>
-
-Run with: pytest -m integration
-"""
+"""Live API smoke test. Needs AUCTRA_API_BASE_URL and BAANK_NET_SCRAPER_CREDENTIAL."""
 
 from __future__ import annotations
 

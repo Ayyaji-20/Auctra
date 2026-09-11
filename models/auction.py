@@ -154,11 +154,7 @@ class AuctionSubmission:
     asset_class: AssetClassWire | None = None
 
     def image_document_ids(self) -> list[str]:
-        """Stable image ids for listing-hash input (sorted, unique).
-
-        Includes listing ``property.images`` and property-detail photos stored
-        as ``documents[]`` with ``document_type == PHOTO``.
-        """
+        """Sorted unique image ids used in the listing hash."""
         ids: set[str] = set()
         for image in self.property.images:
             if image.source_document_id:

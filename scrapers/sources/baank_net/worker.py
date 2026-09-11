@@ -74,6 +74,7 @@ def _run_worker_loop(
         interval_seconds=settings.sqs_heartbeat_interval_seconds,
         visibility_seconds=settings.sqs_visibility_timeout_seconds,
         on_failure=lambda: record_queue_heartbeat_failure(worker_metrics),
+        on_sustained_failure=shutdown.request,
     )
     heartbeat.start()
 
@@ -105,7 +106,28 @@ def _run_worker_loop(
         loop.run_forever()
     finally:
         heartbeat.stop()
-        for session in registry.all_sessions():
+        _drain_sessions_on_shutdown(registry, queue, logger)
+
+
+def _drain_sessions_on_shutdown(
+    registry: WorkerSessionRegistry,
+    queue: PropertyWorkQueue,
+    logger,
+) -> None:
+    """Flush leftover batches on exit, then always release leases."""
+    for session in registry.all_sessions():
+        try:
+            session.flush_pending_batches()
+            session.try_report_run_complete(
+                queue_pending=queue.pending_count(),
+                queue_in_flight=queue.not_visible_count(),
+            )
+        except Exception:
+            logger.exception(
+                "Shutdown flush/run-complete failed clientRunId=%s",
+                session.client_run_id,
+            )
+        finally:
             session.processor.abandon_pending_leases()
 
 

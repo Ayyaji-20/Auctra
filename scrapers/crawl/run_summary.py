@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Literal
 
 from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.failure_category import FailureReport
 from scrapers.crawl.run_metrics import RunMetrics
 from utils.logger import redact_secrets
+from utils.json_types import JsonObject, JsonValue
 
 
 def _utc_iso(value: datetime) -> str:
@@ -47,7 +48,7 @@ class CrawlRunSummary:
     client_run_id: str
     source_name: str
     contract_version: str
-    crawl_scope: dict[str, Any]
+    crawl_scope: JsonObject
     run_mode: str
     run_started_at: str
     run_ended_at: str | None
@@ -70,7 +71,7 @@ def build_start_summary(
     client_run_id: str,
     source_name: str,
     contract_version: str,
-    crawl_scope: dict[str, Any],
+    crawl_scope: JsonObject,
     run_mode: str,
     run_started_at: datetime,
     resumed: bool,
@@ -205,7 +206,7 @@ def reconcile_counters(counters: RunCounters) -> list[str]:
     return warnings
 
 
-def _failure_payload(failure: FailureReport) -> dict[str, Any]:
+def _failure_payload(failure: FailureReport) -> JsonObject:
     message = failure.message
     if message is not None:
         message = redact_secrets(message)
@@ -216,7 +217,7 @@ def _failure_payload(failure: FailureReport) -> dict[str, Any]:
     }
 
 
-def _metrics_payload(metrics: RunMetrics) -> dict[str, Any]:
+def _metrics_payload(metrics: RunMetrics) -> JsonObject:
     return {
         "handoffRetryCount": metrics.handoff_retry_count,
         "sourceHttpRetryCount": metrics.source_http_retry_count,
@@ -236,7 +237,7 @@ def _metrics_payload(metrics: RunMetrics) -> dict[str, Any]:
     }
 
 
-def _counters_payload(counters: RunCounters | None) -> dict[str, Any] | None:
+def _counters_payload(counters: RunCounters | None) -> JsonObject | None:
     if counters is None:
         return None
     return {
@@ -253,7 +254,7 @@ def _counters_payload(counters: RunCounters | None) -> dict[str, Any] | None:
     }
 
 
-def _checkpoint_payload(checkpoint: CheckpointSnapshot | None) -> dict[str, Any] | None:
+def _checkpoint_payload(checkpoint: CheckpointSnapshot | None) -> JsonObject | None:
     if checkpoint is None:
         return None
     return {
@@ -265,7 +266,7 @@ def _checkpoint_payload(checkpoint: CheckpointSnapshot | None) -> dict[str, Any]
     }
 
 
-def run_summary_payload(summary: CrawlRunSummary) -> dict[str, Any]:
+def run_summary_payload(summary: CrawlRunSummary) -> JsonObject:
     return {
         "phase": summary.phase,
         "clientRunId": summary.client_run_id,
@@ -290,12 +291,13 @@ def run_summary_payload(summary: CrawlRunSummary) -> dict[str, Any]:
     }
 
 
-def safe_run_summary_payload(summary: CrawlRunSummary) -> dict[str, Any]:
+def safe_run_summary_payload(summary: CrawlRunSummary) -> JsonObject:
     payload = run_summary_payload(summary)
-    return _redact_payload(payload)
+    redacted = _redact_payload(payload)
+    return redacted if isinstance(redacted, dict) else payload
 
 
-def _redact_payload(value: Any) -> Any:
+def _redact_payload(value: JsonValue) -> JsonValue:
     if isinstance(value, dict):
         return {key: _redact_payload(item) for key, item in value.items()}
     if isinstance(value, list):

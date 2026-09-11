@@ -19,10 +19,6 @@ def detail_record(body: JsonValue) -> dict[str, JsonValue] | None:
         return None
 
 
-def property_detail_record(body: JsonValue) -> dict[str, JsonValue] | None:
-    return detail_record(body)
-
-
 def merge_property_assets(
     documents: list[DocumentRef],
     photos: list[DocumentRef],

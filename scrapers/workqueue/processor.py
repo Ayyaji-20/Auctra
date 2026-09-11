@@ -4,9 +4,8 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
 from datetime import datetime
-from typing import Any
+from typing import Protocol
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta
@@ -37,6 +36,7 @@ from scrapers.workqueue.policy import (
 )
 from scrapers.workqueue.shutdown import ShutdownSignal
 from scrapers.workqueue.stores import ProcessedMarkerStore
+from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
 
@@ -95,7 +95,7 @@ class PropertyWorkQueueProcessor:
         logger: logging.Logger,
         client_run_id: str,
         process_listing: Callable[
-            [dict[str, Any], str, int],
+            [JsonObject, str, int],
             AuctionSubmission | None,
         ],
         shutdown: ShutdownSignal | None = None,
@@ -233,11 +233,18 @@ class PropertyWorkQueueProcessor:
         return False
 
     def complete_batch(self, record_keys: list[str]) -> None:
+        # Persist markers first, then delete SQS messages.
+        pending_complete: list[PendingLease] = []
         for record_key in record_keys:
             pending = self._state.pending_leases.pop(record_key, None)
             if pending is None:
                 continue
-            self._processed_store.write_marker(pending.property_detail_id)
+            self._processed_store.mark(pending.property_detail_id)
+            pending_complete.append(pending)
+        if not pending_complete:
+            return
+        self._processed_store.flush()
+        for pending in pending_complete:
             pending.lease.resolve(LeaseResolution.COMPLETE)
             self._in_flight_remove(pending.property_detail_id)
             record_queue_processed(self._metrics)
@@ -448,7 +455,7 @@ class PropertyWorkQueueProcessor:
 
     def _submit_pending(
         self,
-        pending_batches: list[tuple[dict[str, Any], BatchMeta]],
+        pending_batches: list[tuple[JsonObject, BatchMeta]],
         *,
         batch_buffer: BatchBuffer,
         batch_sink: BatchSink,
@@ -640,7 +647,7 @@ class PropertyWorkQueueProcessor:
         self._state.in_flight_ids.discard(property_detail_id)
 
 
-def _listing_from_message(item: PropertyWorkItem) -> dict[str, Any] | None:
+def _listing_from_message(item: PropertyWorkItem) -> JsonObject | None:
     listing = item.listing
     if isinstance(listing, dict) and listing:
         return listing

@@ -6,7 +6,7 @@ Operator guide for running, monitoring, recovering, and verifying BAANKNET inges
 
 | Requirement | Notes |
 |-------------|-------|
-| Python 3.11+ | Match repo `.python-version` if present |
+| Python 3.9+ | Matches `pyproject.toml` `requires-python` |
 | Virtualenv | `python -m venv .venv` + `pip install -r requirements.txt` |
 | Contract pin | `manifest.pin.json` must match API deployment |
 | Staging API | Fastify + Postgres with ingestion v1 endpoints |

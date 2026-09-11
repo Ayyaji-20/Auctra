@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import signal
 from collections.abc import Callable
-from typing import Any
+from types import FrameType
 
 
-def install_interrupt_handlers(handler: Callable[[int, Any], Any]) -> None:
+def install_interrupt_handlers(
+    handler: Callable[[int, FrameType | None], None],
+) -> None:
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
     if hasattr(signal, "SIGBREAK"):

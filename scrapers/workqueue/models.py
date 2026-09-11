@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+
+from utils.json_types import JsonObject, JsonValue, as_json_object
 
 CURRENT_SCHEMA_VERSION = 1
 KIND_PROPERTY = "property"
@@ -16,15 +17,15 @@ class PropertyWorkItem:
     discovered_on_page: int
     schema_version: int = CURRENT_SCHEMA_VERSION
     kind: str = KIND_PROPERTY
-    listing: dict[str, Any] | None = None
+    listing: JsonObject | None = None
     discovered_count: int | None = None
     enumeration_is_complete: bool | None = None
 
     def is_enumeration_complete(self) -> bool:
         return self.kind == KIND_ENUMERATION_COMPLETE
 
-    def to_wire(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
+    def to_wire(self) -> JsonObject:
+        payload: JsonObject = {
             "schemaVersion": self.schema_version,
             "kind": self.kind,
             "clientRunId": self.client_run_id,
@@ -40,7 +41,7 @@ class PropertyWorkItem:
         return payload
 
     @classmethod
-    def from_wire(cls, payload: dict[str, Any]) -> PropertyWorkItem:
+    def from_wire(cls, payload: JsonObject) -> PropertyWorkItem:
         schema_version = payload.get("schemaVersion")
         if schema_version != CURRENT_SCHEMA_VERSION:
             raise ValueError(f"unsupported schemaVersion: {schema_version!r}")
@@ -77,7 +78,7 @@ class PropertyWorkItem:
     @classmethod
     def _from_enumeration_complete(
         cls,
-        payload: dict[str, Any],
+        payload: JsonObject,
         client_run_id: str,
         schema_version: int,
     ) -> PropertyWorkItem:
@@ -125,16 +126,18 @@ class ReceivedWorkItem:
 
 def parse_message_body(body: str) -> PropertyWorkItem:
     try:
-        payload = json.loads(body)
+        loaded: object = json.loads(body)
     except json.JSONDecodeError as exc:
         raise ValueError("message body is not valid JSON") from exc
-    if not isinstance(payload, dict):
+    payload = as_json_object(loaded)
+    if payload is None:
         raise ValueError("message body must be a JSON object")
     return PropertyWorkItem.from_wire(payload)
 
 
-def original_message_payload(raw_body: str) -> Any:
+def original_message_payload(raw_body: str) -> JsonValue | str:
     try:
-        return json.loads(raw_body)
+        loaded: object = json.loads(raw_body)
     except json.JSONDecodeError:
         return raw_body
+    return loaded if isinstance(loaded, (dict, list, str, int, float, bool)) or loaded is None else raw_body

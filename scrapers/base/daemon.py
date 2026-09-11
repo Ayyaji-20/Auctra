@@ -14,8 +14,7 @@ from scrapers.handoff import HandoffError
 from utils.interrupt_signals import install_interrupt_handlers
 from utils.logger import get_logger
 
-# Longest single sleep between shutdown checks. Keeps Ctrl-C responsive while
-# the daemon idles for minutes at a time.
+# Sleep between shutdown checks so Ctrl+C stays responsive.
 SHUTDOWN_CHECK_SECONDS = 1.0
 
 
@@ -167,12 +166,7 @@ def handle_run_crawl(
     *,
     runtime: ScraperRuntimeConfig | None = None,
 ) -> None:
-    """Run one crawl, then back off before the next config poll.
-
-    Successful runs sleep for the poll interval so a due nextRunAt that was
-    not advanced (e.g. partial inventory) cannot tight-loop into another crawl.
-    Recoverable failures use the same backoff; the daemon never dies.
-    """
+    """Run one crawl, then sleep so a due schedule cannot tight-loop."""
     if runtime is not None:
         log_runtime_policy(ctx.logger, runtime)
     try:

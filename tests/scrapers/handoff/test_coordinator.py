@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
 from services.auctra_api import ApiEnvelopeError, ApiTransportError
+from utils.json_types import JsonObject
 
 CLIENT_RUN_ID = "run-handoff"
 SCOPE = {"city": "Bengaluru"}
@@ -27,7 +26,7 @@ def _meta(sequence: int = 1) -> BatchMeta:
     )
 
 
-def _batch(sequence: int = 1) -> dict[str, Any]:
+def _batch(sequence: int = 1) -> JsonObject:
     meta = _meta(sequence)
     return {
         "contractVersion": "1.0",
@@ -49,7 +48,7 @@ class _FlakySink:
         self.attempts = 0
         self.keys: list[str] = []
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.attempts += 1
         self.keys.append(meta.idempotency_key)
         if self.attempts <= self.failures_before_success:

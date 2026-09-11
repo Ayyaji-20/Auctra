@@ -1,6 +1,4 @@
-# Primitive value formatting shared by the wire serializer and the change hashes.
-# Both must agree, otherwise a record's hash describes different values than the
-# payload the API receives.
+# Wire and hash formatting must stay in sync.
 
 from __future__ import annotations
 

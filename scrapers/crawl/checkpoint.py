@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
+
+from utils.json_types import JsonObject
 
 CheckpointStatus = Literal["active", "completed"]
 
@@ -17,15 +19,14 @@ class CrawlCheckpoint:
 
     client_run_id: str
     source_name: str
-    crawl_scope: dict[str, Any]
+    crawl_scope: JsonObject
     next_page: int
     last_completed_page: int | None
     last_accepted_batch_sequence: int
     contract_version: str
     status: CheckpointStatus
     updated_at: str
-    # Logical run start, kept stable across resumes so the API sees an identical
-    # run-start body (same idempotency key + same payload = safe exact replay).
+    # Stable start time so resume replays the same run-start body.
     run_started_at: str = field(default_factory=lambda: _utc_now_iso())
     # Server run id, recorded once the API accepts the run start.
     crawl_run_id: str | None = None
@@ -36,7 +37,7 @@ class CrawlCheckpoint:
         self,
         *,
         expected_source_name: str,
-        expected_scope: dict[str, Any],
+        expected_scope: JsonObject,
         expected_contract_version: str,
     ) -> None:
         if self.status != "active":
@@ -69,7 +70,7 @@ class CrawlCheckpoint:
         *,
         client_run_id: str,
         source_name: str,
-        crawl_scope: dict[str, Any],
+        crawl_scope: JsonObject,
         start_page: int,
         contract_version: str,
         run_started_at: str | None = None,
@@ -157,7 +158,7 @@ class CrawlCheckpoint:
     def run_started_at_datetime(self) -> datetime:
         return datetime.fromisoformat(self.run_started_at)
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> JsonObject:
         return {
             "clientRunId": self.client_run_id,
             "sourceName": self.source_name,
@@ -174,7 +175,7 @@ class CrawlCheckpoint:
         }
 
     @classmethod
-    def from_wire(cls, payload: dict[str, Any]) -> CrawlCheckpoint:
+    def from_wire(cls, payload: JsonObject) -> CrawlCheckpoint:
         required = (
             "clientRunId",
             "sourceName",
@@ -235,8 +236,7 @@ class CrawlCheckpoint:
             contract_version=str(payload["contractVersion"]),
             status=status,
             updated_at=updated_at,
-            # Checkpoints written before run start was tracked fall back to their
-            # own timestamp, which is stable for a given file.
+            # Older checkpoints without runStartedAt reuse updatedAt.
             run_started_at=str(run_started_at) if run_started_at else updated_at,
             crawl_run_id=str(crawl_run_id) if crawl_run_id else None,
             enumeration_complete=enumeration_complete,

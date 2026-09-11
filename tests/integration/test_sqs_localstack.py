@@ -1,11 +1,4 @@
-"""Optional LocalStack SQS smoke test.
-
-Requires LocalStack running with queues created:
-
-    docker compose -f docker-compose.localstack.yml up -d
-
-Skipped automatically when localhost:4566 is unreachable.
-"""
+"""LocalStack SQS smoke test. Skipped if localhost:4566 is down."""
 
 from __future__ import annotations
 

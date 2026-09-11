@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.crawl.failure_category import classify_run_outcome
@@ -20,17 +19,15 @@ from scrapers.crawl.run_summary import (
     checkpoint_snapshot,
 )
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.crawl_context import elapsed_seconds
 
 if TYPE_CHECKING:
-    from scrapers.sources.baank_net.scraper import BaankNetScraper, CrawlRunContext
+    from scrapers.sources.baank_net.crawl_context import CrawlRunContext
+    from scrapers.sources.baank_net.scraper import BaankNetScraper
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _elapsed_seconds(started_monotonic: float) -> float:
-    return round(time.monotonic() - started_monotonic, 3)
 
 
 def publish_run_start(
@@ -120,7 +117,7 @@ def publish_run_final(
         checkpoint=checkpoint,
         metrics=run_metrics,
         run_ended_at=_utc_now(),
-        duration_seconds=_elapsed_seconds(started_monotonic),
+        duration_seconds=elapsed_seconds(started_monotonic),
         crawl_run_id=scraper.last_crawl_run_id,
     )
     path = run_summary_path(Path(scraper.output_root), start.client_run_id)

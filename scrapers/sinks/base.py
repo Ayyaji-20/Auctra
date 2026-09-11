@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
+from utils.json_types import JsonObject
 
 
 class BatchSink(Protocol):
     """Replaceable batch handoff target (local JSON or the ingestion API)."""
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None: ...
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None: ...
 
     def write_run_summary(self, summary: BatchRunSummary) -> None: ...
 

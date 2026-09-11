@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from utils.json_types import JsonValue
 from utils.logger import get_logger, redact_secrets, redact_url
+from utils.retry import retry_after_delay
 
 # Status codes we retry (timeouts, rate limits, server errors).
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
@@ -178,7 +178,7 @@ class HttpClient:
                     attempt=attempt,
                 )
                 error: Exception = exc
-                delay = _backoff_delay(attempt, exc)
+                delay = retry_after_delay(attempt, exc)
             except (URLError, TimeoutError) as exc:
                 if attempt == self.retries:
                     raise HttpError(
@@ -186,7 +186,7 @@ class HttpClient:
                         f"{self.retries + 1} attempt(s): {exc}"
                     ) from exc
                 error = exc
-                delay = _backoff_delay(attempt, None)
+                delay = retry_after_delay(attempt, None)
 
             self._log_retry(
                 method=method,
@@ -261,19 +261,3 @@ def _parse_response_body(text: str, content_type: str) -> JsonValue:
         return None
 
     return json.loads(text)
-
-
-def _backoff_delay(
-    attempt: int,
-    error: HTTPError | None,
-) -> float:
-    # Prefer Retry-After when present; otherwise exponential backoff + jitter.
-    retry_after = _header_value(
-        getattr(error, "headers", None),
-        "Retry-After",
-    )
-
-    if retry_after.isdigit():
-        return float(retry_after)
-
-    return (2 ** attempt) + random.uniform(0.25, 1.0)

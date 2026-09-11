@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from ingestion.v1.batching import BatchRunSummary
+from utils.json_types import JsonValue
 from services.auctra_api.models import CrawlRunStatus
 
 
@@ -36,7 +36,7 @@ def totals_from_batch_summary(summary: BatchRunSummary) -> ScraperRunTotals:
     )
 
 
-def totals_from_run_summary_json(payload: dict[str, Any]) -> ScraperRunTotals:
+def totals_from_run_summary_json(payload: dict[str, JsonValue]) -> ScraperRunTotals:
     counters = payload.get("counters")
     if not isinstance(counters, dict):
         raise ValueError("run summary payload missing counters object")
@@ -55,7 +55,7 @@ def totals_from_run_summary_json(payload: dict[str, Any]) -> ScraperRunTotals:
     )
 
 
-def totals_from_discovery_json(payload: dict[str, Any]) -> int:
+def totals_from_discovery_json(payload: dict[str, JsonValue]) -> int:
     for key in ("uniqueDiscoveredCount", "count"):
         value = payload.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
@@ -103,7 +103,7 @@ def format_reconcile_report(result: ReconcileResult) -> str:
     return "\n".join(lines)
 
 
-def _int_field(payload: dict[str, Any], key: str) -> int:
+def _int_field(payload: dict[str, JsonValue], key: str) -> int:
     value = payload.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"run summary counters missing numeric {key!r}")

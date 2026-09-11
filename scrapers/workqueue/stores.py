@@ -7,21 +7,32 @@ from utils.atomic_json import atomic_write_json
 
 
 class ProcessedMarkerStore:
-    """Accepted property IDs for a worker session.
-
-    With a path, markers survive process restarts (written next to checkpoints).
-    Without a path, the set is in-memory only (tests).
-    """
+    """Accepted property IDs for a worker session (file-backed or in-memory)."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
         self._seen: set[str] = set()
+        self._dirty = False
         if path is not None:
             self._load()
 
-    def write_marker(self, property_detail_id: str) -> None:
-        self._seen.add(property_detail_id)
+    def mark(self, property_detail_id: str) -> None:
+        """Remember the id in memory."""
+        if property_detail_id not in self._seen:
+            self._seen.add(property_detail_id)
+            self._dirty = True
+
+    def flush(self) -> None:
+        """Write dirty markers to disk once."""
+        if self._path is None or not self._dirty:
+            return
         self._persist()
+        self._dirty = False
+
+    def write_marker(self, property_detail_id: str) -> None:
+        """Record and persist one accepted property immediately."""
+        self.mark(property_detail_id)
+        self.flush()
 
     def is_processed(self, property_detail_id: str) -> bool:
         return property_detail_id in self._seen

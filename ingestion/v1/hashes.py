@@ -3,16 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date, datetime
-from typing import Any
 
 from models.auction import AuctionSubmission
 
 from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.formats import decimal_string, to_utc_z_seconds
 from ingestion.v1.normalize import normalize_text
+from utils.json_types import JsonObject
 
 
-def _norm(value: Any) -> str:
+def _norm(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, float):
@@ -30,7 +30,7 @@ def _norm_text(value: str | None) -> str:
     return normalize_text(value)
 
 
-def _sha256_canonical(payload: dict[str, Any]) -> str:
+def _sha256_canonical(payload: JsonObject) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 

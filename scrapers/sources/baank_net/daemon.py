@@ -7,19 +7,16 @@ from typing import Callable
 
 from config.settings import Settings
 from scrapers.base.daemon import (
-    DaemonState,
     ShutdownController,
     poll_runtime_config,
-    resolve_daemon_state,
     run_daemon_loop,
     utc_now,
 )
 from scrapers.base.daemon_config import DaemonConfig
-from scrapers.base.exceptions import CrawlPausedError
+from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.base.runtime_config import (
     HttpRuntimeConfigClient,
     RuntimeConfigClient,
-    ScraperRuntimeConfig,
 )
 from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
@@ -27,20 +24,14 @@ from scrapers.sources.baank_net.checkpoint_policy import (
     log_run_resume_plan,
     plan_run_resume,
 )
+from scrapers.sources.baank_net.run_preflight import (
+    PreflightError,
+    validate_run_preflight,
+)
 from utils.logger import get_logger
 
 LOGGER_NAME = "baank_net.daemon"
 SCRAPER_NAME = "baank_net"
-
-
-def resolve_wait_state(
-    runtime: ScraperRuntimeConfig | None,
-    *,
-    now: datetime,
-) -> DaemonState | None:
-    """Return a wait state, or None when the daemon may start or resume a crawl."""
-    state = resolve_daemon_state(runtime, now=now, shutdown=ShutdownController())
-    return None if state is DaemonState.RUN_CRAWL else state
 
 
 def build_should_continue(
@@ -48,12 +39,7 @@ def build_should_continue(
     *,
     shutdown: ShutdownController | None = None,
 ) -> Callable[[], bool]:
-    """Per-page policy check handed to the scraper so it can pause mid-crawl.
-
-    An unreachable or unparseable control plane must not kill an in-flight
-    crawl: the checkpoint is already durable, so we keep going and re-check
-    on the next page.
-    """
+    """Pause mid-crawl when the scraper is disabled; keep going if config is down."""
     logger = get_logger(LOGGER_NAME)
 
     def should_continue() -> bool:
@@ -163,6 +149,10 @@ def run_daemon(
     now_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> None:
+    try:
+        validate_run_preflight(settings, source_config)
+    except PreflightError as exc:
+        raise ScrapeError(str(exc)) from exc
     resolved_config = daemon_config or DaemonConfig.from_settings(settings)
     client = config_client or HttpRuntimeConfigClient.from_settings(
         settings,

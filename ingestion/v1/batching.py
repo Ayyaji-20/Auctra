@@ -4,17 +4,17 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from ingestion.v1.constants import V1_LIMITS
 from ingestion.v1.envelope import build_batch_request
+from utils.json_types import JsonObject
 
 
 @dataclass(frozen=True)
 class BatchMeta:
     client_run_id: str
     source_name: str
-    scope: dict[str, Any]
+    scope: JsonObject
     sequence: int
     record_count: int
     idempotency_key: str
@@ -25,7 +25,7 @@ class BatchMeta:
 class BatchRunSummary:
     client_run_id: str
     source_name: str
-    scope: dict[str, Any]
+    scope: JsonObject
     batch_count: int = 0
     submitted_record_count: int = 0
     last_sequence: int = 0
@@ -37,7 +37,7 @@ class BatchRunSummary:
     discovered_count: int = 0
 
 
-def estimate_body_bytes(batch_request: dict[str, Any]) -> int:
+def estimate_body_bytes(batch_request: JsonObject) -> int:
     return len(json.dumps(batch_request, separators=(",", ":")).encode("utf-8"))
 
 
@@ -54,7 +54,7 @@ class BatchBuffer:
         *,
         client_run_id: str,
         source_name: str,
-        scope: dict[str, Any],
+        scope: JsonObject,
         starting_sequence: int = 1,
         monotonic: Callable[[], float] | None = None,
     ) -> None:
@@ -73,7 +73,7 @@ class BatchBuffer:
         self._monotonic = monotonic or time.monotonic
         if starting_sequence <= 0:
             raise ValueError("starting_sequence must be greater than 0")
-        self._records: list[dict[str, Any]] = []
+        self._records: list[JsonObject] = []
         self._opened_at: float | None = None
         self._next_commit_sequence = starting_sequence
         self._next_assign_sequence = starting_sequence
@@ -109,7 +109,7 @@ class BatchBuffer:
             if isinstance(record.get("recordKey"), str)
         }
 
-    def add(self, wire_record: dict[str, Any]) -> list[tuple[dict[str, Any], BatchMeta]]:
+    def add(self, wire_record: JsonObject) -> list[tuple[JsonObject, BatchMeta]]:
         record_key = wire_record.get("recordKey")
         if not isinstance(record_key, str) or not record_key:
             raise ValueError("wire_record must include a non-empty recordKey")
@@ -124,7 +124,7 @@ class BatchBuffer:
             return [self._prepare_batch()]
         return []
 
-    def flush(self) -> list[tuple[dict[str, Any], BatchMeta]]:
+    def flush(self) -> list[tuple[JsonObject, BatchMeta]]:
         if not self._records:
             return []
         return [self._prepare_batch()]
@@ -132,11 +132,8 @@ class BatchBuffer:
     def flush_due(
         self,
         max_wait_seconds: float,
-    ) -> list[tuple[dict[str, Any], BatchMeta]]:
-        """Flush a partial batch when it has been open at least max_wait_seconds.
-
-        ``max_wait_seconds <= 0`` disables time-based flush.
-        """
+    ) -> list[tuple[JsonObject, BatchMeta]]:
+        """Flush a partial batch after max_wait_seconds (0 disables)."""
         if max_wait_seconds <= 0 or not self._records or self._opened_at is None:
             return []
         if self._monotonic() - self._opened_at < max_wait_seconds:
@@ -179,7 +176,7 @@ class BatchBuffer:
             discovered_count=discovered_count,
         )
 
-    def _prepare_batch(self) -> tuple[dict[str, Any], BatchMeta]:
+    def _prepare_batch(self) -> tuple[JsonObject, BatchMeta]:
         sequence = self._next_assign_sequence
         self._next_assign_sequence += 1
         batch_id = _batch_id(self._client_run_id, sequence)

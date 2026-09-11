@@ -15,7 +15,6 @@ from scrapers.sources.baank_net.mapping import (
 from scrapers.sources.baank_net.record_mapper import (
     auction_availability_warnings,
     map_baanknet_item,
-    map_listing_item,
     resolve_required_fields,
 )
 from tests.scrapers.sources.baank_net.helpers import load_fixture
@@ -45,22 +44,22 @@ def test_resolve_required_fields_reports_each_missing_label():
     assert required.missing() == ["bankName", "cityName", "stateName", "address line1"]
 
 
-def test_map_listing_item_rejects_missing_identity():
-    outcome = map_listing_item({}, allow_incomplete=True)
+def test_map_baanknet_item_rejects_missing_identity():
+    outcome = map_baanknet_item({}, allow_incomplete=True)
     assert outcome.auction is None
     assert outcome.issue is not None
     assert outcome.issue.fields == ["propertyDetailId"]
 
 
-def test_map_listing_item_rejects_blank_identity():
-    outcome = map_listing_item(_listing(propertyDetailId=""), allow_incomplete=True)
+def test_map_baanknet_item_rejects_blank_identity():
+    outcome = map_baanknet_item(_listing(propertyDetailId=""), allow_incomplete=True)
     assert outcome.auction is None
     assert outcome.issue is not None
     assert outcome.issue.fields == ["propertyDetailId"]
 
 
-def test_map_listing_item_maps_required_fields():
-    outcome = map_listing_item(_listing(), allow_incomplete=False)
+def test_map_baanknet_item_maps_required_fields():
+    outcome = map_baanknet_item(_listing(), allow_incomplete=False)
     assert outcome.issue is None
     auction = outcome.auction
     assert auction is not None
@@ -74,8 +73,8 @@ def test_map_listing_item_maps_required_fields():
     assert auction.source_url.endswith("/property-detail/295100")
 
 
-def test_map_listing_item_strict_mode_drops_incomplete_record():
-    outcome = map_listing_item(
+def test_map_baanknet_item_strict_mode_drops_incomplete_record():
+    outcome = map_baanknet_item(
         _listing(bankName=None),
         allow_incomplete=False,
     )
@@ -84,8 +83,8 @@ def test_map_listing_item_strict_mode_drops_incomplete_record():
     assert outcome.issue.fields == ["bankName"]
 
 
-def test_map_listing_item_lenient_mode_keeps_incomplete_record():
-    outcome = map_listing_item(
+def test_map_baanknet_item_lenient_mode_keeps_incomplete_record():
+    outcome = map_baanknet_item(
         _listing(bankName=None),
         allow_incomplete=True,
     )

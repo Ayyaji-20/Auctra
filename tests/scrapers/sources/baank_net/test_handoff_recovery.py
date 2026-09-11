@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +12,7 @@ import pytest
 from config.settings import Settings
 from ingestion.v1.batching import BatchMeta
 from scrapers.base.exceptions import ScrapeError
+from utils.json_types import JsonObject
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from services.auctra_api import ApiTransportError
@@ -27,7 +27,7 @@ from tests.scrapers.sources.baank_net.helpers import (
 def _page_with_listing_count(count: int) -> dict:
     page = load_fixture("listing_page1_envelope.json")
     template = page["data"]["data"][0]
-    listings: list[dict[str, Any]] = []
+    listings: list[JsonObject] = []
     for index in range(count):
         item = copy.deepcopy(template)
         detail_id = 1001 + index
@@ -43,7 +43,7 @@ class _HandoffFailSink:
     def __init__(self) -> None:
         self.calls = 0
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.calls += 1
         raise ApiTransportError("backend unavailable", status_code=503)
 
@@ -55,7 +55,7 @@ class _SecondBatchFailsSink:
     def __init__(self) -> None:
         self.sequences: list[int] = []
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.sequences.append(meta.sequence)
         if meta.sequence == 2:
             raise ApiTransportError("backend unavailable", status_code=503)

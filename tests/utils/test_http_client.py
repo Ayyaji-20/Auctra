@@ -34,9 +34,7 @@ def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
     return mock_response
 
 
-# ---------------------------------------------------------------------------
 # Successful requests
-# ---------------------------------------------------------------------------
 
 @patch("utils.http_client.urlopen")
 def test_get_returns_parsed_json(mock_urlopen):
@@ -104,9 +102,7 @@ def test_default_headers_are_merged_into_every_request(mock_urlopen):
     assert request.get_header("X-api-key") == "secret"
 
 
-# ---------------------------------------------------------------------------
 # Non-retryable failures
-# ---------------------------------------------------------------------------
 
 @patch("utils.http_client.urlopen")
 def test_non_retryable_http_error_raises_immediately(mock_urlopen):
@@ -135,9 +131,7 @@ def test_auth_failure_does_not_retry(mock_urlopen, status_code):
     assert mock_urlopen.call_count == 1
 
 
-# ---------------------------------------------------------------------------
 # Retry logic
-# ---------------------------------------------------------------------------
 
 @patch("utils.http_client.time.sleep")
 @patch("utils.http_client.urlopen")
@@ -236,9 +230,7 @@ def test_429_respects_retry_after_then_succeeds(mock_urlopen, mock_sleep):
     mock_sleep.assert_called_once_with(5.0)
 
 
-# ---------------------------------------------------------------------------
 # URL construction
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
     "base_url, path, expected",

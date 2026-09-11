@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
 
 from models.auction import Address, AreaMeasure, AuctionSubmission, DocumentRef, StoredAssetRef
 
@@ -12,6 +11,7 @@ from ingestion.v1.constants import (
 from ingestion.v1.formats import decimal_string, to_utc_z
 from ingestion.v1.hashes import record_hashes
 from ingestion.v1.identity import resolve_listing_identity
+from utils.json_types import JsonObject, JsonValue
 
 
 def _money(amount: float, currency: str) -> dict[str, str]:
@@ -49,7 +49,7 @@ def _auction_starts_at(auction: AuctionSubmission, observed_at: datetime) -> str
     return to_utc_z(observed_at)
 
 
-def _put(dest: dict[str, Any], key: str, value: Any) -> None:
+def _put(dest: JsonObject, key: str, value: JsonValue | None) -> None:
     if value is not None:
         dest[key] = value
 
@@ -62,13 +62,13 @@ def _calendar_date(value: date | datetime | None) -> str | None:
     return value.isoformat()
 
 
-def _wire_address(addr: Address, *, lenient: bool) -> dict[str, Any]:
+def _wire_address(addr: Address, *, lenient: bool) -> JsonObject:
     if not lenient:
         if not addr.line1 or not addr.city or not addr.state:
             raise ValueError(
                 "address line1, city, and state are required for wire serialization"
             )
-        address: dict[str, Any] = {
+        address: JsonObject = {
             "line1": addr.line1,
             "city": addr.city,
             "state": addr.state,
@@ -94,7 +94,7 @@ def _optional_utc(value: datetime | date | None) -> str | None:
 
 
 def _put_optional_auction_fields(
-    block: dict[str, Any],
+    block: JsonObject,
     auction: AuctionSubmission,
 ) -> None:
     _put(block, "bankAddress", auction.bank_address)
@@ -112,13 +112,13 @@ def _wire_auction_block(
     *,
     observed_at: datetime,
     lenient: bool,
-) -> dict[str, Any]:
+) -> JsonObject:
     if not lenient:
         if auction.reserve_price is None:
             raise ValueError("reserve_price is required for wire serialization")
         if not auction.bank_name:
             raise ValueError("bank_name is required for wire serialization")
-        block: dict[str, Any] = {
+        block: JsonObject = {
             "bankName": auction.bank_name,
             "bankBranch": auction.bank_branch,
             "reservePrice": _money(auction.reserve_price, auction.currency),
@@ -154,7 +154,7 @@ def _wire_auction_block(
     return block
 
 
-def _wire_stored_asset(storage: StoredAssetRef) -> dict[str, Any]:
+def _wire_stored_asset(storage: StoredAssetRef) -> JsonObject:
     return {
         "originalFilename": storage.original_filename,
         "mimeType": storage.mime_type,
@@ -165,11 +165,11 @@ def _wire_stored_asset(storage: StoredAssetRef) -> dict[str, Any]:
     }
 
 
-def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
-    wire: list[dict[str, Any]] = []
+def _wire_documents(documents: list[DocumentRef]) -> list[JsonObject]:
+    wire: list[JsonObject] = []
     for document in documents:
         if document.storage is not None:
-            entry: dict[str, Any] = {
+            entry: JsonObject = {
                 "documentType": document.document_type,
                 **_wire_stored_asset(document.storage),
             }
@@ -188,9 +188,9 @@ def _wire_documents(documents: list[DocumentRef]) -> list[dict[str, Any]]:
     return wire
 
 
-def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> dict[str, Any]:
+def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> JsonObject:
     prop = auction.property
-    block: dict[str, Any] = {
+    block: JsonObject = {
         "address": _wire_address(prop.address, lenient=lenient),
     }
     _put(block, "propertyType", _wire_property_type(prop.property_type))
@@ -235,13 +235,13 @@ def serialize_record(
     observed_at: datetime,
     image_ids: list[str] | None = None,
     lenient: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     if not auction.source_url:
         raise ValueError("source_url is required for wire serialization")
 
     identity = resolve_listing_identity(auction)
 
-    record: dict[str, Any] = {
+    record: JsonObject = {
         "recordKey": identity.record_key,
         "sourceRecordId": identity.source_record_id,
         "sourcePropertyId": auction.external_property_id,
@@ -267,7 +267,7 @@ def serialize_record(
     return record
 
 
-def assert_camel_case_keys(value: Any, *, path: str = "") -> None:
+def assert_camel_case_keys(value: object, *, path: str = "") -> None:
     if isinstance(value, dict):
         for key, nested in value.items():
             if "_" in key:

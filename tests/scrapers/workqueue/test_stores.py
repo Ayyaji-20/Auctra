@@ -23,3 +23,16 @@ def test_processed_marker_store_round_trips_to_file(tmp_path: Path):
     assert restored.is_processed("1001")
     assert restored.is_processed("1002")
     assert not restored.is_processed("1003")
+
+
+def test_processed_marker_store_batches_persist_on_flush(tmp_path: Path):
+    path = tmp_path / "run-1.processed.json"
+    store = ProcessedMarkerStore(path)
+    store.mark("1001")
+    store.mark("1002")
+    assert not path.is_file()
+
+    store.flush()
+    restored = ProcessedMarkerStore(path)
+    assert restored.is_processed("1001")
+    assert restored.is_processed("1002")

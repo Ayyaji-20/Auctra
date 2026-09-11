@@ -5,13 +5,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
 
 from scrapers.workqueue.models import (
     PropertyWorkItem,
     ReceivedWorkItem,
     original_message_payload,
 )
+from utils.json_types import JsonObject
 
 
 @dataclass
@@ -27,7 +27,7 @@ class InMemoryPropertyWorkQueue:
 
     def __init__(self) -> None:
         self._messages: list[_InMemoryMessage] = []
-        self._dlq: list[dict[str, Any]] = []
+        self._dlq: list[JsonObject] = []
 
     def enqueue_many(self, items: list[PropertyWorkItem]) -> None:
         now = time.monotonic()
@@ -123,5 +123,5 @@ class InMemoryPropertyWorkQueue:
         return foreign
 
     @property
-    def dead_letters(self) -> list[dict[str, Any]]:
+    def dead_letters(self) -> list[JsonObject]:
         return list(self._dlq)

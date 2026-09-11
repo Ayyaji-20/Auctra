@@ -1,17 +1,4 @@
-"""Opt-in end-to-end BAANKNET crawl against live source + staging API.
-
-Requires all of:
-
-    AUCTRA_API_BASE_URL=http://localhost:3000
-    BAANK_NET_SCRAPER_CREDENTIAL=ak_<keyId>.<secret>
-    BAANKNET_E2E=1
-
-Run with:
-
-    pytest tests/integration/test_baanknet_e2e.py -m integration -q
-
-Never run in default CI — live baanknet.com traffic.
-"""
+"""Live BaankNet + API crawl. Set BAANKNET_E2E=1 and credentials; skip in CI."""
 
 from __future__ import annotations
 

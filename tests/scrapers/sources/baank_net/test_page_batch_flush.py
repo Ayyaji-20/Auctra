@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +12,7 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchMeta
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from utils.json_types import JsonObject
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
@@ -40,7 +40,7 @@ class RecordingBatchSink:
     def server_last_accepted_sequence(self) -> int:
         return self._server_last_accepted_sequence
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.sequences.append(meta.sequence)
         self.record_counts.append(meta.record_count)
 

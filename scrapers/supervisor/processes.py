@@ -89,12 +89,7 @@ def stop_children(children: tuple[ChildHandle, ...]) -> None:
 
 
 def _spawn_isolation_kwargs() -> dict[str, object]:
-    """Keep Ctrl+C with the supervisor; it then stops children itself.
-
-    Windows: a new process group so CTRL+C does not hit children; we send
-    CTRL_BREAK_EVENT. POSIX (macOS, Linux, Unix): a new session so the
-    terminal SIGINT reaches the parent only; we then send SIGINT.
-    """
+    """Isolate child processes so Ctrl+C is handled by the supervisor."""
     if sys.platform == "win32":
         return {
             "creationflags": getattr(

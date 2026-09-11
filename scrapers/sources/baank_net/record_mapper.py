@@ -297,15 +297,6 @@ def _auction_from_sources(
     )
 
 
-def map_listing_item(
-    item: dict[str, JsonValue],
-    *,
-    allow_incomplete: bool,
-) -> MappingOutcome:
-    """Map listing `_source` only. Prefer map_baanknet_item when details exist."""
-    return map_baanknet_item(item, allow_incomplete=allow_incomplete)
-
-
 def map_baanknet_item(
     listing: dict[str, JsonValue],
     *,

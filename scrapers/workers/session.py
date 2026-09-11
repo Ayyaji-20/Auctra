@@ -8,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchRunSummary
@@ -29,6 +28,7 @@ from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from scrapers.workqueue.processor import PropertyWorkQueueProcessor
 from scrapers.workqueue.shutdown import ShutdownSignal
+from utils.json_types import JsonObject, as_json_object
 
 
 @dataclass
@@ -274,17 +274,24 @@ class WorkerSessionRegistry:
         queue_pending: int,
         queue_in_flight: int,
     ) -> None:
-        for session in self.all_sessions():
+        finalized: list[str] = []
+        for client_run_id, session in list(self._sessions.items()):
             try:
                 session.flush_pending_batches()
-                session.try_report_run_complete(
+                if session.try_report_run_complete(
                     queue_pending=queue_pending,
                     queue_in_flight=queue_in_flight,
-                )
+                ):
+                    finalized.append(client_run_id)
             except HandoffError:
                 if self._shutdown.requested:
                     session.processor.abandon_pending_leases()
                 raise
+        for client_run_id in finalized:
+            del self._sessions[client_run_id]
+            self._logger.info(
+                "Closed worker session for clientRunId=%s", client_run_id
+            )
 
     @staticmethod
     def build_handoff(
@@ -303,11 +310,11 @@ class WorkerSessionRegistry:
         )
 
 
-def _read_json_object(path: Path) -> dict[str, Any] | None:
+def _read_json_object(path: Path) -> JsonObject | None:
     if not path.is_file():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        loaded: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return payload if isinstance(payload, dict) else None
+    return as_json_object(loaded)

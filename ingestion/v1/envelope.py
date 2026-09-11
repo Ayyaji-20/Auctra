@@ -1,20 +1,20 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.formats import to_utc_z
+from utils.json_types import JsonObject
 
 
 def build_run_start_request(
     *,
     client_run_id: str,
     mode: str,
-    scope: dict[str, Any],
+    scope: JsonObject,
     started_at: datetime,
     scraper_version: str,
-) -> dict[str, Any]:
+) -> JsonObject:
     return {
         "contractVersion": CONTRACT_VERSION,
         "clientRunId": client_run_id,
@@ -29,8 +29,8 @@ def build_batch_request(
     *,
     batch_id: str,
     sequence: int,
-    records: list[dict[str, Any]],
-) -> dict[str, Any]:
+    records: list[JsonObject],
+) -> JsonObject:
     return {
         "contractVersion": CONTRACT_VERSION,
         "batchId": batch_id,
@@ -47,7 +47,7 @@ def build_complete_request(
     submitted_record_count: int,
     locally_rejected_count: int,
     is_complete: bool,
-) -> dict[str, Any]:
+) -> JsonObject:
     return {
         "contractVersion": CONTRACT_VERSION,
         "endedAt": to_utc_z(ended_at),
@@ -67,7 +67,7 @@ def build_fail_request(
     code: str,
     message: str,
     retryable: bool,
-) -> dict[str, Any]:
+) -> JsonObject:
     return {
         "contractVersion": CONTRACT_VERSION,
         "endedAt": to_utc_z(ended_at),

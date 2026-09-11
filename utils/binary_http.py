@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import random
 import time
 from collections.abc import Callable
 from urllib.error import HTTPError, URLError
@@ -8,6 +7,7 @@ from urllib.request import Request, urlopen
 
 from utils.http_client import DEFAULT_RETRYABLE_STATUS_CODES, HttpError
 from utils.logger import redact_url
+from utils.retry import retry_after_delay
 
 SleepFn = Callable[[float], None]
 _DEFAULT_RETRIES = 4
@@ -125,29 +125,14 @@ def _send_with_retry(
                     status_code=exc.code,
                     body=body,
                 ) from exc
-            delay = _backoff_delay(attempt, exc)
+            delay = retry_after_delay(attempt, exc)
         except (URLError, TimeoutError) as exc:
             if attempt >= retries:
                 raise HttpError(
                     f"{method} {safe_url} failed after {retries + 1} attempt(s): {exc}"
                 ) from exc
-            delay = _backoff_delay(attempt, None)
+            delay = retry_after_delay(attempt, None)
 
         sleep(delay)
 
     raise AssertionError("unreachable")
-
-
-def _backoff_delay(attempt: int, error: HTTPError | None) -> float:
-    retry_after = ""
-    if error is not None:
-        headers = getattr(error, "headers", None)
-        if headers is not None:
-            getter = getattr(headers, "get", None)
-            if callable(getter):
-                value = getter("Retry-After") or getter("retry-after")
-                if isinstance(value, str):
-                    retry_after = value.strip()
-    if retry_after.isdigit():
-        return float(retry_after)
-    return (2 ** attempt) + random.uniform(0.25, 1.0)

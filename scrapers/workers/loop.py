@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable
 
 from scrapers.base.exceptions import ScrapeError
@@ -55,8 +54,10 @@ class PropertyWorkerLoop:
                     self._logger.exception("Crawl run aborted; stopping worker loop")
                     raise
                 except Exception:
-                    self._logger.exception("Worker batch handler failed")
-                    time.sleep(1.0)
+                    self._logger.exception(
+                        "Unexpected batch handler failure; stopping worker loop"
+                    )
+                    raise
         except KeyboardInterrupt:
             self._shutdown.request()
         self._logger.info("Property worker loop stopped")

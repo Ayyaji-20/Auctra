@@ -1,11 +1,9 @@
-# Serialization and resume-parsing for the per-run discovery summary file.
-# Pure functions only: callers own file IO and logging.
+# Read/write the per-run discovery summary (callers own file IO).
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from ingestion.v1.identity import namespaced_source_id
 from scrapers.sources.baank_net.constants import (
@@ -83,21 +81,21 @@ def discovery_summary_payload(
     return payload
 
 
-def read_discovery_payload(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+def read_discovery_payload(path: Path) -> tuple[dict[str, JsonValue] | None, str | None]:
     """Load a prior summary file. Returns (payload, warning) and never raises."""
     if not path.exists():
         return None, None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        loaded: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return None, f"Could not read prior discovery output at {path}: {exc}"
-    if not isinstance(payload, dict):
+    if not isinstance(loaded, dict):
         return None, None
-    return payload, None
+    return loaded, None
 
 
 def resume_payload_mismatch(
-    payload: dict[str, Any],
+    payload: dict[str, JsonValue],
     *,
     client_run_id: str,
     current_filters: dict[str, JsonValue],
@@ -115,7 +113,7 @@ def resume_payload_mismatch(
     return None
 
 
-def listing_refs_from_payload(payload: dict[str, Any]) -> list[BaankNetListingRef]:
+def listing_refs_from_payload(payload: dict[str, JsonValue]) -> list[BaankNetListingRef]:
     refs_payload = payload.get("listingRefs")
     if not isinstance(refs_payload, list):
         return []
@@ -130,7 +128,7 @@ def listing_refs_from_payload(payload: dict[str, Any]) -> list[BaankNetListingRe
 
 
 def build_resume_state(
-    payload: dict[str, Any],
+    payload: dict[str, JsonValue],
     listing_refs: list[BaankNetListingRef],
     *,
     default_start_page: int,
@@ -161,7 +159,7 @@ def build_resume_state(
     )
 
 
-def _raw_properties_by_id(properties: Any) -> dict[str, dict[str, JsonValue]]:
+def _raw_properties_by_id(properties: object) -> dict[str, dict[str, JsonValue]]:
     if not isinstance(properties, list):
         return {}
     return {
@@ -172,7 +170,7 @@ def _raw_properties_by_id(properties: Any) -> dict[str, dict[str, JsonValue]]:
 
 
 def _listing_ref_from_entry(
-    item: Any,
+    item: object,
     props_by_id: dict[str, dict[str, JsonValue]],
 ) -> BaankNetListingRef | None:
     if not isinstance(item, dict):
@@ -194,25 +192,25 @@ def _listing_ref_from_entry(
     )
 
 
-def _exact_int(value: Any, *, default: int) -> int:
+def _exact_int(value: object, *, default: int) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
-def _exact_bool(value: Any, *, default: bool) -> bool:
+def _exact_bool(value: object, *, default: bool) -> bool:
     return value if isinstance(value, bool) else default
 
 
-def _positive_or_zero_int(value: Any, *, default: int) -> int:
+def _positive_or_zero_int(value: object, *, default: int) -> int:
     parsed = _exact_int(value, default=-1)
     return default if parsed < 0 else parsed
 
 
-def _positive_int(value: Any, *, default: int) -> int:
+def _positive_int(value: object, *, default: int) -> int:
     parsed = _exact_int(value, default=0)
     return default if parsed <= 0 else parsed
 
 
-def _int_list(value: Any, *, default: list[int]) -> list[int]:
+def _int_list(value: object, *, default: list[int]) -> list[int]:
     if not isinstance(value, list):
         return default
     return [item for item in value if isinstance(item, int) and not isinstance(item, bool)]

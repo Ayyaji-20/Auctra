@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from services.auctra_api import (
@@ -12,6 +11,7 @@ from services.auctra_api import (
     RunStartResult,
 )
 from utils.logger import get_logger, redact_secrets
+from utils.json_types import JsonObject
 
 
 class HttpBatchSink:
@@ -35,7 +35,7 @@ class HttpBatchSink:
     def start_run(
         cls,
         config: ApiClientConfig,
-        run_start_request: dict[str, Any],
+        run_start_request: JsonObject,
         *,
         idempotency_key: str,
         logger: logging.Logger | None = None,
@@ -93,7 +93,7 @@ class HttpBatchSink:
     def accepted_batches(self) -> list[BatchAcceptResult]:
         return list(self._accepted)
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         if meta.client_run_id != self.client_run_id:
             raise ValueError(
                 f"Batch clientRunId {meta.client_run_id!r} does not match the crawl run "
@@ -126,7 +126,7 @@ class HttpBatchSink:
 
     def fail_run(
         self,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> None:
@@ -138,7 +138,7 @@ class HttpBatchSink:
 
     def complete_run(
         self,
-        request: dict[str, Any],
+        request: JsonObject,
         *,
         idempotency_key: str,
     ) -> None:

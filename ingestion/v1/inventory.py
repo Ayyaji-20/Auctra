@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from ingestion.v1.batching import BatchRunSummary
 from ingestion.v1.envelope import build_complete_request
+from utils.json_types import JsonObject
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,7 @@ def build_run_complete_request(
     ended_at: datetime,
     summary: BatchRunSummary,
     inventory: DiscoveryInventory | None,
-) -> dict[str, Any]:
+) -> JsonObject:
     return build_complete_request(
         ended_at=ended_at,
         last_sequence=summary.last_sequence,

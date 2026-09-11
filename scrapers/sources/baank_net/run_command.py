@@ -1,8 +1,4 @@
-"""Scheduled run-to-completion command for BAANKNET.
-
-Orchestrates preflight, policy, resume, one crawl, and exit codes.
-The scraper crawl pipeline itself is unchanged — this module only wires it.
-"""
+"""One-shot BAANKNET run: preflight, crawl, and exit codes."""
 
 from __future__ import annotations
 

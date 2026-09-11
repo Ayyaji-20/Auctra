@@ -57,11 +57,7 @@ def label_from_value(
     *,
     preferred_keys: tuple[str, ...] = (),
 ) -> str | None:
-    """Extract a human label from a BaankNet string or nested object.
-
-    Never returns ``str(dict)`` — live property-detail payloads nest labels as
-    ``{"propertySubType": "Individual House", ...}`` and similar shapes.
-    """
+    """Pull a label from a string or nested BaankNet object (never str(dict))."""
     if value is None or value == "":
         return None
     if isinstance(value, bool):
@@ -271,10 +267,7 @@ def usable_locality(value: str | None) -> str | None:
 
 
 def map_property_type(item: dict[str, JsonValue]) -> str | None:
-    """
-    Derive a PropertyType enum from BaankNet type/subtype labels.
-    Returns None when the source provides no type evidence (omit on wire).
-    """
+    """Map BaankNet type/subtype labels to PropertyType, or None if unknown."""
     raw_type = (
         label_from_value(
             item.get("propertyType"),

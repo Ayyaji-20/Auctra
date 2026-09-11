@@ -7,10 +7,10 @@ import random
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
 
 from ingestion.v1.envelope import build_fail_request
 from scrapers.sinks.http_batch import HttpBatchSink
+from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
 SleepFn = Callable[[float], None]
@@ -53,7 +53,7 @@ def report_run_failure(
 
 def report_run_complete_with_retry(
     sink: HttpBatchSink,
-    request: dict[str, Any],
+    request: JsonObject,
     *,
     idempotency_key: str,
     client_run_id: str,

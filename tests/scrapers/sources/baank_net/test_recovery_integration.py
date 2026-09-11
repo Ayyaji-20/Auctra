@@ -1,31 +1,10 @@
-"""Issue #15: crash, replay, and recovery integration tests (mocked HTTP only).
-
-Acceptance matrix (offline, deterministic):
-
-| Scenario | Test |
-|---|---|
-| Crash after backend acceptance, before page checkpoint | test_crash_after_acceptance_before_page_checkpoint |
-| Crash before backend acceptance | test_handoff_failure_preserves_unaccepted_checkpoint |
-| Repeated pagination state | test_scrape_fails_on_pagination_loop |
-| Duplicate listing within one run | test_scrape_skips_duplicate_listing_in_one_run |
-| Timeout/5xx during batch submission | test_scrape_retries_503_with_same_idempotency_key, test_scrape_retries_timeout_with_same_idempotency_key |
-| Mid-page batch failure before checkpoint | test_mid_page_handoff_failure_preserves_checkpoint |
-| Unaccepted work retried after restart | test_resume_after_handoff_failure_retries_same_idempotency_key |
-| Malformed record mixed with valid | test_scrape_keeps_valid_records_when_one_listing_malformed |
-| Restart from durable checkpoint | test_restart_from_checkpoint_skips_completed_page |
-| Idempotent replay of accepted batches | test_resume_replays_accepted_batches_with_same_idempotency_keys |
-
-Controlled HTTP command (no live BAANKNET):
-
-    pytest tests/scrapers/sources/baank_net/test_recovery_integration.py -q
-"""
+"""Crash, replay, and recovery tests (mocked HTTP)."""
 
 from __future__ import annotations
 
 import copy
 import json
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -38,6 +17,7 @@ from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from utils.json_types import JsonObject
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from services.auctra_api import ApiTransportError
 from tests.scrapers.sources.baank_net.helpers import (
@@ -55,7 +35,7 @@ class IdempotencyRecordingSink:
     def __init__(self) -> None:
         self.submissions: list[tuple[str, str, int, int]] = []
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.submissions.append(
             (meta.idempotency_key, meta.batch_id, meta.sequence, meta.record_count)
         )
@@ -92,7 +72,7 @@ class Flaky503BatchSink:
         self._attempts: dict[int, int] = {}
         self.keys_by_sequence: dict[int, list[str]] = {}
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         attempt = self._attempts.get(meta.sequence, 0) + 1
         self._attempts[meta.sequence] = attempt
         self.keys_by_sequence.setdefault(meta.sequence, []).append(meta.idempotency_key)
@@ -111,7 +91,7 @@ class FlakyTimeoutBatchSink:
         self._attempts: dict[int, int] = {}
         self.keys_by_sequence: dict[int, list[str]] = {}
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         attempt = self._attempts.get(meta.sequence, 0) + 1
         self._attempts[meta.sequence] = attempt
         self.keys_by_sequence.setdefault(meta.sequence, []).append(meta.idempotency_key)
@@ -126,7 +106,7 @@ class _SecondBatchFailsSink:
     def __init__(self) -> None:
         self.sequences: list[int] = []
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.sequences.append(meta.sequence)
         if meta.sequence == 2:
             raise ApiTransportError("backend unavailable", status_code=503)
@@ -136,14 +116,14 @@ class _SecondBatchFailsSink:
 
 
 class _HandoffFailSink:
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         raise ApiTransportError("backend unavailable", status_code=503)
 
     def write_run_summary(self, summary) -> None:
         return None
 
 
-def _mixed_valid_invalid_page() -> dict[str, Any]:
+def _mixed_valid_invalid_page() -> JsonObject:
     page = load_fixture("listing_page1_envelope.json")
     valid = page["data"]["data"][0]
     invalid = copy.deepcopy(valid)
@@ -157,10 +137,10 @@ def _mixed_valid_invalid_page() -> dict[str, Any]:
     return page
 
 
-def _page_with_listing_count(count: int) -> dict[str, Any]:
+def _page_with_listing_count(count: int) -> JsonObject:
     page = load_fixture("listing_page1_envelope.json")
     template = page["data"]["data"][0]
-    listings: list[dict[str, Any]] = []
+    listings: list[JsonObject] = []
     for index in range(count):
         item = copy.deepcopy(template)
         detail_id = 1001 + index

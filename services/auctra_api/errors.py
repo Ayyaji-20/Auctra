@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 # Transport-level statuses worth another attempt once HttpClient retries are exhausted.
 RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
@@ -67,7 +66,7 @@ class ApiContractError(AuctraApiError):
     """Response passed envelope parsing but failed the pinned contract schema."""
 
 
-def parse_error_details(raw: Any) -> list[ApiErrorDetail]:
+def parse_error_details(raw: object) -> list[ApiErrorDetail]:
     if not isinstance(raw, list):
         return []
     details: list[ApiErrorDetail] = []

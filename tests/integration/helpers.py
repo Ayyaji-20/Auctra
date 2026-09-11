@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 from services.auctra_api import ApiClientConfig, IngestionService
 from scrapers.sources.baank_net.e2e_reconcile import (
@@ -13,6 +12,7 @@ from scrapers.sources.baank_net.e2e_reconcile import (
     reconcile_with_api,
     totals_from_run_summary_json,
 )
+from utils.json_types import JsonObject, as_json_object
 
 
 def integration_env_ready(*, require_e2e: bool = False) -> bool:
@@ -33,8 +33,12 @@ def build_ingestion_service(*, retries: int = 1) -> IngestionService:
     )
 
 
-def load_run_summary_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+def load_run_summary_json(path: Path) -> JsonObject:
+    loaded: object = json.loads(path.read_text(encoding="utf-8"))
+    payload = as_json_object(loaded)
+    if payload is None:
+        raise ValueError(f"run summary at {path} is not a JSON object")
+    return payload
 
 
 def reconcile_run_summary_file(

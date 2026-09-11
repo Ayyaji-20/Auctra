@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from config.settings import Settings
 from ingestion.v1.envelope import build_run_start_request
@@ -11,6 +10,7 @@ from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sinks.local_json import LocalJsonBatchSink
 from services.auctra_api import ApiClientConfig
+from utils.json_types import JsonObject
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class RunStartSpec:
     """Everything the API needs to open (or re-attach to) a crawl run."""
 
     mode: str
-    scope: dict[str, Any]
+    scope: JsonObject
     started_at: datetime
     scraper_version: str
 

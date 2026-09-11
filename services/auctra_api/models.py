@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
 from services.auctra_api.errors import ApiResponseError
+from utils.json_types import JsonObject
 
 
 @dataclass(frozen=True)
@@ -11,7 +11,7 @@ class ApiResponse:
     """Parsed success envelope: HTTP status plus the `data` object."""
 
     status_code: int
-    data: dict[str, Any]
+    data: JsonObject
 
     @property
     def created(self) -> bool:
@@ -65,7 +65,7 @@ class RunStartResult:
 class RecordResult:
     record_key: str
     status: str
-    errors: list[dict[str, Any]] = field(default_factory=list)
+    errors: list[JsonObject] = field(default_factory=list)
 
     @property
     def invalid(self) -> bool:
@@ -189,7 +189,7 @@ class CrawlRunStatus:
     received_count: int
     valid_count: int
     invalid_count: int
-    raw: dict[str, Any] = field(default_factory=dict)
+    raw: JsonObject = field(default_factory=dict)
 
     @classmethod
     def from_response(cls, response: ApiResponse) -> CrawlRunStatus:
@@ -210,21 +210,21 @@ class CrawlRunStatus:
         )
 
 
-def _require_dict(data: dict[str, Any], key: str, *, context: str) -> dict[str, Any]:
+def _require_dict(data: JsonObject, key: str, *, context: str) -> JsonObject:
     value = data.get(key)
     if not isinstance(value, dict):
         raise ApiResponseError(f"{context} is missing the {key!r} object")
     return value
 
 
-def _require_str(data: dict[str, Any], key: str, *, context: str) -> str:
+def _require_str(data: JsonObject, key: str, *, context: str) -> str:
     value = data.get(key)
     if not isinstance(value, str) or not value:
         raise ApiResponseError(f"{context} is missing a non-empty {key!r}")
     return value
 
 
-def _require_int(data: dict[str, Any], key: str, *, context: str) -> int:
+def _require_int(data: JsonObject, key: str, *, context: str) -> int:
     value = data.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ApiResponseError(f"{context} is missing a numeric {key!r}")

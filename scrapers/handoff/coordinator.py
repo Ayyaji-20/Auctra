@@ -6,8 +6,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
-
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from scrapers.handoff.failure import HandoffError, HandoffFailure
 from scrapers.handoff.run_lifecycle import report_run_failure
@@ -17,6 +15,7 @@ from scrapers.handoff.policy import (
     classify_handoff_error,
 )
 from scrapers.sinks.base import BatchSink
+from utils.json_types import JsonObject
 from scrapers.sinks.http_batch import HttpBatchSink
 from utils.logger import get_logger, redact_secrets
 
@@ -54,7 +53,7 @@ class PageHandoffCoordinator:
     def submit_page_batches(
         self,
         sink: BatchSink,
-        batches: list[tuple[dict[str, Any], BatchMeta]],
+        batches: list[tuple[JsonObject, BatchMeta]],
         *,
         buffer: BatchBuffer,
         page: int,
@@ -73,7 +72,7 @@ class PageHandoffCoordinator:
     def submit_batch(
         self,
         sink: BatchSink,
-        batch: dict[str, Any],
+        batch: JsonObject,
         meta: BatchMeta,
         *,
         page: int | None = None,

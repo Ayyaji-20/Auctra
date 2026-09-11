@@ -4,12 +4,12 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from ingestion.v1.paths import api_contracts_root
 from ingestion.v1.validation import validate_batch_request
 from utils.atomic_json import atomic_write_json
+from utils.json_types import JsonObject
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class LocalJsonBatchSink:
     def written_batches(self) -> list[LocalBatchFile]:
         return list(self._written)
 
-    def accept_batch(self, batch: dict[str, Any], *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         validate_batch_request(batch)
         envelope = {
             "sourceName": meta.source_name,

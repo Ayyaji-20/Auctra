@@ -63,9 +63,7 @@ def make_settings(**overrides: object) -> Settings:
     return Settings(scraper_request_delay_seconds=0.01, _env_file=None, **overrides)
 
 
-# Production pacing is ~60s between listing pages and ~12s between detail calls;
-# tests must never wait for it. Any test asserting real defaults should use
-# BaankNetConfig() directly.
+# Tests skip real pacing; use BaankNetConfig() to assert production delays.
 FAST_PACING: dict[str, object] = {
     "listing_request_delay_seconds": 0.01,
     "detail_request_delay_seconds": 0.01,

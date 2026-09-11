@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 from io import BytesIO
-from typing import Any
 from unittest.mock import MagicMock
 from urllib.error import HTTPError as UrllibHTTPError
 
 import pytest
 
 from services.auctra_api import ApiClientConfig
+from utils.json_types import JsonObject
 
 BASE_URL = "http://localhost:3000"
 CREDENTIAL = "ak_keyid0123456789abcdef.secret0123456789abcdefghijklmnop"
@@ -23,7 +23,7 @@ def api_config() -> ApiClientConfig:
     )
 
 
-def success_envelope(data: dict[str, Any]) -> bytes:
+def success_envelope(data: JsonObject) -> bytes:
     return json.dumps(
         {"success": True, "data": data, "meta": {"requestId": "req-ok"}}
     ).encode()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from types import FrameType
 
 from utils.interrupt_signals import install_interrupt_handlers
 
@@ -20,7 +21,7 @@ class ShutdownSignal:
         install_interrupt_handlers(self._handle_signal)
         self._installed = True
 
-    def _handle_signal(self, signum, frame) -> None:
+    def _handle_signal(self, signum: int, frame: FrameType | None) -> None:
         _ = signum
         _ = frame
         self._event.set()

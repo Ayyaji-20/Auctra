@@ -8,7 +8,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Iterable
 
 from config.settings import Settings
 from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint

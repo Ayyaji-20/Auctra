@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
 
 from services.auctra_api.config import ApiClientConfig
 from services.auctra_api.errors import (
@@ -14,7 +13,7 @@ from services.auctra_api.errors import (
 )
 from services.auctra_api.models import ApiResponse
 from utils.http_client import HttpClient, HttpError
-from utils.json_types import JsonValue
+from utils.json_types import JsonObject, JsonValue, as_json_object
 from utils.logger import get_logger, redact_secrets
 
 SUCCESS_STATUS_CODES = frozenset({200, 201})
@@ -46,7 +45,7 @@ class ApiTransport:
         self,
         path: str,
         *,
-        body: dict[str, Any],
+        body: JsonObject,
         idempotency_key: str,
         context: str,
     ) -> ApiResponse:
@@ -65,7 +64,7 @@ class ApiTransport:
         method: str,
         path: str,
         *,
-        body: dict[str, Any] | None = None,
+        body: JsonObject | None = None,
         headers: dict[str, str] | None = None,
         context: str,
     ) -> ApiResponse:
@@ -104,28 +103,29 @@ class ApiTransport:
         )
 
 
-def _decode_error_envelope(body: str | None) -> dict[str, Any] | None:
+def _decode_error_envelope(body: str | None) -> JsonObject | None:
     if not body:
         return None
     try:
-        parsed = json.loads(body)
+        loaded: object = json.loads(body)
     except json.JSONDecodeError:
         return None
-    if isinstance(parsed, dict) and parsed.get("success") is False:
+    parsed = as_json_object(loaded)
+    if parsed is not None and parsed.get("success") is False:
         return parsed
     return None
 
 
-def _success_data(body: JsonValue, *, context: str) -> dict[str, Any]:
+def _success_data(body: JsonValue, *, context: str) -> JsonObject:
     if not isinstance(body, dict):
         raise ApiResponseError(f"{context} returned a non-object JSON body")
 
     success = body.get("success")
     if success is True:
-        data = body.get("data")
-        if not isinstance(data, dict):
+        parsed = as_json_object(body.get("data"))
+        if parsed is None:
             raise ApiResponseError(f"{context} envelope is missing the data object")
-        return data
+        return parsed
 
     if success is False:
         raise _envelope_error(body, status_code=None, context=context)
@@ -134,7 +134,7 @@ def _success_data(body: JsonValue, *, context: str) -> dict[str, Any]:
 
 
 def _envelope_error(
-    body: dict[str, Any],
+    body: JsonObject,
     *,
     status_code: int | None,
     context: str,

@@ -15,11 +15,17 @@ from scrapers.sources.baank_net.config import BaankNetConfig
 from scrapers.sources.baank_net.checkpoint_policy import RunResumePlan
 from scrapers.sources.baank_net.daemon import (
     build_should_continue,
-    resolve_wait_state,
     run_daemon,
     run_one_crawl,
 )
 from tests.scrapers.sources.baank_net.helpers import make_settings
+
+# HTTP-sink runs must pass preflight (base URL + scraper credential).
+_HTTP_RUN_SETTINGS: dict[str, object] = {
+    "ingestion_sink": "http",
+    "auctra_api_base_url": "https://api.test",
+    "baank_net_scraper_credential": "test-token",
+}
 
 
 def _runtime(
@@ -32,33 +38,6 @@ def _runtime(
         next_run_at=next_run_at,
         schedule_interval_seconds=86400,
     )
-
-
-def test_resolve_wait_state_inactive():
-    now = datetime(2026, 9, 3, 18, 0, tzinfo=timezone.utc)
-    assert resolve_wait_state(_runtime(status="DISABLED"), now=now) is not None
-
-
-def test_resolve_wait_state_before_schedule():
-    now = datetime(2026, 9, 3, 18, 15, tzinfo=timezone.utc)
-    next_run = datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc)
-    assert resolve_wait_state(_runtime(next_run_at=next_run), now=now) is not None
-
-
-def test_resolve_wait_state_ready():
-    now = datetime(2026, 9, 3, 19, 1, tzinfo=timezone.utc)
-    next_run = datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc)
-    assert resolve_wait_state(_runtime(next_run_at=next_run), now=now) is None
-
-
-def test_resolve_wait_state_waits_when_next_run_at_is_null():
-    now = datetime(2026, 9, 3, 19, 1, tzinfo=timezone.utc)
-    assert resolve_wait_state(_runtime(next_run_at=None), now=now) is not None
-
-
-def test_resolve_wait_state_waits_when_config_unavailable():
-    now = datetime(2026, 9, 3, 19, 1, tzinfo=timezone.utc)
-    assert resolve_wait_state(None, now=now) is not None
 
 
 def test_sleep_polling_interval_honors_shutdown():
@@ -82,7 +61,7 @@ def test_run_daemon_starts_crawl_when_ready(mock_plan, mock_run):
     mock_run.side_effect = lambda *_a, **_kw: setattr(shutdown, "requested", True)
 
     run_daemon(
-        make_settings(ingestion_sink="http"),
+        make_settings(**_HTTP_RUN_SETTINGS),
         BaankNetConfig(),
         daemon_config=DaemonConfig(polling_interval_seconds=1),
         config_client=client,
@@ -106,7 +85,7 @@ def test_run_daemon_waits_when_inactive(mock_build, mock_run):
         shutdown.requested = True
 
     run_daemon(
-        make_settings(ingestion_sink="http"),
+        make_settings(**_HTTP_RUN_SETTINGS),
         BaankNetConfig(),
         daemon_config=DaemonConfig(polling_interval_seconds=1),
         config_client=client,
@@ -130,7 +109,7 @@ def test_run_daemon_waits_when_config_fetch_fails(mock_build, mock_run):
         shutdown.requested = True
 
     run_daemon(
-        make_settings(ingestion_sink="http"),
+        make_settings(**_HTTP_RUN_SETTINGS),
         BaankNetConfig(),
         daemon_config=DaemonConfig(polling_interval_seconds=1),
         config_client=client,

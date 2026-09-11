@@ -12,8 +12,7 @@ from models.auction import Address, AreaMeasure, AuctionSubmission, PropertySubm
 IST = timezone(timedelta(hours=5, minutes=30))
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
-# Digests are pinned so an accidental change to normalization fails loudly instead
-# of silently invalidating every stored hash.
+# Pinned so a normalization change fails the test.
 EXPECTED_LISTING_HASH = "7a8a2c3de91895499ac4fe621519654aa5b8685a1ff6b4d5864cb8b54114db56"
 EXPECTED_AUCTION_HASH = "0f5a50b116a15aacde253220fd955f56ac2663102cbe52ff1a39e3ddca476977"
 
