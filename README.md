@@ -115,10 +115,9 @@ AWS_ENDPOINT_URL=http://localhost:4566
 AWS_ACCESS_KEY_ID=test
 AWS_SECRET_ACCESS_KEY=test
 AWS_REGION=ap-south-1
-BAANK_NET_SQS_QUEUE_NAME=auctra-baanknet-properties
 ```
 
-BaankNet filters (`city_id`, `max_pages`, etc.) live in [`scrapers/sources/baank_net/config.py`](scrapers/sources/baank_net/config.py), not in `.env`.
+BaankNet filters (`city_id`, `max_pages`, etc.) and the SQS queue name (`auctra-baanknet-properties`) live in [`scrapers/sources/baank_net/config.py`](scrapers/sources/baank_net/config.py), not in `.env`.
 
 ### Step 3 — Start LocalStack (pick one path)
 
@@ -469,7 +468,7 @@ Flow: `POST /runs` → batch submits with `Idempotency-Key: {clientRunId}:{seque
 
 ### SQS work queue
 
-Each source owns its queue — do **not** use a global `SQS_QUEUE_NAME`. BaankNet default: `auctra-baanknet-properties` (override with `BAANK_NET_SQS_QUEUE_NAME`).
+Each source owns its queue name in source config. BaankNet default: `auctra-baanknet-properties` in `BaankNetConfig`. Optional env override: `BAANK_NET_SQS_QUEUE_NAME` (CDK / staging). Do not put a global `SQS_QUEUE_NAME` in `.env`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

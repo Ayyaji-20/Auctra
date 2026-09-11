@@ -1,21 +1,13 @@
 from __future__ import annotations
 
-import logging
 import os
 
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ingestion.v1.constants import V1_LIMITS
-
-logger = logging.getLogger(__name__)
-
-# extra="allow" keeps per-scraper secrets in model_extra.
-_DEPRECATED_KEYS = {
-    "sqs_queue_name": "set the source-owned BAANK_NET_SQS_QUEUE_NAME instead",
-}
 
 
 class Settings(BaseSettings):
@@ -73,13 +65,6 @@ class Settings(BaseSettings):
         populate_by_name=True,
         env_ignore_empty=True,
     )
-
-    @model_validator(mode="after")
-    def warn_on_deprecated_keys(self) -> "Settings":
-        for key, guidance in _DEPRECATED_KEYS.items():
-            if key in (self.model_extra or {}):
-                logger.warning("Ignoring deprecated %s; %s.", key.upper(), guidance)
-        return self
 
     @field_validator("scraper_request_delay_seconds")
     @classmethod
