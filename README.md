@@ -126,19 +126,41 @@ Both paths use port **4566**. Do **not** run Desktop and Docker Compose at the s
 
 #### Path A — LocalStack Desktop (recommended, has UI)
 
-You do **not** create a Docker container yourself on this path. LocalStack Desktop starts and manages the LocalStack container when you click **Start**. Docker Desktop only needs to be running underneath.
+Docker Desktop must be **running**. LocalStack Desktop starts the container from its UI — you do **not** press Play on the image in Docker Desktop, and you do **not** use `docker compose` on this path.
+
+You **do** need the LocalStack Docker image on your machine. If it was never pulled, or you deleted it, pull it before launching (see step 2).
 
 **1. Start Docker Desktop**
 
-Wait until Docker is fully running.
+Wait until the bottom status says **Engine running**.
 
-**2. Start LocalStack Desktop**
+**2. Make sure the LocalStack image exists**
 
-Open the LocalStack Desktop app → sign in if asked → click **Start**.
+If Docker Desktop → **Images** already shows `localstack/localstack:latest`, skip this step.
 
-Wait until LocalStack shows as running (endpoint `http://localhost:4566`).
+If the image is missing (or LocalStack Desktop shows `No such image: localstack/localstack:latest`), pull it:
 
-**3. Create the SQS queues** (once per LocalStack reset)
+```powershell
+docker pull localstack/localstack:latest
+```
+
+Mac / Linux:
+
+```bash
+docker pull localstack/localstack:latest
+```
+
+**3. Launch LocalStack from LocalStack Desktop**
+
+Open the **LocalStack Desktop** app (separate from Docker Desktop).
+
+If you see **+ Launch New LocalStack Container**, click it.
+
+Wait until the instance is running and the endpoint is `http://localhost:4566`.
+
+If LocalStack Desktop cannot find an existing container, use **Can't see your container? Add custom endpoint** only when you already started LocalStack another way (for example Path B). For a fresh Path A setup, use **Launch New LocalStack Container**.
+
+**4. Create the SQS queues** (once per LocalStack reset)
 
 Desktop starts the container, but it does **not** create our queues. Create them once from the repo root:
 
@@ -167,14 +189,14 @@ aws sqs create-queue \
   --region "$AWS_REGION"
 ```
 
-**4. Confirm the queues exist**
+**5. Confirm the queues exist**
 
 In LocalStack Desktop → **Resources** → **SQS**, you should see:
 
 - `auctra-baanknet-properties`
 - `auctra-baanknet-properties-dlq`
 
-**5. Stop LocalStack later** (when finished)
+**6. Stop LocalStack later** (when finished)
 
 Stop LocalStack from the Desktop app. Do not also run Path B.
 
@@ -313,6 +335,7 @@ Daemon **enqueues** when a scheduled crawl runs; worker **deletes** messages aft
 | `Waiting: before scheduled run time` | Set API `nextRunAt` to now or past |
 | `nextRunAt is null` | API must set a schedule |
 | No messages in queue | Check schedule + daemon logs |
+| `No such image: localstack/localstack:latest` | Run `docker pull localstack/localstack:latest`, then launch again from LocalStack Desktop |
 | Compose license error | Use Path A (Desktop) |
 
 ## Commands
