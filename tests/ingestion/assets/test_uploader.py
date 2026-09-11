@@ -136,3 +136,70 @@ def test_upload_record_assets_rejects_oversized_document(auction_with_document):
                 auction_with_document,
                 record_key="BAANKNET:295517",
             )
+
+
+def test_upload_record_assets_skips_mp4_but_keeps_other_files():
+    jpg_bytes = b"jpeg-bytes"
+    service = MagicMock()
+    service.mint_asset_upload_url.return_value = AssetUploadUrlResult(
+        asset_id="00000000-0000-4000-8000-000000000011",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/run/photos/648523.jpg",
+        upload_url="https://s3.example.com/upload",
+        upload_method="PUT",
+        upload_headers={"Content-Type": "image/jpeg"},
+        expires_at="2026-08-15T08:45:00Z",
+        created=True,
+    )
+    service.complete_asset_upload.return_value = AssetCompleteResult(
+        asset_id="00000000-0000-4000-8000-000000000011",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/run/photos/648523.jpg",
+        status="COMPLETED",
+        byte_size=len(jpg_bytes),
+        checksum_sha256=sha256_hex(jpg_bytes),
+        completed_at="2026-08-15T08:31:00Z",
+    )
+    auction = AuctionSubmission(
+        source_name="BAANKNET",
+        external_id="297176",
+        bank_name="Bank of Maharashtra",
+        property=PropertySubmission(
+            property_type="OTHER",
+            address=Address(line1="Test", city="Bengaluru", state="KA"),
+        ),
+        source_url="https://baanknet.com/property/297176",
+    )
+    auction.documents = [
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/648636.mp4",
+            original_filename="648636.mp4",
+            mime_type="video/mp4",
+        ),
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/648523.jpg",
+            original_filename="648523.jpg",
+            mime_type="image/jpeg",
+        ),
+    ]
+    uploader = RecordAssetUploader(
+        service,
+        "00000000-0000-4000-8000-000000000099",
+    )
+
+    with patch(
+        "ingestion.assets.uploader.download_bytes",
+        return_value=jpg_bytes,
+    ) as download, patch("ingestion.assets.uploader.put_bytes", return_value=200):
+        result = uploader.upload_record_assets(
+            auction,
+            record_key="BAANKNET:297176",
+        )
+
+    assert len(result.documents) == 1
+    assert result.documents[0].original_filename == "648523.jpg"
+    assert result.documents[0].storage is not None
+    download.assert_called_once()
+    assert service.mint_asset_upload_url.call_count == 1

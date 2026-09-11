@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+from pathlib import PurePosixPath
 from typing import Literal
+from urllib.parse import urlparse
 
 from models.auction import AuctionSubmission, DocumentRef, StoredAssetRef
 from ingestion.v1.constants import INGESTION_ASSET_LIMITS
@@ -19,6 +21,24 @@ _BYTE_LIMIT_BY_KIND: dict[AssetKind, int] = {
     "PHOTO": INGESTION_ASSET_LIMITS["photoMaxBytes"],
     "SOURCE_SNAPSHOT": INGESTION_ASSET_LIMITS["sourceSnapshotMaxBytes"],
 }
+
+_SKIP_VIDEO_SUFFIXES = frozenset(
+    {".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v", ".mpeg", ".mpg"}
+)
+
+
+def _is_skipped_video_asset(document: DocumentRef) -> bool:
+    """True for video files we never upload (property still continues)."""
+    mime = (document.mime_type or "").strip().lower()
+    if mime.startswith("video/"):
+        return True
+    for candidate in (document.original_filename, document.source_url):
+        if not candidate:
+            continue
+        path = urlparse(candidate).path if "://" in candidate else candidate
+        if PurePosixPath(path).suffix.lower() in _SKIP_VIDEO_SUFFIXES:
+            return True
+    return False
 
 
 class RecordAssetUploader:
@@ -64,6 +84,19 @@ class RecordAssetUploader:
 
         uploaded_documents: list[DocumentRef] = []
         for document in auction.documents:
+            if _is_skipped_video_asset(document):
+                filename = (
+                    document.original_filename
+                    or document.source_url.rsplit("/", 1)[-1]
+                    or "video"
+                )
+                self._logger.warning(
+                    "Skipping video asset upload recordKey=%s file=%s "
+                    "(property continues without this file)",
+                    record_key,
+                    filename,
+                )
+                continue
             kind: AssetKind = (
                 "PHOTO" if document.document_type.upper() == "PHOTO" else "DOCUMENT"
             )
@@ -79,13 +112,19 @@ class RecordAssetUploader:
             )
 
         total_assets = len(uploaded_documents) + (1 if snapshot_body is not None else 0)
+        uploaded_doc_count = sum(
+            1 for d in uploaded_documents if d.document_type.upper() != "PHOTO"
+        )
+        uploaded_photo_count = sum(
+            1 for d in uploaded_documents if d.document_type.upper() == "PHOTO"
+        )
         self._logger.info(
             "Ingestion assets complete recordKey=%s uploaded=%d "
             "(documents=%d photos=%d snapshot=%s)",
             record_key,
             total_assets,
-            doc_count,
-            photo_count,
+            uploaded_doc_count,
+            uploaded_photo_count,
             snapshot_body is not None,
         )
         return auction

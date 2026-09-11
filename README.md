@@ -162,19 +162,13 @@ If LocalStack Desktop cannot find an existing container, use **Can't see your co
 
 **4. Create the SQS queues** (once per LocalStack reset)
 
-Desktop starts the container, but it does **not** create our queues. Create them once from the repo root:
-
-Windows (PowerShell):
-
-```powershell
-.\scripts\localstack\create-queues.ps1
-```
-
-Mac / Linux:
+Desktop starts the container, but it does **not** create our queues. After the container is up, create them once with the AWS CLI (queues will later come from CDK — this is local-only for now):
 
 ```bash
 export AWS_ENDPOINT_URL=http://localhost:4566
 export AWS_REGION=ap-south-1
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
 export QUEUE=auctra-baanknet-properties
 
 aws sqs create-queue --queue-name "${QUEUE}-dlq" --endpoint-url "$AWS_ENDPOINT_URL" --region "$AWS_REGION"
@@ -187,6 +181,35 @@ aws sqs create-queue \
   --attributes "VisibilityTimeout=120,RedrivePolicy={\"deadLetterTargetArn\":\"$DLQ_ARN\",\"maxReceiveCount\":\"5\"}" \
   --endpoint-url "$AWS_ENDPOINT_URL" \
   --region "$AWS_REGION"
+```
+
+Windows (PowerShell) — same idea; if `--attributes` JSON gets mangled, use Git Bash / WSL with the block above:
+
+```powershell
+$env:AWS_ENDPOINT_URL = "http://localhost:4566"
+$env:AWS_REGION = "ap-south-1"
+$env:AWS_ACCESS_KEY_ID = "test"
+$env:AWS_SECRET_ACCESS_KEY = "test"
+$QUEUE = "auctra-baanknet-properties"
+
+aws sqs create-queue --queue-name "$QUEUE-dlq" --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION
+
+$DLQ_URL = aws sqs get-queue-url --queue-name "$QUEUE-dlq" --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION --output text
+$DLQ_ARN = aws sqs get-queue-attributes --queue-url $DLQ_URL --attribute-names QueueArn --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION --query "Attributes.QueueArn" --output text
+
+# Do not use $input (reserved in PowerShell). Write UTF-8 without BOM.
+$json = @"
+{
+  "QueueName": "$QUEUE",
+  "Attributes": {
+    "VisibilityTimeout": "120",
+    "RedrivePolicy": "{\"deadLetterTargetArn\":\"$DLQ_ARN\",\"maxReceiveCount\":\"5\"}"
+  }
+}
+"@
+$path = Join-Path $env:TEMP "auctra-sqs-create.json"
+[System.IO.File]::WriteAllText($path, $json)
+aws sqs create-queue --cli-input-json "file://$($path -replace '\\','/')" --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION
 ```
 
 **5. Confirm the queues exist**
@@ -220,9 +243,7 @@ docker compose -f docker-compose.localstack.yml up -d
 docker compose -f docker-compose.localstack.yml ps
 ```
 
-Queues are created automatically via [`scripts/localstack/init-sqs.sh`](scripts/localstack/init-sqs.sh).
-
-**4. If queues are missing**, create them with the Path A queue commands above (or `create-queues.ps1` on Windows).
+**4. Create the SQS queues** with the same AWS CLI commands as Path A step 4 (once per LocalStack reset). Compose only starts LocalStack; it does not create queues.
 
 **5. Stop LocalStack later** (when finished)
 

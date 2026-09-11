@@ -6,5 +6,3 @@ services:
     environment:
       SERVICES: sqs
       AWS_DEFAULT_REGION: ap-south-1
-    volumes:
-      - ./scripts/localstack/init-sqs.sh:/etc/localstack/init/ready.d/init-sqs.sh

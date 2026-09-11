@@ -62,8 +62,8 @@ class SqsPropertyWorkQueue:
             except self._client.exceptions.QueueDoesNotExist as exc:
                 raise WorkQueueError(
                     f"SQS queue {self._queue_name!r} does not exist. "
-                    "LocalStack Desktop: create the queue in the app or run "
-                    "scripts/localstack/create-queues.ps1. "
+                    "LocalStack: create queues with AWS CLI against "
+                    "http://localhost:4566 (see README Step 3). "
                     "Production AWS: create the queue in your account or use IaC."
                 ) from exc
             except Exception as exc:
