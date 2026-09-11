@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from scrapers.sources.baank_net import BaankNetScraper, exit_codes as codes
-from scrapers.sources.baank_net.models import DiscoveryRunResult
 
 
 def resolve_exit_code(
@@ -29,12 +28,3 @@ def resolve_exit_code(
     if discovery.run_state in {"partial", "aborted"}:
         return codes.PARTIAL
     return codes.SUCCESS
-
-
-def discovery_summary_line(discovery: DiscoveryRunResult | None) -> str:
-    if discovery is None:
-        return "no discovery summary"
-    return (
-        f"state={discovery.run_state} isComplete={discovery.is_complete} "
-        f"stopReason={discovery.stop_reason}"
-    )

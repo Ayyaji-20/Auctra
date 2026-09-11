@@ -1,7 +1,4 @@
-"""BaankNet asset-kind classification (property / vehicle / machinery).
-
-Regex implementation today; swap via ``get_asset_kind_classifier()`` for AI later.
-"""
+"""Classify a BaankNet listing as property, vehicle, or machinery."""
 
 from __future__ import annotations
 
@@ -21,6 +18,7 @@ _WIRE_ASSET_CLASS: dict[AssetKind, AssetClassWire] = {
     "machinery": "MACHINERY",
 }
 
+# Type IDs 1-4 are real estate; 5 ("Other") is checked against keywords.
 REAL_ESTATE_TYPE_IDS: frozenset[int] = frozenset({1, 2, 3, 4})
 OTHER_PROPERTY_TYPE_ID: int = 5
 
@@ -34,89 +32,31 @@ _LABEL_TO_TYPE_ID: dict[str, int] = {
     "others": OTHER_PROPERTY_TYPE_ID,
 }
 
-_MACHINERY_PHRASES: tuple[str, ...] = (
-    "plant and machinery",
-    "plant & machinery",
-    "palnt and machinery",
-    "p&m",
+# Keywords that mark a listing as machinery or vehicle.
+_MACHINERY_PHRASES = ("plant and machinery", "plant & machinery", "palnt and machinery", "p&m")
+_MACHINERY_WORDS = ("machinery", "equipment")
+_VEHICLE_WORDS = (
+    "vehicle", "vehicles", "car", "cars", "bike", "bikes", "scooter", "scooters",
+    "motorcycle", "motorcycles", "truck", "trucks", "bus", "buses", "tractor", "tractors",
+)
+_VEHICLE_BRANDS = (
+    "maruti", "hyundai", "tata", "mahindra", "honda", "toyota", "ford", "chevrolet",
+    "nissan", "renault", "kia", "skoda", "volkswagen", "bmw", "mercedes", "audi",
+    "swift", "wagon", "creta", "safari", "jimny", "i20", "alto", "baleno", "dzire",
+    "innova", "fortuner",
 )
 
-_MACHINERY_WORDS: tuple[str, ...] = (
-    "machinery",
-    "equipment",
-)
+# Listing fields scanned for keywords.
+_TEXT_KEYS = ("propertyHeading", "propertyTitle", "specificPropSubType", "propertySubType", "propertyType")
 
-_VEHICLE_WORDS: tuple[str, ...] = (
-    "vehicle",
-    "vehicles",
-    "car",
-    "cars",
-    "bike",
-    "bikes",
-    "scooter",
-    "scooters",
-    "motorcycle",
-    "motorcycles",
-    "truck",
-    "trucks",
-    "bus",
-    "buses",
-    "tractor",
-    "tractors",
-)
 
-_VEHICLE_BRANDS: tuple[str, ...] = (
-    "maruti",
-    "hyundai",
-    "tata",
-    "mahindra",
-    "honda",
-    "toyota",
-    "ford",
-    "chevrolet",
-    "nissan",
-    "renault",
-    "kia",
-    "skoda",
-    "volkswagen",
-    "bmw",
-    "mercedes",
-    "audi",
-    "swift",
-    "wagon",
-    "creta",
-    "safari",
-    "jimny",
-    "i20",
-    "alto",
-    "baleno",
-    "dzire",
-    "innova",
-    "fortuner",
-)
+def _compile(*, phrases: tuple[str, ...] = (), words: tuple[str, ...] = ()) -> re.Pattern[str]:
+    parts = [re.escape(p) for p in phrases] + [rf"\b{re.escape(w)}\b" for w in words]
+    return re.compile("|".join(parts), re.IGNORECASE)
 
-_TEXT_KEYS: tuple[str, ...] = (
-    "propertyHeading",
-    "propertyTitle",
-    "specificPropSubType",
-    "propertySubType",
-    "propertyType",
-)
 
-_MACHINERY_PATTERN = re.compile(
-    "|".join(
-        [re.escape(phrase) for phrase in _MACHINERY_PHRASES]
-        + [rf"\b{re.escape(word)}\b" for word in _MACHINERY_WORDS]
-    ),
-    re.IGNORECASE,
-)
-
-_VEHICLE_PATTERN = re.compile(
-    "|".join(
-        [rf"\b{re.escape(word)}\b" for word in _VEHICLE_WORDS + _VEHICLE_BRANDS]
-    ),
-    re.IGNORECASE,
-)
+_MACHINERY_PATTERN = _compile(phrases=_MACHINERY_PHRASES, words=_MACHINERY_WORDS)
+_VEHICLE_PATTERN = _compile(words=_VEHICLE_WORDS + _VEHICLE_BRANDS)
 
 
 @dataclass(frozen=True)
@@ -132,31 +72,14 @@ class AssetKindClassifier(Protocol):
 
 
 class RegexAssetKindClassifier:
-    """Keyword classifier for BaankNet type 5 / unknown listings."""
+    """Real-estate types stay property; type 5 / unknown are scanned for movable assets."""
 
     def classify(self, *sources: dict[str, JsonValue] | None) -> AssetKindDecision:
         type_id = resolve_property_type_id(*sources)
         if type_id in REAL_ESTATE_TYPE_IDS:
             return AssetKindDecision(kind="property", property_type_id=type_id)
-
-        haystack = _text_corpus(*sources)
-        machinery = _MACHINERY_PATTERN.search(haystack)
-        if machinery is not None:
-            return AssetKindDecision(
-                kind="machinery",
-                property_type_id=type_id,
-                reason=f"keyword:{machinery.group(0).casefold()}",
-            )
-
-        vehicle = _VEHICLE_PATTERN.search(haystack)
-        if vehicle is not None:
-            return AssetKindDecision(
-                kind="vehicle",
-                property_type_id=type_id,
-                reason=f"keyword:{vehicle.group(0).casefold()}",
-            )
-
-        return AssetKindDecision(kind="property", property_type_id=type_id)
+        kind, reason = classify_asset_text(_text_corpus(*sources))
+        return AssetKindDecision(kind=kind, property_type_id=type_id, reason=reason)
 
 
 def get_asset_kind_classifier() -> AssetKindClassifier:
@@ -167,9 +90,18 @@ def wire_asset_class(kind: AssetKind) -> AssetClassWire:
     return _WIRE_ASSET_CLASS[kind]
 
 
-def resolve_property_type_id(
-    *sources: dict[str, JsonValue] | None,
-) -> int | None:
+def classify_asset_text(text: str) -> tuple[AssetKind, str | None]:
+    """Match keywords in listing text. Machinery takes priority over vehicle."""
+    machinery = _MACHINERY_PATTERN.search(text)
+    if machinery is not None:
+        return "machinery", f"keyword:{machinery.group(0).casefold()}"
+    vehicle = _VEHICLE_PATTERN.search(text)
+    if vehicle is not None:
+        return "vehicle", f"keyword:{vehicle.group(0).casefold()}"
+    return "property", None
+
+
+def resolve_property_type_id(*sources: dict[str, JsonValue] | None) -> int | None:
     for source in sources:
         if not source:
             continue
@@ -193,9 +125,7 @@ def _type_id_from_record(source: dict[str, JsonValue]) -> int | None:
             label_from_value(nested, preferred_keys=("propertyType", "name"))
         )
 
-    return _type_id_from_label(
-        label_from_value(nested, preferred_keys=("propertyType",))
-    )
+    return _type_id_from_label(label_from_value(nested, preferred_keys=("propertyType",)))
 
 
 def _coerce_type_id(value: JsonValue) -> int | None:
@@ -205,10 +135,8 @@ def _coerce_type_id(value: JsonValue) -> int | None:
         return value if value > 0 else None
     if isinstance(value, float) and value == int(value) and value > 0:
         return int(value)
-    if isinstance(value, str):
-        cleaned = value.strip()
-        if cleaned.isdigit():
-            return int(cleaned)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
     return None
 
 

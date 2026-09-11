@@ -82,16 +82,6 @@ def load_runtime_policy(
         raise PreflightError(f"Cannot fetch runtime config: {exc}") from exc
 
 
-def evaluate_http_run_start(
-    settings: Settings,
-    *,
-    now: datetime,
-    loader: RuntimePolicyLoader | None = None,
-) -> RunStartDecision:
-    runtime = load_runtime_policy(settings, loader=loader)
-    return evaluate_run_start(runtime, now=now)
-
-
 def _build_page_policy_check(
     settings: Settings,
     config_client: RuntimeConfigClient | None,
