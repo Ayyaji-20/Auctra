@@ -56,6 +56,22 @@ def test_map_property_photos_extracts_file_urls():
     assert photos[0].source_document_id == "635804"
 
 
+def test_map_property_documents_prefers_revised_file_name_for_dedup():
+    raw = [
+        {
+            "documentType": "NOTICE",
+            "url": "https://cdn.example.com/files/265447.pdf",
+            "actualFileName": "sale notice long human label.pdf",
+            "revisedFileName": "265447.pdf",
+            "documentId": "230549:notice",
+        }
+    ]
+
+    documents = map_property_documents(raw, property_detail_id="230549")
+
+    assert documents[0].original_filename == "265447.pdf"
+
+
 def test_map_property_photos_maps_main_image_to_is_primary():
     raw = [
         {

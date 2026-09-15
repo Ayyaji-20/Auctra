@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from models.auction import AuctionSubmission, DocumentRef, StoredAssetRef
 from ingestion.v1.constants import INGESTION_ASSET_LIMITS
 from scrapers.base.exceptions import ScrapeError
-from services.auctra_api import IngestionService
+from services.auctra_api import AssetUploadUrlResult, IngestionService
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME, DEFAULT_PHOTO_MIME, SOURCE_SNAPSHOT_MIME
 from utils.binary_http import download_bytes, put_bytes
 from utils.checksum import sha256_hex
@@ -25,6 +25,25 @@ _BYTE_LIMIT_BY_KIND: dict[AssetKind, int] = {
 _SKIP_VIDEO_SUFFIXES = frozenset(
     {".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v", ".mpeg", ".mpg"}
 )
+
+
+def _stored_asset_ref(
+    *,
+    storage_bucket: str,
+    storage_key: str,
+    checksum_sha256: str,
+    byte_size: int,
+    mime_type: str,
+    original_filename: str,
+) -> StoredAssetRef:
+    return StoredAssetRef(
+        storage_bucket=storage_bucket,
+        storage_key=storage_key,
+        checksum_sha256=checksum_sha256,
+        byte_size=byte_size,
+        mime_type=mime_type,
+        original_filename=original_filename,
+    )
 
 
 def _is_skipped_video_asset(document: DocumentRef) -> bool:
@@ -218,6 +237,54 @@ class RecordAssetUploader:
             mint_request,
             idempotency_key=mint_idempotency_key,
         )
+        if not mint.upload_required:
+            self._logger.info(
+                "Asset reused recordKey=%s assetId=%s bucket=%s key=%s "
+                "status=%s bytes=%d checksum=%s",
+                record_key,
+                mint.asset_id,
+                mint.storage_bucket,
+                mint.storage_key,
+                mint.status,
+                byte_size,
+                checksum,
+            )
+            return _stored_asset_ref(
+                storage_bucket=mint.storage_bucket,
+                storage_key=mint.storage_key,
+                checksum_sha256=checksum,
+                byte_size=byte_size,
+                mime_type=mime_type,
+                original_filename=original_filename,
+            )
+
+        return self._put_and_complete_asset(
+            mint,
+            body,
+            record_key=record_key,
+            original_filename=original_filename,
+            mime_type=mime_type,
+            checksum=checksum,
+            byte_size=byte_size,
+        )
+
+    def _put_and_complete_asset(
+        self,
+        mint: AssetUploadUrlResult,
+        body: bytes,
+        *,
+        record_key: str,
+        original_filename: str,
+        mime_type: str,
+        checksum: str,
+        byte_size: int,
+    ) -> StoredAssetRef:
+        if mint.upload_url is None or mint.upload_headers is None:
+            raise ScrapeError(
+                f"Asset {original_filename!r} requires upload but mint response "
+                "is missing uploadUrl or uploadHeaders"
+            )
+
         self._logger.info(
             "Asset minted recordKey=%s assetId=%s bucket=%s key=%s expiresAt=%s",
             record_key,
@@ -255,7 +322,7 @@ class RecordAssetUploader:
             completed.storage_bucket,
             completed.storage_key,
         )
-        return StoredAssetRef(
+        return _stored_asset_ref(
             storage_bucket=completed.storage_bucket,
             storage_key=completed.storage_key,
             checksum_sha256=completed.checksum_sha256,

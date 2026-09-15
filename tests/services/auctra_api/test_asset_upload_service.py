@@ -24,10 +24,12 @@ def test_mint_asset_upload_url_validates_and_parses(api_config):
             "assetId": "00000000-0000-4000-8000-000000000002",
             "storageBucket": "auctra-ingestion",
             "storageKey": "ingestion/baanknet/run/notice.pdf",
+            "uploadRequired": True,
             "uploadUrl": "https://s3.example.com/upload",
             "uploadMethod": "PUT",
             "uploadHeaders": {"Content-Type": "application/pdf"},
             "expiresAt": "2026-08-15T08:45:00Z",
+            "status": "PENDING",
         }
     )
 
@@ -41,7 +43,51 @@ def test_mint_asset_upload_url_validates_and_parses(api_config):
         )
 
     assert result.asset_id.endswith("0002")
+    assert result.upload_required is True
+    assert result.status == "PENDING"
+    assert result.upload_headers is not None
     assert result.upload_headers["Content-Type"] == "application/pdf"
+
+
+def test_mint_asset_upload_url_parses_reuse_response(api_config):
+    service = IngestionService.from_config(api_config)
+    request = {
+        "assetKind": "DOCUMENT",
+        "crawlRunId": "00000000-0000-4000-8000-000000000001",
+        "recordKey": "BAANKNET:230549",
+        "originalFilename": "notice.pdf",
+        "mimeType": "application/pdf",
+        "byteSize": 128,
+        "checksumSha256": "a" * 64,
+    }
+    response_body = success_envelope(
+        {
+            "assetId": "00000000-0000-4000-8000-000000000002",
+            "storageBucket": "auctra-ingestion",
+            "storageKey": "ingestion/baanknet/BAANKNET__230549/documents/notice.pdf",
+            "uploadRequired": False,
+            "uploadUrl": None,
+            "uploadMethod": None,
+            "uploadHeaders": None,
+            "expiresAt": None,
+            "status": "COMPLETED",
+        }
+    )
+
+    with patch(
+        "utils.http_client.urlopen",
+        return_value=json_response(200, response_body),
+    ):
+        result = service.mint_asset_upload_url(
+            request,
+            idempotency_key="00000000-0000-4000-8000-000000000003",
+        )
+
+    assert result.upload_required is False
+    assert result.status == "COMPLETED"
+    assert result.upload_url is None
+    assert result.upload_headers is None
+    assert result.created is False
 
 
 def test_complete_asset_upload_validates_and_parses(api_config):

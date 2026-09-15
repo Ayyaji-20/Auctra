@@ -126,28 +126,43 @@ class AssetUploadUrlResult:
     asset_id: str
     storage_bucket: str
     storage_key: str
-    upload_url: str
-    upload_method: str
-    upload_headers: dict[str, str]
-    expires_at: str
+    upload_required: bool
+    status: str
+    upload_url: str | None
+    upload_method: str | None
+    upload_headers: dict[str, str] | None
+    expires_at: str | None
     created: bool
 
     @classmethod
     def from_response(cls, response: ApiResponse) -> AssetUploadUrlResult:
         data = response.data
         context = "asset uploadUrl response"
-        headers_raw = _require_dict(data, "uploadHeaders", context=context)
-        content_type = headers_raw.get("Content-Type")
-        if not isinstance(content_type, str) or not content_type:
-            raise ApiResponseError(f"{context} is missing uploadHeaders.Content-Type")
+        upload_required = _require_bool(data, "uploadRequired", context=context)
+        status = _require_str(data, "status", context=context)
+        upload_url = _nullable_str(data, "uploadUrl", context=context)
+        upload_method = _nullable_str(data, "uploadMethod", context=context)
+        expires_at = _nullable_str(data, "expiresAt", context=context)
+        upload_headers = _parse_upload_headers(data.get("uploadHeaders"), context=context)
+
+        if upload_required:
+            if not upload_url:
+                raise ApiResponseError(f"{context} is missing uploadUrl")
+            if upload_method != "PUT":
+                raise ApiResponseError(f"{context} has invalid uploadMethod")
+            if upload_headers is None:
+                raise ApiResponseError(f"{context} is missing uploadHeaders.Content-Type")
+
         return cls(
             asset_id=_require_str(data, "assetId", context=context),
             storage_bucket=_require_str(data, "storageBucket", context=context),
             storage_key=_require_str(data, "storageKey", context=context),
-            upload_url=_require_str(data, "uploadUrl", context=context),
-            upload_method=_require_str(data, "uploadMethod", context=context),
-            upload_headers={"Content-Type": content_type},
-            expires_at=_require_str(data, "expiresAt", context=context),
+            upload_required=upload_required,
+            status=status,
+            upload_url=upload_url,
+            upload_method=upload_method,
+            upload_headers=upload_headers,
+            expires_at=expires_at,
             created=response.created,
         )
 
@@ -229,3 +244,34 @@ def _require_int(data: JsonObject, key: str, *, context: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ApiResponseError(f"{context} is missing a numeric {key!r}")
     return int(value)
+
+
+def _require_bool(data: JsonObject, key: str, *, context: str) -> bool:
+    value = data.get(key)
+    if not isinstance(value, bool):
+        raise ApiResponseError(f"{context} is missing boolean {key!r}")
+    return value
+
+
+def _nullable_str(data: JsonObject, key: str, *, context: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ApiResponseError(f"{context} has invalid {key!r}")
+    return value
+
+
+def _parse_upload_headers(
+    headers_raw: object,
+    *,
+    context: str,
+) -> dict[str, str] | None:
+    if headers_raw is None:
+        return None
+    if not isinstance(headers_raw, dict):
+        raise ApiResponseError(f"{context} has invalid uploadHeaders")
+    content_type = headers_raw.get("Content-Type")
+    if not isinstance(content_type, str) or not content_type:
+        return None
+    return {"Content-Type": content_type}

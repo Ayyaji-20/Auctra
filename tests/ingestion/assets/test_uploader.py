@@ -9,8 +9,11 @@ import pytest
 from ingestion.assets import RecordAssetUploader
 from models.auction import Address, AuctionSubmission, DocumentRef, PropertySubmission
 from scrapers.base.exceptions import ScrapeError
-from services.auctra_api import AssetCompleteResult, AssetUploadUrlResult
+from services.auctra_api import AssetCompleteResult
+from tests.ingestion.assets.conftest import pending_mint_result, reused_mint_result
 from utils.checksum import sha256_hex
+
+CRAWL_RUN_ID = "00000000-0000-4000-8000-000000000099"
 
 
 @pytest.fixture
@@ -41,25 +44,17 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     snapshot_bytes = b'{"propertyDetailId":"295517","listing":{"id":1}}'
     service = MagicMock()
     service.mint_asset_upload_url.side_effect = [
-        AssetUploadUrlResult(
+        pending_mint_result(
             asset_id="00000000-0000-4000-8000-000000000001",
             storage_bucket="auctra-ingestion",
             storage_key="ingestion/baanknet/run/documents/notice.pdf",
-            upload_url="https://s3.example.com/upload",
-            upload_method="PUT",
-            upload_headers={"Content-Type": "application/pdf"},
-            expires_at="2026-08-15T08:45:00Z",
-            created=True,
+            content_type="application/pdf",
         ),
-        AssetUploadUrlResult(
+        pending_mint_result(
             asset_id="00000000-0000-4000-8000-000000000002",
             storage_bucket="auctra-ingestion",
             storage_key="ingestion/baanknet/run/snapshots/source-snapshot.json",
-            upload_url="https://s3.example.com/upload",
-            upload_method="PUT",
-            upload_headers={"Content-Type": "application/json"},
-            expires_at="2026-08-15T08:45:00Z",
-            created=True,
+            content_type="application/json",
         ),
     ]
     service.complete_asset_upload.side_effect = [
@@ -82,10 +77,7 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
             completed_at="2026-08-15T08:31:01Z",
         ),
     ]
-    uploader = RecordAssetUploader(
-        service,
-        "00000000-0000-4000-8000-000000000099",
-    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
 
     with patch(
         "ingestion.assets.uploader.download_bytes",
@@ -103,31 +95,27 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     assert service.mint_asset_upload_url.call_count == 2
     assert service.complete_asset_upload.call_count == 2
 
-    crawl_run_id = "00000000-0000-4000-8000-000000000099"
     record_key = "BAANKNET:295517"
     mint_calls = service.mint_asset_upload_url.call_args_list
     assert mint_calls[0].kwargs["idempotency_key"] == (
-        f"{crawl_run_id}:{record_key}:DOCUMENT:notice.pdf"
+        f"{CRAWL_RUN_ID}:{record_key}:DOCUMENT:notice.pdf"
     )
     assert mint_calls[1].kwargs["idempotency_key"] == (
-        f"{crawl_run_id}:{record_key}:SOURCE_SNAPSHOT:source-snapshot.json"
+        f"{CRAWL_RUN_ID}:{record_key}:SOURCE_SNAPSHOT:source-snapshot.json"
     )
 
     complete_calls = service.complete_asset_upload.call_args_list
     assert complete_calls[0].kwargs["idempotency_key"] == (
-        f"{crawl_run_id}:complete:00000000-0000-4000-8000-000000000001"
+        f"{CRAWL_RUN_ID}:complete:00000000-0000-4000-8000-000000000001"
     )
     assert complete_calls[1].kwargs["idempotency_key"] == (
-        f"{crawl_run_id}:complete:00000000-0000-4000-8000-000000000002"
+        f"{CRAWL_RUN_ID}:complete:00000000-0000-4000-8000-000000000002"
     )
 
 
 def test_upload_record_assets_rejects_oversized_document(auction_with_document):
     service = MagicMock()
-    uploader = RecordAssetUploader(
-        service,
-        "00000000-0000-4000-8000-000000000099",
-    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
     huge = b"x" * (26_214_400 + 1)
 
     with patch("ingestion.assets.uploader.download_bytes", return_value=huge):
@@ -141,15 +129,11 @@ def test_upload_record_assets_rejects_oversized_document(auction_with_document):
 def test_upload_record_assets_skips_mp4_but_keeps_other_files():
     jpg_bytes = b"jpeg-bytes"
     service = MagicMock()
-    service.mint_asset_upload_url.return_value = AssetUploadUrlResult(
+    service.mint_asset_upload_url.return_value = pending_mint_result(
         asset_id="00000000-0000-4000-8000-000000000011",
         storage_bucket="auctra-ingestion",
         storage_key="ingestion/baanknet/run/photos/648523.jpg",
-        upload_url="https://s3.example.com/upload",
-        upload_method="PUT",
-        upload_headers={"Content-Type": "image/jpeg"},
-        expires_at="2026-08-15T08:45:00Z",
-        created=True,
+        content_type="image/jpeg",
     )
     service.complete_asset_upload.return_value = AssetCompleteResult(
         asset_id="00000000-0000-4000-8000-000000000011",
@@ -184,10 +168,7 @@ def test_upload_record_assets_skips_mp4_but_keeps_other_files():
             mime_type="image/jpeg",
         ),
     ]
-    uploader = RecordAssetUploader(
-        service,
-        "00000000-0000-4000-8000-000000000099",
-    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
 
     with patch(
         "ingestion.assets.uploader.download_bytes",
@@ -203,3 +184,36 @@ def test_upload_record_assets_skips_mp4_but_keeps_other_files():
     assert result.documents[0].storage is not None
     download.assert_called_once()
     assert service.mint_asset_upload_url.call_count == 1
+
+
+def test_upload_record_assets_reuses_completed_asset_without_put_or_complete(
+    auction_with_document,
+):
+    pdf_bytes = b"pdf!!"
+    checksum = sha256_hex(pdf_bytes)
+    service = MagicMock()
+    service.mint_asset_upload_url.return_value = reused_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000001",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/BAANKNET__230549/documents/notice.pdf",
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch(
+        "ingestion.assets.uploader.download_bytes",
+        return_value=pdf_bytes,
+    ), patch("ingestion.assets.uploader.put_bytes", return_value=200) as put:
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:230549",
+        )
+
+    storage = result.documents[0].storage
+    assert storage is not None
+    assert storage.storage_key == (
+        "ingestion/baanknet/BAANKNET__230549/documents/notice.pdf"
+    )
+    assert storage.checksum_sha256 == checksum
+    assert storage.byte_size == len(pdf_bytes)
+    put.assert_not_called()
+    service.complete_asset_upload.assert_not_called()

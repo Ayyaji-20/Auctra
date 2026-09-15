@@ -127,10 +127,12 @@ def _asset_upload_url_envelope() -> bytes:
             "assetId": "00000000-0000-4000-8000-000000000011",
             "storageBucket": "auctra-ingestion",
             "storageKey": "ingestion/baanknet/test/asset.bin",
+            "uploadRequired": True,
             "uploadUrl": "http://localhost:9000/auctra-ingestion/test/asset.bin",
             "uploadMethod": "PUT",
             "uploadHeaders": {"Content-Type": "application/octet-stream"},
             "expiresAt": "2026-08-15T08:45:00Z",
+            "status": "PENDING",
         }
     )
 

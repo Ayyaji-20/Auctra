@@ -73,10 +73,10 @@ def map_property_documents(
             or f"{property_detail_id}:doc:{index + 1}"
         )
         original_filename = (
-            non_empty_str(item.get("actualFileName"))
+            non_empty_str(item.get("revisedFileName"))
             or non_empty_str(item.get("fileName"))
             or non_empty_str(item.get("originalFilename"))
-            or non_empty_str(item.get("revisedFileName"))
+            or non_empty_str(item.get("actualFileName"))
             or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
         )
         mime_type = non_empty_str(item.get("mimeType")) or infer_document_mime(
