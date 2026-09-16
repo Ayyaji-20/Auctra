@@ -11,6 +11,7 @@ INGESTION_ASSET_LIMITS = {
     "documentMaxBytes": 26_214_400,
     "photoMaxBytes": 10_485_760,
     "sourceSnapshotMaxBytes": 2_097_152,
+    "lookupMaxFiles": 100,
 }
 
 PINNED_MANIFEST_CHECKSUM = (

@@ -10,10 +10,21 @@ from ingestion.assets import RecordAssetUploader
 from models.auction import Address, AuctionSubmission, DocumentRef, PropertySubmission
 from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetCompleteResult
+from services.auctra_api.models import AssetLookupFileResult, AssetLookupResult
 from tests.ingestion.assets.conftest import pending_mint_result, reused_mint_result
+from utils.binary_http import HeadEtagResult
 from utils.checksum import sha256_hex
 
 CRAWL_RUN_ID = "00000000-0000-4000-8000-000000000099"
+
+
+@pytest.fixture(autouse=True)
+def default_head_without_etag():
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(skipped=False, etag=None, status_code=200),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -217,3 +228,126 @@ def test_upload_record_assets_reuses_completed_asset_without_put_or_complete(
     assert storage.byte_size == len(pdf_bytes)
     put.assert_not_called()
     service.complete_asset_upload.assert_not_called()
+    service.lookup_assets.assert_not_called()
+
+
+def test_upload_record_assets_reuses_lookup_without_download(auction_with_document):
+    service = MagicMock()
+    service.lookup_assets.return_value = AssetLookupResult(
+        record_key="BAANKNET:230549",
+        files=(
+            AssetLookupFileResult(
+                original_filename="notice.pdf",
+                asset_kind="DOCUMENT",
+                decision="REUSE",
+                storage_bucket="auctra-ingestion",
+                storage_key="ingestion/baanknet/BAANKNET__230549/documents/notice.pdf",
+                checksum_sha256="a" * 64,
+                byte_size=12,
+                mime_type="application/pdf",
+            ),
+        ),
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(
+            skipped=False,
+            etag="6f5c2762564465347a8e81fb941445d7",
+            status_code=200,
+        ),
+    ), patch("ingestion.assets.uploader.download_bytes") as download, patch(
+        "ingestion.assets.uploader.put_bytes"
+    ) as put:
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:230549",
+        )
+
+    storage = result.documents[0].storage
+    assert storage is not None
+    assert storage.storage_key.endswith("notice.pdf")
+    assert storage.checksum_sha256 == "a" * 64
+    download.assert_not_called()
+    put.assert_not_called()
+    service.mint_asset_upload_url.assert_not_called()
+    service.lookup_assets.assert_called_once()
+
+
+def test_upload_record_assets_downloads_when_lookup_needs_download(auction_with_document):
+    pdf_bytes = b"pdf!!"
+    service = MagicMock()
+    service.lookup_assets.return_value = AssetLookupResult(
+        record_key="BAANKNET:295517",
+        files=(
+            AssetLookupFileResult(
+                original_filename="notice.pdf",
+                asset_kind="DOCUMENT",
+                decision="NEED_DOWNLOAD",
+                storage_bucket=None,
+                storage_key=None,
+                checksum_sha256=None,
+                byte_size=None,
+                mime_type=None,
+            ),
+        ),
+    )
+    service.mint_asset_upload_url.return_value = pending_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000021",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/BAANKNET__295517/documents/notice.pdf",
+        content_type="application/pdf",
+    )
+    service.complete_asset_upload.return_value = AssetCompleteResult(
+        asset_id="00000000-0000-4000-8000-000000000021",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/BAANKNET__295517/documents/notice.pdf",
+        status="COMPLETED",
+        byte_size=len(pdf_bytes),
+        checksum_sha256=sha256_hex(pdf_bytes),
+        completed_at="2026-08-15T08:31:00Z",
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(
+            skipped=False,
+            etag="6f5c2762564465347a8e81fb941445d7",
+            status_code=200,
+        ),
+    ), patch(
+        "ingestion.assets.uploader.download_bytes",
+        return_value=pdf_bytes,
+    ) as download, patch("ingestion.assets.uploader.put_bytes", return_value=200):
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:295517",
+        )
+
+    assert result.documents[0].storage is not None
+    download.assert_called_once()
+    service.lookup_assets.assert_called_once()
+    mint_body = service.mint_asset_upload_url.call_args.args[0]
+    assert mint_body["etag"] == "6f5c2762564465347a8e81fb941445d7"
+    service.complete_asset_upload.assert_called_once()
+
+
+def test_upload_record_assets_skips_file_when_head_is_forbidden(auction_with_document):
+    service = MagicMock()
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(skipped=True, etag=None, status_code=403),
+    ), patch("ingestion.assets.uploader.download_bytes") as download:
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:295517",
+        )
+
+    assert result.documents == []
+    download.assert_not_called()
+    service.lookup_assets.assert_not_called()
+    service.mint_asset_upload_url.assert_not_called()

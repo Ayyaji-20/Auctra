@@ -193,6 +193,63 @@ class AssetCompleteResult:
 
 
 @dataclass(frozen=True)
+class AssetLookupFileResult:
+    original_filename: str
+    asset_kind: str
+    decision: str
+    storage_bucket: str | None
+    storage_key: str | None
+    checksum_sha256: str | None
+    byte_size: int | None
+    mime_type: str | None
+
+    @property
+    def reused(self) -> bool:
+        return self.decision == "REUSE"
+
+
+@dataclass(frozen=True)
+class AssetLookupResult:
+    record_key: str
+    files: tuple[AssetLookupFileResult, ...]
+
+    @classmethod
+    def from_response(cls, response: ApiResponse) -> AssetLookupResult:
+        data = response.data
+        context = "asset lookup response"
+        raw_files = data.get("files")
+        if not isinstance(raw_files, list):
+            raise ApiResponseError(f"{context} is missing the files array")
+        return cls(
+            record_key=_require_str(data, "recordKey", context=context),
+            files=tuple(
+                _parse_lookup_file(item, context=context)
+                for item in raw_files
+                if isinstance(item, dict)
+            ),
+        )
+
+
+def _parse_lookup_file(item: JsonObject, *, context: str) -> AssetLookupFileResult:
+    byte_size_raw = item.get("byteSize")
+    byte_size = (
+        int(byte_size_raw)
+        if isinstance(byte_size_raw, (int, float)) and not isinstance(byte_size_raw, bool)
+        else None
+    )
+    return AssetLookupFileResult(
+        original_filename=_require_str(item, "originalFilename", context=context),
+        asset_kind=_require_str(item, "assetKind", context=context),
+        decision=_require_str(item, "decision", context=context),
+        storage_bucket=_nullable_str(item, "storageBucket", context=context),
+        storage_key=_nullable_str(item, "storageKey", context=context),
+        checksum_sha256=_nullable_str(item, "checksumSha256", context=context),
+        byte_size=byte_size,
+        mime_type=_nullable_str(item, "mimeType", context=context),
+    )
+
+
+@dataclass(frozen=True)
 class CrawlRunStatus:
     """Server view of a crawl run (status, complete, and fail responses)."""
 

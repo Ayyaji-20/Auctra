@@ -1,30 +1,43 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
 from urllib.parse import urlparse
 
-from models.auction import AuctionSubmission, DocumentRef, StoredAssetRef
 from ingestion.v1.constants import INGESTION_ASSET_LIMITS
+from models.auction import AuctionSubmission, DocumentRef, StoredAssetRef
 from scrapers.base.exceptions import ScrapeError
-from services.auctra_api import AssetUploadUrlResult, IngestionService
+from services.auctra_api import AssetLookupResult, AssetUploadUrlResult, IngestionService
+from services.auctra_api.models import AssetLookupFileResult
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME, DEFAULT_PHOTO_MIME, SOURCE_SNAPSHOT_MIME
-from utils.binary_http import download_bytes, put_bytes
+from utils.binary_http import HeadEtagResult, download_bytes, head_etag, put_bytes
 from utils.checksum import sha256_hex
 from utils.logger import redact_url
 
 AssetKind = Literal["DOCUMENT", "PHOTO", "SOURCE_SNAPSHOT"]
+LookupKind = Literal["DOCUMENT", "PHOTO"]
 
 _BYTE_LIMIT_BY_KIND: dict[AssetKind, int] = {
     "DOCUMENT": INGESTION_ASSET_LIMITS["documentMaxBytes"],
     "PHOTO": INGESTION_ASSET_LIMITS["photoMaxBytes"],
     "SOURCE_SNAPSHOT": INGESTION_ASSET_LIMITS["sourceSnapshotMaxBytes"],
 }
+_LOOKUP_MAX_FILES = INGESTION_ASSET_LIMITS["lookupMaxFiles"]
 
 _SKIP_VIDEO_SUFFIXES = frozenset(
     {".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v", ".mpeg", ".mpg"}
 )
+
+
+@dataclass(frozen=True)
+class _PreparedDocument:
+    document: DocumentRef
+    asset_kind: LookupKind
+    filename: str
+    mime_type: str
+    etag: str | None
 
 
 def _stored_asset_ref(
@@ -60,6 +73,28 @@ def _is_skipped_video_asset(document: DocumentRef) -> bool:
     return False
 
 
+def _lookup_identity(filename: str, asset_kind: str) -> tuple[str, str]:
+    return (asset_kind, filename)
+
+
+def _reuse_map(
+    lookup: AssetLookupResult,
+) -> dict[tuple[str, str], AssetLookupFileResult]:
+    reused: dict[tuple[str, str], AssetLookupFileResult] = {}
+    for item in lookup.files:
+        if item.reused:
+            reused[_lookup_identity(item.original_filename, item.asset_kind)] = item
+    return reused
+
+
+def _file_chunks(
+    files: list[dict[str, str]],
+    *,
+    chunk_size: int,
+) -> list[list[dict[str, str]]]:
+    return [files[offset : offset + chunk_size] for offset in range(0, len(files), chunk_size)]
+
+
 class RecordAssetUploader:
     """Mint, PUT, and complete ingestion assets for one wire record."""
 
@@ -70,12 +105,14 @@ class RecordAssetUploader:
         *,
         download_timeout: float = 60.0,
         upload_timeout: float = 120.0,
+        source_headers: dict[str, str] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self._service = service
         self._crawl_run_id = crawl_run_id
         self._download_timeout = download_timeout
         self._upload_timeout = upload_timeout
+        self._source_headers = source_headers
         self._logger = logger or logging.getLogger("ingestion.assets")
 
     def upload_record_assets(
@@ -101,8 +138,48 @@ class RecordAssetUploader:
             snapshot_body is not None,
         )
 
-        uploaded_documents: list[DocumentRef] = []
-        for document in auction.documents:
+        prepared = self._prepare_documents(auction.documents, record_key=record_key)
+        reused = self._lookup_reused_assets(prepared, record_key=record_key)
+        uploaded_documents = [
+            self._finish_prepared_document(
+                item,
+                record_key=record_key,
+                lookup_hit=reused.get(_lookup_identity(item.filename, item.asset_kind)),
+            )
+            for item in prepared
+        ]
+        auction.documents = uploaded_documents
+
+        if snapshot_body is not None:
+            auction.source_snapshot = self._upload_source_snapshot(
+                snapshot_body,
+                record_key=record_key,
+            )
+
+        lookup_reused = sum(
+            1
+            for item in prepared
+            if _lookup_identity(item.filename, item.asset_kind) in reused
+        )
+        self._logger.info(
+            "Ingestion assets complete recordKey=%s files=%d "
+            "lookupReused=%d downloaded=%d snapshot=%s",
+            record_key,
+            len(uploaded_documents),
+            lookup_reused,
+            len(uploaded_documents) - lookup_reused,
+            snapshot_body is not None,
+        )
+        return auction
+
+    def _prepare_documents(
+        self,
+        documents: list[DocumentRef],
+        *,
+        record_key: str,
+    ) -> list[_PreparedDocument]:
+        prepared: list[_PreparedDocument] = []
+        for document in documents:
             if _is_skipped_video_asset(document):
                 filename = (
                     document.original_filename
@@ -116,66 +193,171 @@ class RecordAssetUploader:
                     filename,
                 )
                 continue
-            kind: AssetKind = (
+
+            asset_kind: LookupKind = (
                 "PHOTO" if document.document_type.upper() == "PHOTO" else "DOCUMENT"
             )
-            uploaded_documents.append(
-                self._upload_document(document, record_key=record_key, asset_kind=kind)
+            filename = document.original_filename or document.source_url.rsplit("/", 1)[-1]
+            mime_type = document.mime_type or (
+                DEFAULT_PHOTO_MIME if asset_kind == "PHOTO" else DEFAULT_DOCUMENT_MIME
             )
-        auction.documents = uploaded_documents
-
-        if snapshot_body is not None:
-            auction.source_snapshot = self._upload_source_snapshot(
-                snapshot_body,
-                record_key=record_key,
+            head = self._head_document(document.source_url, filename=filename)
+            if head.skipped:
+                self._logger.warning(
+                    "Skipping unavailable CDN asset recordKey=%s file=%s "
+                    "status=%s (property continues without this file)",
+                    record_key,
+                    filename,
+                    head.status_code,
+                )
+                continue
+            prepared.append(
+                _PreparedDocument(
+                    document=document,
+                    asset_kind=asset_kind,
+                    filename=filename,
+                    mime_type=mime_type,
+                    etag=head.etag,
+                )
             )
+        return prepared
 
-        total_assets = len(uploaded_documents) + (1 if snapshot_body is not None else 0)
-        uploaded_doc_count = sum(
-            1 for d in uploaded_documents if d.document_type.upper() != "PHOTO"
-        )
-        uploaded_photo_count = sum(
-            1 for d in uploaded_documents if d.document_type.upper() == "PHOTO"
-        )
-        self._logger.info(
-            "Ingestion assets complete recordKey=%s uploaded=%d "
-            "(documents=%d photos=%d snapshot=%s)",
-            record_key,
-            total_assets,
-            uploaded_doc_count,
-            uploaded_photo_count,
-            snapshot_body is not None,
-        )
-        return auction
-
-    def _upload_document(
+    def _lookup_reused_assets(
         self,
-        document: DocumentRef,
+        prepared: list[_PreparedDocument],
         *,
         record_key: str,
-        asset_kind: AssetKind,
-    ) -> DocumentRef:
-        filename = document.original_filename or document.source_url.rsplit("/", 1)[-1]
-        mime_type = document.mime_type or (
-            DEFAULT_PHOTO_MIME if asset_kind == "PHOTO" else DEFAULT_DOCUMENT_MIME
+    ) -> dict[tuple[str, str], AssetLookupFileResult]:
+        files = [
+            {
+                "originalFilename": item.filename,
+                "assetKind": item.asset_kind,
+                "mimeType": item.mime_type,
+                "etag": item.etag,
+            }
+            for item in prepared
+            if item.etag
+        ]
+        if not files:
+            self._logger.info(
+                "Asset lookup skipped recordKey=%s reason=no-etag prepared=%d",
+                record_key,
+                len(prepared),
+            )
+            return {}
+
+        reused: dict[tuple[str, str], AssetLookupFileResult] = {}
+        for offset, chunk in enumerate(_file_chunks(files, chunk_size=_LOOKUP_MAX_FILES)):
+            lookup = self._service.lookup_assets(
+                {
+                    "crawlRunId": self._crawl_run_id,
+                    "recordKey": record_key,
+                    "files": chunk,
+                },
+                idempotency_key=f"{self._crawl_run_id}:lookup:{record_key}:{offset}",
+            )
+            reused.update(_reuse_map(lookup))
+        self._logger.info(
+            "Asset lookup recordKey=%s files=%d reused=%d",
+            record_key,
+            len(files),
+            len(reused),
         )
-        body = self._download_asset_bytes(document.source_url, label=filename)
-        storage = self._upload_bytes(
-            body,
-            asset_kind=asset_kind,
-            record_key=record_key,
-            original_filename=filename,
-            mime_type=mime_type,
-            source_url=document.source_url,
+        return reused
+
+    def _finish_prepared_document(
+        self,
+        item: _PreparedDocument,
+        *,
+        record_key: str,
+        lookup_hit: AssetLookupFileResult | None,
+    ) -> DocumentRef:
+        storage = (
+            self._storage_from_lookup(item, lookup_hit, record_key=record_key)
+            if lookup_hit is not None
+            else self._download_and_mint(item, record_key=record_key)
         )
         return DocumentRef(
-            document_type=document.document_type,
-            source_url=document.source_url,
-            source_document_id=document.source_document_id,
-            original_filename=filename,
-            mime_type=mime_type,
+            document_type=item.document.document_type,
+            source_url=item.document.source_url,
+            source_document_id=item.document.source_document_id,
+            original_filename=item.filename,
+            mime_type=item.mime_type,
             storage=storage,
         )
+
+    def _storage_from_lookup(
+        self,
+        item: _PreparedDocument,
+        lookup_hit: AssetLookupFileResult,
+        *,
+        record_key: str,
+    ) -> StoredAssetRef:
+        if (
+            lookup_hit.storage_bucket is None
+            or lookup_hit.storage_key is None
+            or lookup_hit.checksum_sha256 is None
+            or lookup_hit.byte_size is None
+            or lookup_hit.mime_type is None
+        ):
+            raise ScrapeError(
+                f"Asset {item.filename!r} lookup reused without storage metadata"
+            )
+        self._logger.info(
+            "Asset reused from lookup recordKey=%s file=%s bucket=%s key=%s "
+            "(skipped CDN GET and S3 PUT)",
+            record_key,
+            item.filename,
+            lookup_hit.storage_bucket,
+            lookup_hit.storage_key,
+        )
+        return _stored_asset_ref(
+            storage_bucket=lookup_hit.storage_bucket,
+            storage_key=lookup_hit.storage_key,
+            checksum_sha256=lookup_hit.checksum_sha256,
+            byte_size=lookup_hit.byte_size,
+            mime_type=lookup_hit.mime_type,
+            original_filename=item.filename,
+        )
+
+    def _download_and_mint(
+        self,
+        item: _PreparedDocument,
+        *,
+        record_key: str,
+    ) -> StoredAssetRef:
+        self._logger.info(
+            "Asset not reused; downloading recordKey=%s file=%s etag=%s",
+            record_key,
+            item.filename,
+            item.etag,
+        )
+        body = self._download_asset_bytes(item.document.source_url, label=item.filename)
+        return self._upload_bytes(
+            body,
+            asset_kind=item.asset_kind,
+            record_key=record_key,
+            original_filename=item.filename,
+            mime_type=item.mime_type,
+            source_url=item.document.source_url,
+            etag=item.etag,
+        )
+
+    def _head_document(self, url: str, *, filename: str) -> HeadEtagResult:
+        try:
+            return head_etag(
+                url,
+                headers=self._source_headers,
+                timeout=self._download_timeout,
+            )
+        except Exception as exc:
+            self._logger.warning(
+                "Asset HEAD failed file=%s url=%s error=%s; downloading",
+                filename,
+                redact_url(url),
+                exc,
+            )
+            return HeadEtagResult(skipped=False, etag=None)
 
     def _upload_source_snapshot(
         self,
@@ -200,6 +382,7 @@ class RecordAssetUploader:
         original_filename: str,
         mime_type: str,
         source_url: str | None = None,
+        etag: str | None = None,
     ) -> StoredAssetRef:
         byte_size = len(body)
         limit = _BYTE_LIMIT_BY_KIND[asset_kind]
@@ -221,6 +404,8 @@ class RecordAssetUploader:
         }
         if source_url is not None:
             mint_request["sourceUrl"] = source_url
+        if etag:
+            mint_request["etag"] = etag
 
         self._logger.info(
             "Asset mint request recordKey=%s kind=%s file=%s bytes=%d checksum=%s",
@@ -239,8 +424,8 @@ class RecordAssetUploader:
         )
         if not mint.upload_required:
             self._logger.info(
-                "Asset reused recordKey=%s assetId=%s bucket=%s key=%s "
-                "status=%s bytes=%d checksum=%s",
+                "Asset reused by checksum recordKey=%s assetId=%s bucket=%s "
+                "key=%s status=%s bytes=%d checksum=%s (skipped S3 PUT)",
                 record_key,
                 mint.asset_id,
                 mint.storage_bucket,
@@ -335,7 +520,11 @@ class RecordAssetUploader:
         safe_url = redact_url(url)
         self._logger.info("Asset download start file=%s url=%s", label, safe_url)
         try:
-            body = download_bytes(url, timeout=self._download_timeout)
+            body = download_bytes(
+                url,
+                headers=self._source_headers,
+                timeout=self._download_timeout,
+            )
         except Exception as exc:
             self._logger.error(
                 "Asset download failed file=%s url=%s error=%s",

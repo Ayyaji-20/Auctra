@@ -24,6 +24,14 @@ def listing_headers() -> dict[str, str]:
     }
 
 
+def cdn_binary_headers() -> dict[str, str]:
+    return {
+        "User-Agent": listing_headers()["User-Agent"],
+        "Accept": "*/*",
+        "Referer": LISTING_PAGE_URL,
+    }
+
+
 def detail_headers(property_detail_id: str) -> dict[str, str]:
     return {
         "Accept": "application/json",

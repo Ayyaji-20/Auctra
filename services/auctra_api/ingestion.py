@@ -6,6 +6,8 @@ from collections.abc import Callable
 from ingestion.v1.validation import (
     validate_asset_complete_request,
     validate_asset_complete_response,
+    validate_asset_lookup_request,
+    validate_asset_lookup_response,
     validate_asset_upload_url_request,
     validate_asset_upload_url_response,
     validate_batch_request,
@@ -20,6 +22,7 @@ from services.auctra_api.errors import ApiContractError
 from services.auctra_api.models import (
     ApiResponse,
     AssetCompleteResult,
+    AssetLookupResult,
     AssetUploadUrlResult,
     BatchAcceptResult,
     CrawlRunStatus,
@@ -167,6 +170,26 @@ class IngestionService:
             label="asset complete response",
         )
         return AssetCompleteResult.from_response(response)
+
+    def lookup_assets(
+        self,
+        request: JsonObject,
+        *,
+        idempotency_key: str,
+    ) -> AssetLookupResult:
+        validate_asset_lookup_request(request)
+        response = self._transport.post(
+            f"{INGESTION_PREFIX}/assets/lookup",
+            body=request,
+            idempotency_key=idempotency_key,
+            context="ingestion asset lookup",
+        )
+        _validate_response(
+            validate_asset_lookup_response,
+            response,
+            label="asset lookup response",
+        )
+        return AssetLookupResult.from_response(response)
 
     @staticmethod
     def _run_path(crawl_run_id: str, action: str | None = None) -> str:

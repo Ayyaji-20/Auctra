@@ -80,3 +80,11 @@ def validate_asset_complete_request(payload: JsonObject) -> None:
 
 def validate_asset_complete_response(data: JsonObject) -> None:
     _validate(data, "asset-complete.response.json", label="asset-complete.response")
+
+
+def validate_asset_lookup_request(payload: JsonObject) -> None:
+    _validate(payload, "asset-lookup.request.json", label="asset-lookup.request")
+
+
+def validate_asset_lookup_response(data: JsonObject) -> None:
+    _validate(data, "asset-lookup.response.json", label="asset-lookup.response")

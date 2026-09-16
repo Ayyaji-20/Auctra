@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from services.auctra_api import IngestionService
+from services.auctra_api import AssetLookupResult, IngestionService
 from tests.services.auctra_api.conftest import json_response, success_envelope
 
 
@@ -119,3 +119,49 @@ def test_complete_asset_upload_validates_and_parses(api_config):
         )
 
     assert result.status == "COMPLETED"
+
+
+def test_lookup_assets_validates_and_parses(api_config):
+    service = IngestionService.from_config(api_config)
+    request = {
+        "crawlRunId": "00000000-0000-4000-8000-000000000001",
+        "recordKey": "BAANKNET:230549",
+        "files": [
+            {
+                "originalFilename": "648413.jpg",
+                "assetKind": "PHOTO",
+                "mimeType": "image/jpeg",
+                "etag": "6f5c2762564465347a8e81fb941445d7",
+            }
+        ],
+    }
+    response_body = success_envelope(
+        {
+            "recordKey": "BAANKNET:230549",
+            "files": [
+                {
+                    "originalFilename": "648413.jpg",
+                    "assetKind": "PHOTO",
+                    "decision": "REUSE",
+                    "storageBucket": "auctra-ingestion",
+                    "storageKey": "ingestion/baanknet/BAANKNET__230549/photos/648413.jpg",
+                    "checksumSha256": "a" * 64,
+                    "byteSize": 128,
+                    "mimeType": "image/jpeg",
+                }
+            ],
+        }
+    )
+
+    with patch(
+        "utils.http_client.urlopen",
+        return_value=json_response(200, response_body),
+    ):
+        result = service.lookup_assets(
+            request,
+            idempotency_key="00000000-0000-4000-8000-000000000005",
+        )
+
+    assert isinstance(result, AssetLookupResult)
+    assert result.files[0].reused is True
+    assert result.files[0].storage_key.endswith("648413.jpg")

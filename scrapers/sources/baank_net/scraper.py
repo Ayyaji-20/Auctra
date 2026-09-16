@@ -945,6 +945,7 @@ class BaankNetScraper(BaseScraper):
         return RecordAssetUploader(
             batch_sink.ingestion_service,
             batch_sink.crawl_run_id,
+            source_headers=request_builder.cdn_binary_headers(),
             logger=self.logger,
         )
 
