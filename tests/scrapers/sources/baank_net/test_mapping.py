@@ -12,6 +12,13 @@ import pytest
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from scrapers.sources.baank_net.mapping import (
+    as_bool,
+    map_area_unit,
+    map_indian_state,
+    map_ownership_type,
+    map_possession_status,
+)
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
@@ -72,6 +79,71 @@ def test_listing_normal_maps_listing_and_auction_fields(
     assert auction.emd_starts_at is not None
     assert auction.inspection_at is None
     assert auction.source_auction_id == "339016"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("sq yard", "SQYARD"),
+        ("square yards", "SQYARD"),
+        ("sq feet", "SQFT"),
+    ],
+)
+def test_map_area_unit(raw: str, expected: str):
+    assert map_area_unit(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("cold free", "Freehold"),
+        ("FREE HOLD", "Freehold"),
+        ("leasehold", "Leasehold"),
+        ("co-operative", "Cooperative"),
+        ("poa", "Power of Attorney"),
+        ("Sale Deed", "Sale Deed"),
+    ],
+)
+def test_map_ownership_type(raw: str, expected: str):
+    assert map_ownership_type(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("physical", "Physical"),
+        ("SYMBOLIC", "Symbolic"),
+        ("constructive", "Symbolic"),
+    ],
+)
+def test_map_possession_status(raw: str, expected: str):
+    assert map_possession_status(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("MH", "Maharashtra"),
+        ("ka", "Karnataka"),
+        ("Punjab", "Punjab"),
+    ],
+)
+def test_map_indian_state(raw: str, expected: str):
+    assert map_indian_state(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (True, True),
+        ("Yes", True),
+        ("corner plot", True),
+        ("No", False),
+        ("maybe", None),
+    ],
+)
+def test_as_bool_synonyms(raw, expected):
+    assert as_bool(raw) == expected
 
 
 def test_builtup_area_fallback_and_image_ids(

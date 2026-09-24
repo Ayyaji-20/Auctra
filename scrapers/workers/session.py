@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from config.settings import Settings
-from ingestion.v1.batching import BatchBuffer, BatchRunSummary
+from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.inventory import (
     DiscoveryInventory,
     build_run_complete_request,
@@ -20,7 +21,7 @@ from ingestion.v1.inventory import (
 )
 from scrapers.crawl.checkpoint import CheckpointStore
 from scrapers.crawl.run_metrics import RunMetrics, record_handoff_retry
-from scrapers.handoff import HandoffConfig, HandoffError, HandoffFailure, PageHandoffCoordinator
+from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
 from scrapers.handoff.run_lifecycle import report_run_complete_with_retry
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -49,6 +50,7 @@ class WorkerRunSession:
     metrics: RunMetrics = field(default_factory=RunMetrics)
     run_complete_max_attempts: int = 3
     run_complete_reported: bool = False
+    run_complete_retry_at: float = 0.0
     enumeration_finished: bool = False
     discovered_count: int = 0
     inventory_is_complete: bool = False
@@ -84,6 +86,17 @@ class WorkerRunSession:
         if item.enumeration_is_complete is not None:
             self.inventory_is_complete = item.enumeration_is_complete
 
+    def _on_batch_committed(self, meta: BatchMeta) -> None:
+        if self.checkpoint_store is None:
+            return
+        checkpoint = self.checkpoint_store.load(self.client_run_id)
+        if checkpoint is None:
+            return
+        if meta.sequence <= checkpoint.last_accepted_batch_sequence:
+            return
+        updated = checkpoint.with_last_accepted_batch_sequence(meta.sequence)
+        self.checkpoint_store.save(updated)
+
     def flush_pending_batches(self) -> None:
         trailing = self.batch_buffer.flush()
         for batch, meta in trailing:
@@ -94,6 +107,7 @@ class WorkerRunSession:
                 page=None,
                 crawl_run_id=self.crawl_run_id,
             )
+            self._on_batch_committed(meta)
             self.batch_buffer.commit_accepted(meta)
             record_keys = [
                 record["recordKey"]
@@ -104,6 +118,8 @@ class WorkerRunSession:
 
     def try_report_run_complete(self, *, queue_pending: int, queue_in_flight: int) -> bool:
         if self.run_complete_reported:
+            return False
+        if time.monotonic() < self.run_complete_retry_at:
             return False
         if not self._enumeration_is_finished():
             return False
@@ -135,7 +151,13 @@ class WorkerRunSession:
                 inventory.discovered_count,
                 inventory.is_complete,
             )
-            self._send_run_complete(summary, inventory)
+            if not self._send_run_complete(summary, inventory):
+                self.run_complete_retry_at = time.monotonic() + _RUN_COMPLETE_RETRY_SECONDS
+                self.processor._logger.error(
+                    "Run-complete not accepted for clientRunId=%s; worker keeps polling",
+                    self.client_run_id,
+                )
+                return False
         self._finalize_local_run()
         return True
 
@@ -204,7 +226,7 @@ class WorkerRunSession:
         self,
         summary: BatchRunSummary,
         inventory: DiscoveryInventory,
-    ) -> None:
+    ) -> bool:
         assert isinstance(self.batch_sink, HttpBatchSink)
         request = build_run_complete_request(
             ended_at=datetime.now(timezone.utc).replace(microsecond=0),
@@ -219,21 +241,7 @@ class WorkerRunSession:
             logger=self.processor._logger,
             max_attempts=self.run_complete_max_attempts,
         )
-        if not accepted:
-            raise HandoffError(
-                HandoffFailure(
-                    client_run_id=summary.client_run_id,
-                    batch_id="",
-                    sequence=0,
-                    page=None,
-                    attempt=self.run_complete_max_attempts,
-                    max_attempts=self.run_complete_max_attempts,
-                    error_code="RUN_COMPLETE_FAILED",
-                    message="Run-complete reporting failed after retries",
-                    retryable=False,
-                    crawl_run_id=self.crawl_run_id,
-                )
-            )
+        return accepted
 
     def _finalize_local_run(self) -> None:
         if self.checkpoint_store is not None:
@@ -283,10 +291,13 @@ class WorkerSessionRegistry:
                     queue_in_flight=queue_in_flight,
                 ):
                     finalized.append(client_run_id)
-            except HandoffError:
-                if self._shutdown.requested:
-                    session.processor.abandon_pending_leases()
-                raise
+            except HandoffError as exc:
+                self._logger.error(
+                    "Handoff failed for clientRunId=%s code=%s; worker keeps polling",
+                    client_run_id,
+                    exc.failure.error_code,
+                )
+                session.processor.abandon_pending_leases()
         for client_run_id in finalized:
             del self._sessions[client_run_id]
             self._logger.info(
@@ -308,6 +319,9 @@ class WorkerSessionRegistry:
             logger=logger,
             on_retry=lambda: record_handoff_retry(metrics),
         )
+
+
+_RUN_COMPLETE_RETRY_SECONDS = 60.0
 
 
 def _read_json_object(path: Path) -> JsonObject | None:

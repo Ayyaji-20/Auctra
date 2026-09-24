@@ -48,7 +48,7 @@ def test_loop_stops_on_unexpected_batch_error():
         _loop(handle_batch, _queue_with(received)).run_forever()
 
 
-def test_loop_stops_on_handoff_error():
+def test_loop_keeps_polling_after_handoff_error():
     received = [
         ReceivedWorkItem(
             item=None,
@@ -69,9 +69,20 @@ def test_loop_stops_on_handoff_error():
         retryable=False,
         crawl_run_id=None,
     )
+    shutdown = ShutdownSignal()
+    calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
+        calls["n"] += 1
+        shutdown.request()
         raise HandoffError(failure)
 
-    with pytest.raises(HandoffError):
-        _loop(handle_batch, _queue_with(received)).run_forever()
+    loop = PropertyWorkerLoop(
+        queue=_queue_with(received),
+        handle_batch=handle_batch,
+        shutdown=shutdown,
+        logger=logging.getLogger("test.worker.loop"),
+        max_messages=10,
+    )
+    loop.run_forever()
+    assert calls["n"] == 1

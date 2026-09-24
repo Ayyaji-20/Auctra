@@ -100,6 +100,7 @@ class PropertyWorkQueueProcessor:
         ],
         shutdown: ShutdownSignal | None = None,
         on_run_failure: RunFailureReporter | None = None,
+        on_batch_committed: Callable[[BatchMeta], None] | None = None,
     ) -> None:
         self._settings = settings
         self._queue = queue
@@ -110,6 +111,7 @@ class PropertyWorkQueueProcessor:
         self._process_listing = process_listing
         self._shutdown = shutdown or ShutdownSignal()
         self._on_run_failure = on_run_failure
+        self._on_batch_committed = on_batch_committed
         self._state = WorkQueueDrainState()
 
     @property
@@ -471,6 +473,8 @@ class PropertyWorkQueueProcessor:
                 page=page,
                 crawl_run_id=crawl_run_id,
             )
+            if self._on_batch_committed is not None:
+                self._on_batch_committed(meta)
             batch_buffer.commit_accepted(meta)
             record_keys = [
                 record["recordKey"]

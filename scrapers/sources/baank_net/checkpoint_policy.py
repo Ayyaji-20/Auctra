@@ -47,6 +47,15 @@ class RunResumePlan:
     def starts_new_run(self) -> bool:
         return self.client_run_id is None
 
+    @property
+    def awaits_worker(self) -> bool:
+        """Discovery is finished; the worker still has to drain and close the run."""
+        return (
+            self.checkpoint is not None
+            and self.checkpoint.enumeration_complete
+            and not self.explicit_resume
+        )
+
 
 def checkpoint_age(checkpoint: CrawlCheckpoint) -> timedelta:
     updated = require_iso_datetime_utc(checkpoint.updated_at, "updated_at")
@@ -198,6 +207,13 @@ def log_run_resume_plan(
             plan.expired_discarded,
             max_age_hours,
         )
+    if plan.awaits_worker and plan.client_run_id:
+        logger.info(
+            "Enumeration already finished for clientRunId=%s; "
+            "waiting for the worker to close the run",
+            plan.client_run_id,
+        )
+        return
     if plan.explicit_resume and plan.client_run_id:
         logger.info(
             "Resuming BaankNet crawl from explicit clientRunId=%s",

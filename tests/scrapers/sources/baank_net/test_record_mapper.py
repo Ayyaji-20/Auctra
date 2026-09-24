@@ -122,6 +122,39 @@ def test_classify_areas_treats_zero_as_missing():
     assert unit == "SQFT"
 
 
+def test_description_uses_the_longest_source_text_not_the_short_detail_title():
+    listing = _listing(
+        propertyHeading="146.91 sq meter Individual House for sale in Hardoi",
+        propertyTitle=(
+            "All that part and parcel of Property Land/Building admeasuring "
+            "area 146.91 Sq. mtr house premises which is part of Gata no 1029, "
+            "mohalla Hardevganj, Pargana Bangar, Tehsil Sadar, Distt Hardoi."
+        ),
+    )
+    detail = {
+        "propertyTitle": "Individual House for sale in",
+        "propertyAddress": (
+            "All that part and parcel of Property Land/Building admeasuring "
+            "area 146.91 Sq. mtr house premises."
+        ),
+    }
+    property_detail = {
+        "propertyHeading": "Individual House for sale in Hardoi",
+    }
+
+    outcome = map_baanknet_item(
+        listing,
+        detail=detail,
+        property_detail=property_detail,
+        allow_incomplete=False,
+    )
+
+    auction = outcome.auction
+    assert auction is not None
+    assert auction.property.title == "Individual House for sale in Hardoi"
+    assert auction.property.description == listing["propertyTitle"]
+
+
 def test_map_baanknet_item_property_detail_wins_over_listing():
     listing = _listing(
         bankName="Listing Bank",

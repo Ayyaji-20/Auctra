@@ -28,6 +28,10 @@ _AREA_UNIT_MAP = {
     "square feet": "SQFT",
     "sq ft": "SQFT",
     "sqft": "SQFT",
+    "sq yard": "SQYARD",
+    "sq yards": "SQYARD",
+    "square yard": "SQYARD",
+    "square yards": "SQYARD",
     "sq.m": "SQM",
     "sq m": "SQM",
     "square meter": "SQM",
@@ -114,9 +118,116 @@ def as_int(value: JsonValue) -> int | None:
     return int(number)
 
 
+_TRUE_LABELS = frozenset({"true", "yes", "y", "1", "corner", "corner plot"})
+_FALSE_LABELS = frozenset({"false", "no", "n", "0"})
+
+_OWNERSHIP_TYPE_MAP = {
+    "freehold": "Freehold",
+    "free hold": "Freehold",
+    "cold free": "Freehold",
+    "leasehold": "Leasehold",
+    "lease hold": "Leasehold",
+    "cooperative": "Cooperative",
+    "co-operative": "Cooperative",
+    "co operative": "Cooperative",
+    "power of attorney": "Power of Attorney",
+    "poa": "Power of Attorney",
+}
+
+_POSSESSION_STATUS_MAP = {
+    "physical": "Physical",
+    "symbolic": "Symbolic",
+    "constructive": "Symbolic",
+}
+
+_INDIAN_STATE_MAP = {
+    "andhra pradesh": "Andhra Pradesh",
+    "ap": "Andhra Pradesh",
+    "arunachal pradesh": "Arunachal Pradesh",
+    "assam": "Assam",
+    "bihar": "Bihar",
+    "chhattisgarh": "Chhattisgarh",
+    "goa": "Goa",
+    "gujarat": "Gujarat",
+    "gj": "Gujarat",
+    "haryana": "Haryana",
+    "hr": "Haryana",
+    "himachal pradesh": "Himachal Pradesh",
+    "hp": "Himachal Pradesh",
+    "jharkhand": "Jharkhand",
+    "karnataka": "Karnataka",
+    "ka": "Karnataka",
+    "kerala": "Kerala",
+    "kl": "Kerala",
+    "madhya pradesh": "Madhya Pradesh",
+    "mp": "Madhya Pradesh",
+    "maharashtra": "Maharashtra",
+    "mh": "Maharashtra",
+    "manipur": "Manipur",
+    "meghalaya": "Meghalaya",
+    "mizoram": "Mizoram",
+    "nagaland": "Nagaland",
+    "odisha": "Odisha",
+    "orissa": "Odisha",
+    "punjab": "Punjab",
+    "pb": "Punjab",
+    "rajasthan": "Rajasthan",
+    "rj": "Rajasthan",
+    "sikkim": "Sikkim",
+    "tamil nadu": "Tamil Nadu",
+    "tn": "Tamil Nadu",
+    "telangana": "Telangana",
+    "ts": "Telangana",
+    "tripura": "Tripura",
+    "uttar pradesh": "Uttar Pradesh",
+    "up": "Uttar Pradesh",
+    "uttarakhand": "Uttarakhand",
+    "uk": "Uttarakhand",
+    "west bengal": "West Bengal",
+    "wb": "West Bengal",
+    "delhi": "Delhi",
+    "nct of delhi": "Delhi",
+    "dl": "Delhi",
+    "jammu and kashmir": "Jammu and Kashmir",
+    "jk": "Jammu and Kashmir",
+    "ladakh": "Ladakh",
+    "puducherry": "Puducherry",
+    "pondicherry": "Puducherry",
+    "chandigarh": "Chandigarh",
+    "ch": "Chandigarh",
+}
+
+
+def _lookup_label(value: str | None, mapping: dict[str, str]) -> str | None:
+    if value is None:
+        return None
+    mapped = mapping.get(value.strip().lower())
+    return mapped if mapped is not None else value
+
+
+def map_ownership_type(value: str | None) -> str | None:
+    return _lookup_label(value, _OWNERSHIP_TYPE_MAP)
+
+
+def map_possession_status(value: str | None) -> str | None:
+    return _lookup_label(value, _POSSESSION_STATUS_MAP)
+
+
+def map_indian_state(value: str | None) -> str | None:
+    return _lookup_label(value, _INDIAN_STATE_MAP)
+
+
 def as_bool(value: JsonValue) -> bool | None:
     if isinstance(value, bool):
         return value
+    text = label_from_value(value)
+    if text is None:
+        return None
+    key = text.strip().lower()
+    if key in _TRUE_LABELS:
+        return True
+    if key in _FALSE_LABELS:
+        return False
     return None
 
 

@@ -9,6 +9,7 @@ from scrapers.handoff.run_lifecycle import (
     report_run_complete_with_retry,
     report_run_failure,
 )
+from services.auctra_api.errors import ApiEnvelopeError
 
 
 def test_report_run_failure_calls_sink():
@@ -62,3 +63,52 @@ def test_report_run_complete_with_retry_returns_false_when_exhausted():
 
     assert accepted is False
     assert sink.complete_run.call_count == 2
+
+
+def test_report_run_complete_does_not_retry_a_permanent_rejection():
+    sink = MagicMock()
+    sink.complete_run.side_effect = ApiEnvelopeError(
+        "Submitted record count mismatch",
+        code="RUN_COUNT_MISMATCH",
+        retryable=False,
+        status_code=409,
+    )
+    logger = logging.getLogger("test.run_lifecycle")
+
+    accepted = report_run_complete_with_retry(
+        sink,
+        {"lastSequence": 6, "submittedRecordCount": 11},
+        idempotency_key="run-1:complete",
+        client_run_id="run-1",
+        logger=logger,
+        max_attempts=3,
+        sleep=lambda _seconds: None,
+    )
+
+    assert accepted is False
+    assert sink.complete_run.call_count == 1
+
+
+def test_report_run_complete_uses_server_totals():
+    sink = MagicMock()
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=6,
+        received_count=30,
+    )
+    logger = logging.getLogger("test.run_lifecycle")
+
+    accepted = report_run_complete_with_retry(
+        sink,
+        {"lastSequence": 6, "submittedRecordCount": 11},
+        idempotency_key="run-1:complete",
+        client_run_id="run-1",
+        logger=logger,
+        max_attempts=1,
+        sleep=lambda _seconds: None,
+    )
+
+    assert accepted is True
+    sent = sink.complete_run.call_args.args[0]
+    assert sent["lastSequence"] == 6
+    assert sent["submittedRecordCount"] == 30

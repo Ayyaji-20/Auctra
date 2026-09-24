@@ -122,7 +122,7 @@ def test_run_supervisor_exits_nonzero_when_child_dies():
     def start_job(_job: ChildJob) -> ChildHandle:
         return handle
 
-    assert run_supervisor(jobs, start_job=start_job) == 7
+    assert run_supervisor(jobs, start_job=start_job, max_restarts=0) == 7
 
 
 def test_run_supervisor_clean_shutdown(monkeypatch: pytest.MonkeyPatch):

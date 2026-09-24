@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from services.auctra_api import (
@@ -49,6 +50,21 @@ class HttpBatchSink:
         run_start = service.start_run(
             run_start_request, idempotency_key=idempotency_key
         )
+        if not run_start.created:
+            live = service.get_run(run_start.crawl_run_id)
+            if live.last_accepted_sequence != run_start.last_accepted_sequence:
+                logger = logger or get_logger("ingestion.http_sink")
+                logger.info(
+                    "Refreshed lastAcceptedSequence from %d to %d after crawl run "
+                    "re-attach (clientRunId=%s)",
+                    run_start.last_accepted_sequence,
+                    live.last_accepted_sequence,
+                    client_run_id,
+                )
+                run_start = replace(
+                    run_start,
+                    last_accepted_sequence=live.last_accepted_sequence,
+                )
         if run_start.client_run_id != client_run_id:
             raise ApiResponseError(
                 f"Run start echoed clientRunId {run_start.client_run_id!r} "

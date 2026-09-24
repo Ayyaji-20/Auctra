@@ -47,12 +47,14 @@ class PropertyWorkerLoop:
                     self._handle_batch(received)
                 except HandoffError:
                     self._logger.exception(
-                        "Terminal handoff failure; stopping worker loop"
+                        "Batch handoff failed; worker keeps polling"
                     )
-                    raise
+                    continue
                 except ScrapeError:
-                    self._logger.exception("Crawl run aborted; stopping worker loop")
-                    raise
+                    self._logger.exception(
+                        "Crawl work failed; worker keeps polling"
+                    )
+                    continue
                 except Exception:
                     self._logger.exception(
                         "Unexpected batch handler failure; stopping worker loop"

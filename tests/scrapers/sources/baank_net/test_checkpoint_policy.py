@@ -102,6 +102,22 @@ def test_plan_run_resume_starts_new_when_only_expired(tmp_path):
     assert plan.expired_discarded == 1
 
 
+def test_plan_run_resume_waits_when_enumeration_is_finished(tmp_path):
+    fresh = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    scope = {"cityId": 3974, "bankId": 11}
+    checkpoint = _checkpoint(client_run_id="fresh", updated_at=fresh)
+    finished = checkpoint.mark_enumeration_complete()
+    path = tmp_path / "fresh.json"
+    import json
+
+    path.write_text(json.dumps(finished.to_wire()), encoding="utf-8")
+
+    plan = plan_run_resume(tmp_path, crawl_scope=scope, max_age_hours=24)
+    assert plan.awaits_worker is True
+    assert plan.client_run_id == "fresh"
+    assert plan.starts_new_run is False
+
+
 def test_plan_run_resume_prefers_explicit_id(tmp_path):
     plan = plan_run_resume(
         tmp_path,

@@ -18,7 +18,7 @@ PropertyType = Literal[
 
 AssetClassWire = Literal["PROPERTY", "VEHICLE", "MACHINERY"]
 
-AreaUnit = Literal["SQFT", "SQM", "ACRE", "HECTARE"]
+AreaUnit = Literal["SQFT", "SQM", "SQYARD", "ACRE", "HECTARE"]
 
 
 @dataclass

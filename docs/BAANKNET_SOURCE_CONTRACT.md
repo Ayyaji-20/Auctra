@@ -629,7 +629,7 @@ Collection ordering within a page must be deterministic before hashing or batch 
 | `sq feet` / `square feet` | `SQFT`         | `SQ_FT`                        |
 | `sq meter`                | `SQM`          | confirm against v1 enum in #12 |
 | `acres`                   | `ACRE`         | `ACRE`                         |
-| `sq yard`                 | no enum        | product decision (Q5)          |
+| `sq yard`                 | `SQYARD`       | `SQ_YARD`                      |
 
 
 Area must contain both value and unit. Do not convert. If the unit cannot be mapped, omit normalized area and keep raw text.

@@ -74,7 +74,6 @@ def _run_worker_loop(
         interval_seconds=settings.sqs_heartbeat_interval_seconds,
         visibility_seconds=settings.sqs_visibility_timeout_seconds,
         on_failure=lambda: record_queue_heartbeat_failure(worker_metrics),
-        on_sustained_failure=shutdown.request,
     )
     heartbeat.start()
 

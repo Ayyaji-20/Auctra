@@ -21,7 +21,11 @@ from scrapers.sources.baank_net.detail_enrichment import documents_from_property
 from scrapers.sources.baank_net.mapping import (
     SourceMaps,
     classify_areas,
+    label_from_value,
     map_images,
+    map_indian_state,
+    map_ownership_type,
+    map_possession_status,
     map_property_type_from_sources,
     normalize_name,
     non_empty_str,
@@ -102,7 +106,7 @@ def _required_from_sources(sources: SourceMaps) -> RequiredListingFields:
     return RequiredListingFields(
         bank_name=pick_str(sources, "bankName"),
         city=pick_str(sources, "cityName", "city"),
-        state=pick_str(sources, "stateName", "state"),
+        state=map_indian_state(pick_str(sources, "stateName", "state")),
         line1=_address_line1(sources),
     )
 
@@ -172,7 +176,9 @@ def _property_from_sources(
         pick_positive_float(sources, "carpetArea"),
         unit,
     )
-    possession = pick_str(sources, "propertyPossessionType", "possessionStatus")
+    possession = map_possession_status(
+        pick_str(sources, "propertyPossessionType", "possessionStatus")
+    )
     return PropertySubmission(
         property_type=map_property_type_from_sources(sources),
         sub_type=pick_str(sources, "propertySubType"),
@@ -187,8 +193,8 @@ def _property_from_sources(
         title=pick_str(sources, "propertyHeading", "propertyTitle"),
         description=_description(sources, line1=required.line1),
         occupancy_status=possession,
-        ownership_type=pick_str(
-            sources, "ownershipType", "propertyOwnershipType"
+        ownership_type=map_ownership_type(
+            pick_str(sources, "ownershipType", "propertyOwnershipType")
         ),
         title_deed_type=pick_str(
             sources, "titleDeedType", "propertyTitleDeedType"
@@ -222,14 +228,30 @@ def _property_from_sources(
     )
 
 
+_DESCRIPTION_KEYS = ("propertyTitle", "propertyAddress")
+
+
 def _description(sources: SourceMaps, *, line1: str | None) -> str | None:
-    address = pick_str(sources, "propertyAddress")
-    title = pick_str(sources, "propertyTitle")
-    if title is not None and title != line1:
-        return title
-    if address is not None and address != line1:
-        return address
-    return title or address
+    """Longest legal text across every source.
+
+    Detail payloads often carry a short propertyTitle. The listing propertyTitle
+    is the full description, so the first non-empty value is the wrong one.
+    """
+    texts: list[str] = []
+    for source in sources:
+        if not source:
+            continue
+        for key in _DESCRIPTION_KEYS:
+            text = normalize_name(
+                label_from_value(source.get(key), preferred_keys=(key,))
+            )
+            if text:
+                texts.append(text)
+    if not texts:
+        return None
+    distinct = [text for text in texts if text != line1]
+    pool = distinct or texts
+    return max(pool, key=len)
 
 
 def _age_of_construction(sources: SourceMaps) -> str | int | None:
@@ -248,7 +270,9 @@ def _auction_from_sources(
     required: RequiredListingFields,
     property_detail: dict[str, JsonValue] | None,
 ) -> AuctionSubmission:
-    possession = pick_str(sources, "propertyPossessionType", "possessionStatus")
+    possession = map_possession_status(
+        pick_str(sources, "propertyPossessionType", "possessionStatus")
+    )
     auction_status = pick_raw(sources, "auctionStatus")
     is_available = pick_raw(sources, "isAuctionAvailable")
     return AuctionSubmission(

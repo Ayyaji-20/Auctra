@@ -32,6 +32,7 @@ INTERNAL_TO_WIRE_PROPERTY_TYPE = {
 INTERNAL_TO_WIRE_AREA_UNIT = {
     "SQFT": "SQ_FT",
     "SQM": "SQ_M",
+    "SQYARD": "SQ_YARD",
     "ACRE": "ACRE",
     "HECTARE": "HECTARE",
 }

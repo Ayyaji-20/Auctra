@@ -651,6 +651,14 @@ class BaankNetScraper(BaseScraper):
         discovery = self.last_discovery
         discovered_count = len(discovery.listing_refs) if discovery is not None else 0
         is_complete = bool(discovery is not None and discovery.is_complete)
+        current = self.last_checkpoint
+        if current is not None and current.enumeration_complete:
+            self.logger.info(
+                "Enumeration already complete for clientRunId=%s; "
+                "not enqueueing another marker",
+                ctx.client_run_id,
+            )
+            return
         ctx.work_queue.enqueue_many(
             [
                 PropertyWorkItem.enumeration_complete(
@@ -660,7 +668,6 @@ class BaankNetScraper(BaseScraper):
                 )
             ]
         )
-        current = self.last_checkpoint
         if current is None:
             return
         updated = current.mark_enumeration_complete()
@@ -1025,6 +1032,28 @@ class BaankNetScraper(BaseScraper):
             return max_accepted_batch_sequence(batch_sink.run_dir)
         return max_accepted_batch_sequence(self.batch_output_dir / client_run_id)
 
+    def _record_checkpoint_accepted_sequence(
+        self,
+        checkpoint_store: CheckpointStore,
+        client_run_id: str,
+        sequence: int,
+    ) -> None:
+        checkpoint = self.last_checkpoint
+        if checkpoint is None or checkpoint.client_run_id != client_run_id:
+            checkpoint = checkpoint_store.load(client_run_id)
+            if checkpoint is None:
+                return
+        if sequence <= checkpoint.last_accepted_batch_sequence:
+            return
+        updated = checkpoint.with_last_accepted_batch_sequence(sequence)
+        checkpoint_store.save(updated)
+        self.last_checkpoint = updated
+        self.logger.info(
+            "Checkpoint batch sequence updated for run %s: lastAcceptedBatchSequence=%s",
+            client_run_id,
+            sequence,
+        )
+
     def _sync_checkpoint_batch_sequence(
         self,
         checkpoint_store: CheckpointStore,
@@ -1035,17 +1064,10 @@ class BaankNetScraper(BaseScraper):
         if checkpoint is None or checkpoint.client_run_id != client_run_id:
             return
 
-        last_sequence = batch_buffer.last_sequence
-        if last_sequence <= checkpoint.last_accepted_batch_sequence:
-            return
-
-        updated = checkpoint.with_last_accepted_batch_sequence(last_sequence)
-        checkpoint_store.save(updated)
-        self.last_checkpoint = updated
-        self.logger.info(
-            "Checkpoint batch sequence updated for run %s: lastAcceptedBatchSequence=%s",
+        self._record_checkpoint_accepted_sequence(
+            checkpoint_store,
             client_run_id,
-            last_sequence,
+            batch_buffer.last_sequence,
         )
 
     def _submit_pending_batches(
@@ -1142,6 +1164,11 @@ class BaankNetScraper(BaseScraper):
             on_run_failure=self._build_run_failure_reporter(
                 batch_sink,
                 client_run_id=client_run_id,
+            ),
+            on_batch_committed=lambda meta: self._record_checkpoint_accepted_sequence(
+                checkpoint_store,
+                client_run_id,
+                meta.sequence,
             ),
         )
         handoff = self._create_handoff_coordinator(metrics)

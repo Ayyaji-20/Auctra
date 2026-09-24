@@ -9,7 +9,10 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from ingestion.v1.envelope import build_fail_request
+from scrapers.handoff.policy import HandoffAction, classify_handoff_error
 from scrapers.sinks.http_batch import HttpBatchSink
+from services.auctra_api.errors import ApiEnvelopeError
+from services.auctra_api.models import CrawlRunStatus
 from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
@@ -26,12 +29,14 @@ def report_run_failure(
     logger: logging.Logger,
 ) -> None:
     """Report a terminal crawl failure to the API (best effort, single attempt)."""
+    acknowledged = _acknowledged_sequence(sink, last_attempted_sequence, logger)
+    attempted = max(last_attempted_sequence, acknowledged)
     try:
         sink.fail_run(
             build_fail_request(
                 ended_at=datetime.now(timezone.utc).replace(microsecond=0),
-                last_attempted_sequence=last_attempted_sequence,
-                last_acknowledged_sequence=max(last_attempted_sequence - 1, 0),
+                last_attempted_sequence=attempted,
+                last_acknowledged_sequence=acknowledged,
                 code=error_code,
                 message=message,
                 retryable=False,
@@ -65,6 +70,7 @@ def report_run_complete_with_retry(
     if max_attempts <= 0:
         raise ValueError("max_attempts must be greater than 0")
 
+    request = _align_complete_request(sink, request, logger)
     last_error: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         try:
@@ -78,6 +84,15 @@ def report_run_complete_with_retry(
             return True
         except Exception as exc:
             last_error = exc
+            decision = classify_handoff_error(exc)
+            if isinstance(exc, ApiEnvelopeError) and decision.action is HandoffAction.FAIL:
+                logger.error(
+                    "Run-complete rejected clientRunId=%s code=%s error=%s",
+                    client_run_id,
+                    decision.error_code,
+                    redact_secrets(decision.message),
+                )
+                return False
             if attempt == max_attempts:
                 break
             delay = min(2.0 ** (attempt - 1), 8.0) + random.uniform(0.1, 0.5)
@@ -100,3 +115,68 @@ def report_run_complete_with_retry(
         exc_info=last_error,
     )
     return False
+
+
+def _server_status(sink: HttpBatchSink, logger: logging.Logger) -> CrawlRunStatus | None:
+    try:
+        status = sink.ingestion_service.get_run(sink.crawl_run_id)
+    except Exception:
+        logger.warning(
+            "Could not read crawl run status crawlRunId=%s",
+            sink.crawl_run_id,
+            exc_info=True,
+        )
+        return None
+    if not isinstance(status.last_accepted_sequence, int):
+        return None
+    if not isinstance(status.received_count, int):
+        return None
+    return status
+
+
+def _acknowledged_sequence(
+    sink: HttpBatchSink,
+    last_attempted_sequence: int,
+    logger: logging.Logger,
+) -> int:
+    """Use the server's accepted sequence so fail_run matches the crawl run."""
+    fallback = max(last_attempted_sequence - 1, 0)
+    status = _server_status(sink, logger)
+    if status is None:
+        return fallback
+    if status.last_accepted_sequence != fallback:
+        logger.info(
+            "Aligning fail_run lastAcknowledgedSequence from %s to server value %s",
+            fallback,
+            status.last_accepted_sequence,
+        )
+    return status.last_accepted_sequence
+
+
+def _align_complete_request(
+    sink: HttpBatchSink,
+    request: JsonObject,
+    logger: logging.Logger,
+) -> JsonObject:
+    """Close with the server's totals. A resumed worker only counted its own batches."""
+    status = _server_status(sink, logger)
+    if status is None:
+        return request
+    aligned = dict(request)
+    local_sequence = aligned.get("lastSequence")
+    local_submitted = aligned.get("submittedRecordCount")
+    if (
+        local_sequence != status.last_accepted_sequence
+        or local_submitted != status.received_count
+    ):
+        logger.info(
+            "Aligning run-complete to server lastSequence=%s receivedCount=%s "
+            "(local lastSequence=%s submitted=%s)",
+            status.last_accepted_sequence,
+            status.received_count,
+            local_sequence,
+            local_submitted,
+        )
+    aligned["lastSequence"] = status.last_accepted_sequence
+    aligned["submittedRecordCount"] = status.received_count
+    return aligned

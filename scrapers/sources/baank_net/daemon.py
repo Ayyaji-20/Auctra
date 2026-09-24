@@ -128,6 +128,8 @@ def build_run_crawl(
             plan,
             max_age_hours=daemon_config.checkpoint_max_age_hours,
         )
+        if plan.awaits_worker:
+            return
         run_one_crawl(
             settings,
             source_config,

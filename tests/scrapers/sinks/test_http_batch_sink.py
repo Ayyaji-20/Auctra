@@ -110,6 +110,38 @@ def _run_start_request() -> dict:
     }
 
 
+def _run_status_data(last_accepted_sequence: int = 0) -> dict:
+    return {
+        "crawlRunId": CRAWL_RUN_ID,
+        "clientRunId": CLIENT_RUN_ID,
+        "contractVersion": "1.0",
+        "mode": "TARGETED",
+        "status": "RECEIVING",
+        "isComplete": False,
+        "lastAcceptedSequence": last_accepted_sequence,
+        "receivedCount": last_accepted_sequence,
+        "validCount": last_accepted_sequence,
+        "invalidCount": 0,
+    }
+
+
+@patch("utils.http_client.urlopen")
+def test_start_run_replay_refreshes_last_accepted_sequence(mock_urlopen):
+    mock_urlopen.side_effect = [
+        json_response(200, success_envelope(_run_start_data(last_accepted_sequence=0))),
+        json_response(200, success_envelope(_run_status_data(last_accepted_sequence=4))),
+    ]
+
+    sink = HttpBatchSink.start_run(
+        _api_config(), _run_start_request(), idempotency_key=CLIENT_RUN_ID
+    )
+
+    assert sink.server_last_accepted_sequence == 4
+    assert mock_urlopen.call_count == 2
+    status_request = mock_urlopen.call_args_list[1][0][0]
+    assert status_request.full_url.endswith(f"/runs/{CRAWL_RUN_ID}")
+
+
 @patch("utils.http_client.urlopen")
 def test_start_run_then_submit_batch(mock_urlopen):
     mock_urlopen.side_effect = [
