@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net.constants import SOURCE_DETAIL_URL
+from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.mapping import optional_id
 from scrapers.sources.baank_net.models import BaankNetListingRef, DiscoveryPageResult
 from scrapers.sources.baank_net.parsing import (
@@ -43,7 +43,7 @@ def listing_ref_from_hit(
     property_detail_id = str(external_id)
     return BaankNetListingRef(
         property_detail_id=property_detail_id,
-        source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
+        source_url=source_detail_url(property_detail_id),
         discovered_on_page=page,
         auction_id=optional_id(item.get("auctionId")),
         raw_source=item,

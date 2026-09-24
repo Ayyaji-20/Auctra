@@ -16,7 +16,8 @@ from scrapers.sources.baank_net.asset_kind import (
     get_asset_kind_classifier,
     wire_asset_class,
 )
-from scrapers.sources.baank_net.constants import SOURCE_DETAIL_URL, SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
 from scrapers.sources.baank_net.mapping import (
     SourceMaps,
@@ -303,7 +304,7 @@ def _auction_from_sources(
             bool(is_available) if isinstance(is_available, bool) else None
         ),
         currency="INR",
-        source_url=SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
+        source_url=source_detail_url(property_detail_id),
         auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
         auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),
         emd_deadline_at=pick_datetime(sources, "emdEndTime", "emdDeadlineAt"),

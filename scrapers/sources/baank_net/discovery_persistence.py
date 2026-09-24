@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from scrapers.crawl.run_state import CrawlRunState
-from scrapers.sources.baank_net.constants import OUTPUT_FILE, SOURCE_DETAIL_URL
+from scrapers.sources.baank_net.constants import OUTPUT_FILE
+from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.discovery_state import (
     build_resume_state,
     discovery_summary_payload,
@@ -176,9 +177,7 @@ def save_raw_json(scraper: BaankNetScraper, properties: list[dict[str, JsonValue
     refs = [
         BaankNetListingRef(
             property_detail_id=str(item.get("propertyDetailId")),
-            source_url=SOURCE_DETAIL_URL.format(
-                property_detail_id=item.get("propertyDetailId")
-            ),
+            source_url=source_detail_url(item.get("propertyDetailId")),
             discovered_on_page=scraper.start_page,
             auction_id=optional_id(item.get("auctionId")),
             raw_source=item,

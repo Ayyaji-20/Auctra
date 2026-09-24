@@ -64,7 +64,9 @@ def test_listing_normal_maps_listing_and_auction_fields(
     auction = auctions[0]
     assert auction.external_id == "293156"
     assert auction.external_property_id == "UBINBLRBLS3654"
-    assert auction.source_url == "https://baanknet.com/property-detail/293156"
+    from scrapers.sources.baank_net.urls import source_detail_url
+
+    assert auction.source_url == source_detail_url(293156)
     assert auction.bank_branch == "CHAMRAJPET - BANGALORE-569216"
     assert auction.property.address.line1.startswith("All that piece")
     assert auction.property.address.locality == "UTTARAHALLI"

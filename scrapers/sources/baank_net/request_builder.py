@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 from scrapers.sources.baank_net.config import BaankNetConfig
-from scrapers.sources.baank_net.constants import (
-    LISTING_PAGE_URL,
-    SITE_ORIGIN,
-    SOURCE_DETAIL_URL,
-)
+from scrapers.sources.baank_net.constants import LISTING_PAGE_URL, SITE_ORIGIN
+from scrapers.sources.baank_net.urls import source_detail_url
 from utils.json_types import JsonValue
 
 
@@ -36,7 +33,7 @@ def detail_headers(property_detail_id: str) -> dict[str, str]:
     return {
         "Accept": "application/json",
         "Origin": SITE_ORIGIN,
-        "Referer": SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id),
+        "Referer": source_detail_url(property_detail_id),
     }
 
 

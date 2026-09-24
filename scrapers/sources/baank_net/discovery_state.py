@@ -6,11 +6,9 @@ import json
 from pathlib import Path
 
 from ingestion.v1.identity import namespaced_source_id
-from scrapers.sources.baank_net.constants import (
-    SOURCE_DETAIL_URL,
-    SOURCE_LISTING_PREFIX,
-)
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.mapping import optional_id
+from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
     DiscoveryResumeState,
@@ -184,7 +182,7 @@ def _listing_ref_from_entry(
         property_detail_id=detail_id,
         source_url=str(
             item.get("sourceUrl")
-            or SOURCE_DETAIL_URL.format(property_detail_id=property_detail_id)
+            or source_detail_url(property_detail_id)
         ),
         discovered_on_page=int(discovered_on_page),
         auction_id=optional_id(item.get("auctionId")),
