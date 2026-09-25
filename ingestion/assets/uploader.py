@@ -64,7 +64,11 @@ def _is_skipped_video_asset(document: DocumentRef) -> bool:
     mime = (document.mime_type or "").strip().lower()
     if mime.startswith("video/"):
         return True
-    for candidate in (document.original_filename, document.source_url):
+    for candidate in (
+        document.storage_filename,
+        document.original_filename,
+        document.source_url,
+    ):
         if not candidate:
             continue
         path = urlparse(candidate).path if "://" in candidate else candidate
@@ -232,7 +236,11 @@ class RecordAssetUploader:
             asset_kind: LookupKind = (
                 "PHOTO" if document.document_type.upper() == "PHOTO" else "DOCUMENT"
             )
-            filename = document.original_filename or document.source_url.rsplit("/", 1)[-1]
+            filename = (
+                document.storage_filename
+                or document.original_filename
+                or document.source_url.rsplit("/", 1)[-1]
+            )
             mime_type = document.mime_type or (
                 DEFAULT_PHOTO_MIME if asset_kind == "PHOTO" else DEFAULT_DOCUMENT_MIME
             )
@@ -323,8 +331,10 @@ class RecordAssetUploader:
             document_type=item.document.document_type,
             source_url=item.document.source_url,
             source_document_id=item.document.source_document_id,
-            original_filename=item.filename,
+            original_filename=item.document.original_filename or item.filename,
+            storage_filename=item.filename,
             mime_type=item.mime_type,
+            is_primary=item.document.is_primary,
             storage=storage,
         )
 

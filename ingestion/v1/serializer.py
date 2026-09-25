@@ -173,6 +173,8 @@ def _wire_documents(documents: list[DocumentRef]) -> list[JsonObject]:
                 "documentType": document.document_type,
                 **_wire_stored_asset(document.storage),
             }
+            if document.original_filename:
+                entry["originalFilename"] = document.original_filename
         else:
             entry = {
                 "documentType": document.document_type,

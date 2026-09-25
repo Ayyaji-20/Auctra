@@ -70,6 +70,7 @@ def test_map_property_documents_prefers_actual_file_name_for_display():
     documents = map_property_documents(raw, property_detail_id="230549")
 
     assert documents[0].original_filename == "sale notice long human label.pdf"
+    assert documents[0].storage_filename == "265447.pdf"
 
 
 def test_map_property_documents_falls_back_to_revised_file_name():
@@ -85,6 +86,7 @@ def test_map_property_documents_falls_back_to_revised_file_name():
     documents = map_property_documents(raw, property_detail_id="230549")
 
     assert documents[0].original_filename == "265447.pdf"
+    assert documents[0].storage_filename == "265447.pdf"
 
 
 def test_map_property_photos_prefers_actual_file_name_for_display():
@@ -100,6 +102,7 @@ def test_map_property_photos_prefers_actual_file_name_for_display():
     photos = map_property_photos(raw, property_detail_id="298799")
 
     assert photos[0].original_filename == "WhatsApp Image 2026-09-23 at 4.51.25 PM.jpeg"
+    assert photos[0].storage_filename == "655303.jpeg"
 
 
 def test_map_property_photos_maps_main_image_to_is_primary():

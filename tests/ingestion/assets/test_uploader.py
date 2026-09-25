@@ -351,3 +351,70 @@ def test_upload_record_assets_skips_file_when_head_is_forbidden(auction_with_doc
     download.assert_not_called()
     service.lookup_assets.assert_not_called()
     service.mint_asset_upload_url.assert_not_called()
+
+
+def test_upload_record_assets_keeps_display_name_and_uploads_each_revised_name(
+    auction_with_document,
+):
+    photo_bytes = b"photo-bytes"
+    etag = "b193a8b89165cea4ccd3ecb8fcafedf5"
+    auction_with_document.documents = [
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/656071.jpg",
+            original_filename="TimePhoto_20260901_165240 (1).jpg",
+            storage_filename="656071.jpg",
+            mime_type="image/jpeg",
+        ),
+        DocumentRef(
+            document_type="PHOTO",
+            source_url="https://cdn.example.com/656072.jpg",
+            original_filename="TimePhoto_20260901_165240 (1).jpg",
+            storage_filename="656072.jpg",
+            mime_type="image/jpeg",
+        ),
+    ]
+    service = MagicMock()
+    service.lookup_assets.return_value = AssetLookupResult(
+        record_key="BAANKNET:298893",
+        files=(),
+    )
+    service.mint_asset_upload_url.return_value = pending_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000031",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/banknet/BAANKNET__298893/photos/656071.jpg",
+        content_type="image/jpeg",
+    )
+    service.complete_asset_upload.return_value = AssetCompleteResult(
+        asset_id="00000000-0000-4000-8000-000000000031",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/banknet/BAANKNET__298893/photos/656071.jpg",
+        status="COMPLETED",
+        byte_size=len(photo_bytes),
+        checksum_sha256=sha256_hex(photo_bytes),
+        completed_at="2026-09-25T08:34:52Z",
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(skipped=False, etag=etag, status_code=200),
+    ), patch(
+        "ingestion.assets.uploader.download_bytes",
+        return_value=photo_bytes,
+    ), patch("ingestion.assets.uploader.put_bytes", return_value=200):
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:298893",
+        )
+
+    assert len(result.documents) == 2
+    assert result.documents[0].original_filename == "TimePhoto_20260901_165240 (1).jpg"
+    assert result.documents[1].original_filename == "TimePhoto_20260901_165240 (1).jpg"
+    minted_names = [
+        call.args[0]["originalFilename"]
+        for call in service.mint_asset_upload_url.call_args_list
+    ]
+    assert minted_names == ["656071.jpg", "656072.jpg"]
+    service.mint_asset_upload_url.assert_called()
+    assert service.mint_asset_upload_url.call_count == 2

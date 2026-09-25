@@ -68,6 +68,7 @@ class DocumentRef:
     source_url: str
     source_document_id: str | None = None
     original_filename: str | None = None
+    storage_filename: str | None = None
     mime_type: str | None = None
     is_primary: bool | None = None
     storage: StoredAssetRef | None = None

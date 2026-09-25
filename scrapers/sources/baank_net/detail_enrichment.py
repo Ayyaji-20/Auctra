@@ -72,12 +72,15 @@ def map_property_documents(
             or non_empty_str(item.get("id"))
             or f"{property_detail_id}:doc:{index + 1}"
         )
+        storage_filename = (
+            non_empty_str(item.get("revisedFileName"))
+            or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
+        )
         original_filename = (
             non_empty_str(item.get("actualFileName"))
             or non_empty_str(item.get("fileName"))
             or non_empty_str(item.get("originalFilename"))
-            or non_empty_str(item.get("revisedFileName"))
-            or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
+            or storage_filename
         )
         mime_type = non_empty_str(item.get("mimeType")) or infer_document_mime(
             original_filename
@@ -88,6 +91,7 @@ def map_property_documents(
                 source_url=url,
                 source_document_id=stable_id,
                 original_filename=original_filename,
+                storage_filename=storage_filename,
                 mime_type=mime_type,
                 is_primary=as_bool(item.get("isPrimary")),
             )
@@ -116,11 +120,14 @@ def map_property_photos(
             or non_empty_str(item.get("id"))
             or f"{property_detail_id}:photo:{index + 1}"
         )
+        storage_filename = (
+            non_empty_str(item.get("revisedFileName"))
+            or filename_from_url(url, fallback=f"photo-{index + 1}.jpg")
+        )
         original_filename = (
             non_empty_str(item.get("actualFileName"))
             or non_empty_str(item.get("fileName"))
-            or non_empty_str(item.get("revisedFileName"))
-            or filename_from_url(url, fallback=f"photo-{index + 1}.jpg")
+            or storage_filename
         )
         mime_type = non_empty_str(item.get("mimeType")) or infer_photo_mime(
             original_filename
@@ -131,6 +138,7 @@ def map_property_photos(
                 source_url=url,
                 source_document_id=stable_id,
                 original_filename=original_filename,
+                storage_filename=storage_filename,
                 mime_type=mime_type,
                 is_primary=_photo_is_primary(item),
             )
