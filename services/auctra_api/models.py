@@ -202,6 +202,7 @@ class AssetLookupFileResult:
     checksum_sha256: str | None
     byte_size: int | None
     mime_type: str | None
+    etag: str | None = None
 
     @property
     def reused(self) -> bool:
@@ -246,6 +247,7 @@ def _parse_lookup_file(item: JsonObject, *, context: str) -> AssetLookupFileResu
         checksum_sha256=_nullable_str(item, "checksumSha256", context=context),
         byte_size=byte_size,
         mime_type=_nullable_str(item, "mimeType", context=context),
+        etag=_nullable_str(item, "etag", context=context),
     )
 
 

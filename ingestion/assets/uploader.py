@@ -73,18 +73,42 @@ def _is_skipped_video_asset(document: DocumentRef) -> bool:
     return False
 
 
-def _lookup_identity(filename: str, asset_kind: str) -> tuple[str, str]:
-    return (asset_kind, filename)
+def _lookup_identity(
+    filename: str,
+    asset_kind: str,
+    etag: str | None = None,
+) -> tuple[str, str, str]:
+    return (asset_kind, filename, etag or "")
 
 
 def _reuse_map(
     lookup: AssetLookupResult,
-) -> dict[tuple[str, str], AssetLookupFileResult]:
-    reused: dict[tuple[str, str], AssetLookupFileResult] = {}
+) -> dict[tuple[str, str, str], AssetLookupFileResult]:
+    reused: dict[tuple[str, str, str], AssetLookupFileResult] = {}
     for item in lookup.files:
         if item.reused:
-            reused[_lookup_identity(item.original_filename, item.asset_kind)] = item
+            reused[_lookup_identity(item.original_filename, item.asset_kind, item.etag)] = item
     return reused
+
+
+def _lookup_hit(
+    reused: dict[tuple[str, str, str], AssetLookupFileResult],
+    *,
+    filename: str,
+    asset_kind: str,
+    etag: str | None,
+) -> AssetLookupFileResult | None:
+    exact = reused.get(_lookup_identity(filename, asset_kind, etag))
+    if exact is not None:
+        return exact
+    same_name = [
+        item
+        for (kind, name, _), item in reused.items()
+        if kind == asset_kind and name == filename
+    ]
+    if len(same_name) == 1 and not same_name[0].etag:
+        return same_name[0]
+    return None
 
 
 def _file_chunks(
@@ -144,7 +168,12 @@ class RecordAssetUploader:
             self._finish_prepared_document(
                 item,
                 record_key=record_key,
-                lookup_hit=reused.get(_lookup_identity(item.filename, item.asset_kind)),
+                lookup_hit=_lookup_hit(
+                    reused,
+                    filename=item.filename,
+                    asset_kind=item.asset_kind,
+                    etag=item.etag,
+                ),
             )
             for item in prepared
         ]
@@ -159,7 +188,13 @@ class RecordAssetUploader:
         lookup_reused = sum(
             1
             for item in prepared
-            if _lookup_identity(item.filename, item.asset_kind) in reused
+            if _lookup_hit(
+                reused,
+                filename=item.filename,
+                asset_kind=item.asset_kind,
+                etag=item.etag,
+            )
+            is not None
         )
         self._logger.info(
             "Ingestion assets complete recordKey=%s files=%d "
@@ -228,16 +263,23 @@ class RecordAssetUploader:
         *,
         record_key: str,
     ) -> dict[tuple[str, str], AssetLookupFileResult]:
-        files = [
-            {
-                "originalFilename": item.filename,
-                "assetKind": item.asset_kind,
-                "mimeType": item.mime_type,
-                "etag": item.etag,
-            }
-            for item in prepared
-            if item.etag
-        ]
+        seen: set[tuple[str, str, str]] = set()
+        files = []
+        for item in prepared:
+            if not item.etag:
+                continue
+            identity = _lookup_identity(item.filename, item.asset_kind, item.etag)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            files.append(
+                {
+                    "originalFilename": item.filename,
+                    "assetKind": item.asset_kind,
+                    "mimeType": item.mime_type,
+                    "etag": item.etag,
+                }
+            )
         if not files:
             self._logger.info(
                 "Asset lookup skipped recordKey=%s reason=no-etag prepared=%d",
@@ -418,6 +460,8 @@ class RecordAssetUploader:
         mint_idempotency_key = (
             f"{self._crawl_run_id}:{record_key}:{asset_kind}:{original_filename}"
         )
+        if etag:
+            mint_idempotency_key = f"{mint_idempotency_key}:{etag}"
         mint = self._service.mint_asset_upload_url(
             mint_request,
             idempotency_key=mint_idempotency_key,
