@@ -105,6 +105,8 @@ def _put_optional_auction_fields(
     _put(block, "inspectionEndsAt", _optional_utc(auction.inspection_ends_at))
     _put(block, "legalAction", auction.legal_action)
     _put(block, "sourceAuctionId", auction.source_auction_id)
+    _put(block, "contactName", auction.contact_name)
+    _put(block, "contactPhone", auction.contact_phone)
 
 
 def _wire_auction_block(
@@ -204,6 +206,11 @@ def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> JsonOb
     _put(block, "possessionStatus", prop.occupancy_status or auction.possession_status)
     _put(block, "ownershipType", prop.ownership_type)
     _put(block, "titleDeedType", prop.title_deed_type)
+    _put(block, "ownerName", prop.owner_name)
+    _put(block, "borrowerName", prop.borrower_name)
+    _put(block, "borrowerAddress", prop.borrower_address)
+    _put(block, "guarantorName", prop.guarantor_name)
+    _put(block, "guarantorAddress", prop.guarantor_address)
     _put(block, "builtUpArea", _wire_area_measure(prop.built_up_area))
     _put(block, "carpetArea", _wire_area_measure(prop.carpet_area))
     _put(block, "latitude", prop.latitude)

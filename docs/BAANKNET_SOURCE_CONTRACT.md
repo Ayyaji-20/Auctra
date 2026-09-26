@@ -541,7 +541,7 @@ The Python model is the internal normalization model, not the HTTP wire contract
 
 **Current production merge:** property-detail payload wins, then listing detail, then listing `_source`. First non-empty value wins. Required fields (`bankName`, `city`, `state`, `line1`) are checked **after** merge.
 
-Do not map borrower / NPA / inspection names / phones. Country is always `IN`.
+Do not map NPA amounts into reserve/EMD. Country is always `IN`. Owner/borrower/guarantor/inspection contact fields are mapped for ops review (see rows below). `borrowerAddress` is never used as `address.line1`.
 
 
 | Model field                    | Source field(s)                                               | Required now                | Mapping rule                                                                                            |
@@ -553,7 +553,7 @@ Do not map borrower / NPA / inspection names / phones. Country is always `IN`.
 | `bank_name`                    | `bankName`                                                    | Yes                         | trim/collapse whitespace only                                                                           |
 | `bank_branch`                  | `departmentName` / `branch`                                   | No                          | branch/department label                                                                                 |
 | `property.property_type`       | `propertyType` + `propertySubType`                            | Yes                         | see type table; `OTHER` if insufficient                                                                 |
-| `property.address.line1`       | `propertyAddress` / `addressLine1` / `address`, else title    | Yes                         | see **Address `line1` rule** below. Not listing locality.                                               |
+| `property.address.line1`       | `propertyAddress` / `addressLine1` / `address`, else title    | Yes                         | see **Address `line1` rule** below. Not listing locality. Not `borrowerAddress`.                        |
 | `property.address.locality`    | `locality`                                                    | No                          | usable locality only; type tokens such as `RESIDENTIAL` are dropped                                     |
 | `property.address.district`    | `districtName`                                                | No                          | pass through                                                                                            |
 | `property.address.city`        | `cityName`                                                    | Yes                         | trim/collapse whitespace                                                                                |
@@ -562,6 +562,11 @@ Do not map borrower / NPA / inspection names / phones. Country is always `IN`.
 | `property.address.country`     | none                                                          | No                          | `IN` is the model default, not a BAANKNET field                                                         |
 | `property.title`               | `propertyHeading`                                             | No                          | short title                                                                                             |
 | `property.description`         | `propertyTitle` / `propertyAddress`                           | No                          | long legal description; preserve raw text                                                               |
+| `property.owner_name`          | `ownerName`                                                   | No                          | ops PII; not for public pages                                                                           |
+| `property.borrower_name`       | `borrowerName`                                                | No                          | ops PII; not for public pages                                                                           |
+| `property.borrower_address`    | `borrowerAddress`                                             | No                          | own field only; **never** `address.line1`                                                               |
+| `property.guarantor_name`      | `guarantorName`                                               | No                          | ops PII                                                                                                 |
+| `property.guarantor_address`   | `guarantorAddress`                                            | No                          | ops PII                                                                                                 |
 | `property.area_value`          | `area` and `builtUpArea` via `classify_areas`                 | No                          | `0` means missing. Listing `area=5` + `builtUpArea=1089` publishes `area`/`builtUpArea` 1089, `carpetArea` 5 |
 | `property.area_unit`           | `measurementAbb` / `measurementName`                          | No                          | emit only with a value; never convert                                                                   |
 | `reserve_price`                | `propertyPrice`; corroborate with `auctionPrice` when present | No, expected when published | decimal-safe numeric INR; no currency code in source                                                    |
@@ -572,8 +577,8 @@ Do not map borrower / NPA / inspection names / phones. Country is always `IN`.
 | `emd_deadline_at`              | `emdEndTime`                                                  | No                          | deadline only; not an amount                                                                            |
 | `inspection_at`                | `inspectionStart`                                             | No                          | often null                                                                                              |
 | `possession_status`            | `propertyPossessionType`                                      | No                          | e.g. `Symbolic`                                                                                         |
-| `contact_name`                 | —                                                             | No                          | **not mapped** (PII)                                                                                    |
-| `contact_phone`                | —                                                             | No                          | **not mapped** (PII)                                                                                    |
+| `contact_name`                 | `inspectionName`                                              | No                          | ops PII → wire `auction.contactName`                                                                    |
+| `contact_phone`                | `inspectionMobileNo`                                          | No                          | ops PII → wire `auction.contactPhone`                                                                   |
 | auction status                 | `isAuctionAvailable`, `auctionStatus`                         | n/a                         | Python model has no status field; v1 wire has `auction.status`; keep raw code until Q2                  |
 | images                         | listing `photos[]`                                            | No                          | capture URL + `{propertyDetailId}:{fileId}`; included in listingHash                                    |
 | documents                      | PD `propertyDocuments` + `propertyPhotos`                     | No                          | `propertyPhotos[].isMainImage` → `documents[].isPrimary`; PHOTO ids also feed listingHash               |
@@ -697,11 +702,11 @@ Issue #5 only **identifies** document sources and stable image ids.
 | `photos[]`         | CDN URLs in listing `_source`. Capture URL + `{propertyDetailId}:{fileId}` only (#5).                                                                                                             |
 | Legal documents    | Not in listing payload; `propertyDocuments` on detail API unobserved — open question 10.                                                                                                          |
 | `bankName` filter  | Unreliable. Scope must use IDs.                                                                                                                                                                   |
-| Personal data      | `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo` appear in source. Do not map owner/borrower names; redact personal data before committing fixtures or writing ordinary logs. |
-| Address `line1` rule | **Contract rule (implement in #4):** usable `locality` first (case-insensitive type-token check); else `propertyTitle`; do not use `borrowerAddress` pending Q11. The issue #2 POC mapper may still prefer raw `locality` first until #4 updates it. |
+| Personal data      | `ownerName`, `borrowerName`, `borrowerAddress`, `inspectionMobileNo`, `guarantorName`, `guarantorAddress` are mapped for **ops** only. Keep them off public pages. Redact unapproved PII from committed fixtures when not needed for a test. |
+| Address `line1` rule | **Contract rule (implement in #4):** usable `locality` first (case-insensitive type-token check); else `propertyTitle`; do not use `borrowerAddress` as line1. |
 
 
-`ownerName` and `borrowerName` are not mapped into `AuctionSubmission` by issue #5.
+`ownerName`, `borrowerName`, guarantor fields, and inspection contact map into `AuctionSubmission` / wire `property.*` and `auction.contactName` / `auction.contactPhone`.
 
 ---
 

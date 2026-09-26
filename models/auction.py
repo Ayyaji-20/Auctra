@@ -89,6 +89,11 @@ class PropertySubmission:
     sub_type: str | None = None
     ownership_type: str | None = None
     title_deed_type: str | None = None
+    owner_name: str | None = None
+    borrower_name: str | None = None
+    borrower_address: str | None = None
+    guarantor_name: str | None = None
+    guarantor_address: str | None = None
     area_value: float | None = None
     area_unit: AreaUnit | None = None
     built_up_area: AreaMeasure | None = None

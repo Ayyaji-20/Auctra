@@ -165,7 +165,12 @@ def test_map_baanknet_item_property_detail_wins_over_listing():
         builtUpArea=0,
         measurementAbb="sq feet",
         npaAmount=6_300_000,
-        inspectionName="Should not map",
+        ownerName="Owner Example",
+        borrowerName="Borrower Example",
+        borrowerAddress="Borrower address only",
+        guarantorName="Guarantor Example",
+        guarantorAddress="Guarantor address",
+        inspectionName="Inspection Officer",
         inspectionMobileNo="9999999999",
     )
     property_detail = {
@@ -209,8 +214,13 @@ def test_map_baanknet_item_property_detail_wins_over_listing():
     assert auction.property.longitude == "77.677005"
     assert auction.property.rooms == 2
     assert auction.indicative_market_value is None
-    assert auction.contact_name is None
-    assert auction.contact_phone is None
+    assert auction.property.owner_name == "Owner Example"
+    assert auction.property.borrower_name == "Borrower Example"
+    assert auction.property.borrower_address == "Borrower address only"
+    assert auction.property.guarantor_name == "Guarantor Example"
+    assert auction.property.guarantor_address == "Guarantor address"
+    assert auction.contact_name == "Inspection Officer"
+    assert auction.contact_phone == "9999999999"
     assert auction.documents[0].is_primary is True
     assert auction.image_document_ids() == ["1"]
 

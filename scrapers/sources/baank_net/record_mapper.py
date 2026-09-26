@@ -200,6 +200,11 @@ def _property_from_sources(
         title_deed_type=pick_str(
             sources, "titleDeedType", "propertyTitleDeedType"
         ),
+        owner_name=pick_str(sources, "ownerName"),
+        borrower_name=pick_str(sources, "borrowerName"),
+        borrower_address=pick_str(sources, "borrowerAddress"),
+        guarantor_name=pick_str(sources, "guarantorName"),
+        guarantor_address=pick_str(sources, "guarantorAddress"),
         area_value=plot,
         area_unit=unit,
         built_up_area=_area_measure(built, unit),
@@ -315,6 +320,8 @@ def _auction_from_sources(
         ),
         legal_action=pick_str(sources, "legalAction"),
         possession_status=possession,
+        contact_name=pick_str(sources, "inspectionName", "contactName"),
+        contact_phone=pick_str(sources, "inspectionMobileNo", "contactPhone"),
         documents=documents_from_property_detail(
             property_detail,
             property_detail_id=property_detail_id,
