@@ -31,10 +31,9 @@ from scrapers.workqueue.processor import PropertyWorkQueueProcessor
 from scrapers.workqueue.shutdown import ShutdownSignal
 from utils.json_types import JsonObject, as_json_object
 
-
+#Everything needed to process queued properties for one clientRunId.
 @dataclass
 class WorkerRunSession:
-    """Everything needed to process queued properties for one clientRunId."""
 
     client_run_id: str
     batch_sink: BatchSink

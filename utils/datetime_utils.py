@@ -5,23 +5,22 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 
+#Make a trailing `Z` parseable by `datetime.fromisoformat`.
 def normalize_iso_text(value: str) -> str:
-    """Make a trailing `Z` parseable by `datetime.fromisoformat`."""
     text = value.strip()
     if text.endswith("Z"):
         return text[:-1] + "+00:00"
     return text
 
 
+#Treat naive timestamps as UTC; leave aware timestamps untouched.
 def ensure_utc(value: datetime) -> datetime:
-    """Treat naive timestamps as UTC; leave aware timestamps untouched."""
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
 
-
+#Lenient parse used for source payloads: unparseable input becomes None.
 def parse_iso_datetime(value: object) -> datetime | date | None:
-    """Lenient parse used for source payloads: unparseable input becomes None."""
     if value is None or value == "":
         return None
     try:
@@ -29,17 +28,15 @@ def parse_iso_datetime(value: object) -> datetime | date | None:
     except ValueError:
         return None
 
-
+#Lenient parse that also normalizes the result to an aware UTC timestamp.
 def parse_iso_datetime_utc(value: object) -> datetime | None:
-    """Lenient parse that also normalizes the result to an aware UTC timestamp."""
     parsed = parse_iso_datetime(value)
     if not isinstance(parsed, datetime):
         return None
     return ensure_utc(parsed)
 
-
+#Strict parse for contract fields where a bad value must fail loudly.
 def require_iso_datetime_utc(value: object, field_name: str) -> datetime:
-    """Strict parse for contract fields where a bad value must fail loudly."""
     parsed = parse_iso_datetime_utc(value)
     if parsed is None:
         raise ValueError(f"Invalid ISO-8601 timestamp for {field_name}: {value!r}")

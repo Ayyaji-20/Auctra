@@ -4,9 +4,8 @@ _KEY_ID_PREFIX = "ak_"
 _BEARER_PREFIX = "bearer "
 _EXPECTED = "ak_<keyId>.<secret>"
 
-
+#Build the Authorization header from `ak_<keyId>.<secret>`, with or without `Bearer`.
 def format_bearer_authorization(credential: str) -> str:
-    """Build the Authorization header from `ak_<keyId>.<secret>`, with or without `Bearer`."""
     token = credential.strip()
     if not token:
         raise ValueError("Scraper credential must not be empty")

@@ -4,10 +4,9 @@ from dataclasses import dataclass
 
 from services.auctra_api.auth import format_bearer_authorization
 
-
+#Connection settings for one Auctra API caller identity.
 @dataclass(frozen=True)
 class ApiClientConfig:
-    """Connection settings for one Auctra API caller identity."""
 
     base_url: str
     credential: str

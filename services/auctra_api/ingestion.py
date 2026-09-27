@@ -33,9 +33,8 @@ from utils.json_types import JsonObject
 
 INGESTION_PREFIX = "/api/v1/ingestion"
 
-
+#Ingestion v1 endpoints: run lifecycle plus idempotent batch submission.
 class IngestionService:
-    """Ingestion v1 endpoints: run lifecycle plus idempotent batch submission."""
 
     def __init__(self, transport: ApiTransport) -> None:
         self._transport = transport
@@ -49,8 +48,8 @@ class IngestionService:
     ) -> IngestionService:
         return cls(ApiTransport(config, logger=logger))
 
+    #Return the scraper principal.
     def whoami(self) -> JsonObject:
-        """Credential smoke check; returns the scraper principal."""
         return self._transport.get(
             f"{INGESTION_PREFIX}/me", context="ingestion identity"
         ).data
