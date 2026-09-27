@@ -18,7 +18,7 @@ from utils.logger import redact_secrets
 
 SleepFn = Callable[[float], None]
 
-
+#Report a terminal crawl failure to the API .
 def report_run_failure(
     sink: HttpBatchSink,
     *,
@@ -28,7 +28,7 @@ def report_run_failure(
     last_attempted_sequence: int = 0,
     logger: logging.Logger,
 ) -> None:
-    """Report a terminal crawl failure to the API (best effort, single attempt)."""
+
     acknowledged = _acknowledged_sequence(sink, last_attempted_sequence, logger)
     attempted = max(last_attempted_sequence, acknowledged)
     try:
