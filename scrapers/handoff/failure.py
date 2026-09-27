@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from scrapers.base.exceptions import ScrapeError
 from utils.logger import redact_secrets
 
-
+#Structured context when a batch cannot be durably accepted.
 @dataclass(frozen=True)
 class HandoffFailure:
-    """Structured context when a batch cannot be durably accepted."""
 
     client_run_id: str
     batch_id: str
@@ -39,9 +38,8 @@ class HandoffFailure:
             "retryable": self.retryable,
         }
 
-
+#An error that occurs when a batch cannot be durably accepted.
 class HandoffError(ScrapeError):
-    """Batch handoff failed after bounded retries or a permanent rejection."""
 
     def __init__(self, failure: HandoffFailure) -> None:
         self.failure = failure

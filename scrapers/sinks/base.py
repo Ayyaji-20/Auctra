@@ -6,17 +6,16 @@ from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from utils.json_types import JsonObject
 
 
+#A sink that can accept batches and write run summaries.
 class BatchSink(Protocol):
-    """Replaceable batch handoff target (local JSON or the ingestion API)."""
-
     def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None: ...
 
     def write_run_summary(self, summary: BatchRunSummary) -> None: ...
 
 
+#A sink that is backed by a server crawl run, which owns limits and accepted sequence.
 @runtime_checkable
 class ServerBoundSink(Protocol):
-    """Sink backed by a server crawl run, which owns limits and accepted sequence."""
 
     @property
     def crawl_run_id(self) -> str: ...

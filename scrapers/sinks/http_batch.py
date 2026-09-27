@@ -15,8 +15,8 @@ from utils.logger import get_logger, redact_secrets
 from utils.json_types import JsonObject
 
 
+#Submits bounded batches to the ingestion API under a started crawl run.
 class HttpBatchSink:
-    """Submits bounded batches to the ingestion API under a started crawl run."""
 
     def __init__(
         self,
@@ -31,7 +31,8 @@ class HttpBatchSink:
         self._run_start = run_start
         self._logger = logger or get_logger("ingestion.http_sink")
         self._accepted: list[BatchAcceptResult] = []
-
+    
+    #Start (or idempotently re-attach to) a crawl run and bind a sink to it.
     @classmethod
     def start_run(
         cls,
@@ -41,7 +42,7 @@ class HttpBatchSink:
         idempotency_key: str,
         logger: logging.Logger | None = None,
     ) -> HttpBatchSink:
-        """Start (or idempotently re-attach to) a crawl run and bind a sink to it."""
+
         client_run_id = run_start_request.get("clientRunId")
         if not isinstance(client_run_id, str) or not client_run_id:
             raise ValueError("run_start_request must include a non-empty clientRunId")

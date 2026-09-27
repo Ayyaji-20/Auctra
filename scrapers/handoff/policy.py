@@ -25,7 +25,7 @@ class HandoffDecision:
     message: str
     retryable: bool
 
-
+#Codes that indicate a permanent error.
 _PERMANENT_ENVELOPE_CODES = frozenset(
     {
         "UNAUTHORIZED",
@@ -44,9 +44,8 @@ _PERMANENT_ENVELOPE_CODES = frozenset(
     }
 )
 
-
+#Map transport/API failures to retry or terminal handoff behavior.
 def classify_handoff_error(exc: Exception) -> HandoffDecision:
-    """Map transport/API failures to retry or terminal handoff behavior."""
     if isinstance(exc, ApiEnvelopeError):
         retryable = exc.retryable and exc.code not in _PERMANENT_ENVELOPE_CODES
         return HandoffDecision(

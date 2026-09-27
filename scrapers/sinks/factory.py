@@ -13,23 +13,21 @@ from services.auctra_api import ApiClientConfig
 from utils.json_types import JsonObject
 
 
+#Everything the API needs to start a crawl run.
 @dataclass(frozen=True)
 class RunStartSpec:
-    """Everything the API needs to open (or re-attach to) a crawl run."""
-
     mode: str
     scope: JsonObject
     started_at: datetime
     scraper_version: str
 
-
+#Build API client config.
 def api_client_config(
     settings: Settings,
     *,
     scraper_name: str,
     scraper_credential: str | None,
 ) -> ApiClientConfig:
-    """Build API client config."""
     base_url = settings.auctra_api_base_url
     if not base_url:
         raise ValueError("AUCTRA_API_BASE_URL is required for the http ingestion sink")
@@ -45,7 +43,7 @@ def api_client_config(
         retries=settings.http_retries,
     )
 
-
+#Build the sink selected by INGESTION_SINK (local JSON files or the API).
 def create_batch_sink(
     settings: Settings,
     *,
@@ -55,7 +53,7 @@ def create_batch_sink(
     scraper_credential: str | None,
     batch_output_dir: Path | None = None,
 ) -> BatchSink:
-    """Build the sink selected by INGESTION_SINK (local JSON files or the API)."""
+
     if settings.ingestion_sink == "http":
         return HttpBatchSink.start_run(
             api_client_config(

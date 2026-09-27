@@ -26,9 +26,8 @@ class HandoffConfig:
     base_delay_seconds: float = 1.0
     max_delay_seconds: float = 30.0
 
-
+#Submit page batches with bounded retries and durable-acceptance gating.
 class PageHandoffCoordinator:
-    """Submit page batches with bounded retries and durable-acceptance gating."""
 
     def __init__(
         self,
@@ -49,7 +48,8 @@ class PageHandoffCoordinator:
         self._sleep = sleep
         self._logger = logger or get_logger("handoff")
         self._on_retry = on_retry
-
+    
+    #Handles all the batches for one page.
     def submit_page_batches(
         self,
         sink: BatchSink,
@@ -68,7 +68,8 @@ class PageHandoffCoordinator:
                 crawl_run_id=crawl_run_id,
             )
             buffer.commit_accepted(meta)
-
+    
+    #Submit a single batch to the sink.
     def submit_batch(
         self,
         sink: BatchSink,
@@ -136,7 +137,8 @@ class PageHandoffCoordinator:
             crawl_run_id=crawl_run_id,
             request_id=request_id if isinstance(request_id, str) else None,
         )
-
+    
+    #Report the terminal failure upstream when possible.
     def _fail_handoff(
         self,
         sink: BatchSink,
@@ -145,7 +147,6 @@ class PageHandoffCoordinator:
         *,
         cause: Exception,
     ) -> None:
-        """Always raises. Reports the terminal failure upstream when possible."""
         self._logger.error(
             "Batch handoff failed permanently: %s",
             failure.log_fields(),
@@ -154,6 +155,7 @@ class PageHandoffCoordinator:
             self._report_terminal_failure(sink, failure)
         raise HandoffError(failure) from cause
 
+    #Wait before retrying the batch.
     def _wait_before_retry(
         self,
         decision: HandoffDecision,

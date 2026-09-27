@@ -19,9 +19,8 @@ class LocalBatchFile:
     sequence: int
     path: Path
 
-
+#Writes contract-valid wire batches to local JSON for dev and offline validation.
 class LocalJsonBatchSink:
-    """Writes contract-valid wire batches to local JSON for dev and offline validation."""
 
     def __init__(self, output_dir: Path, *, client_run_id: str) -> None:
         self._run_dir = output_dir / client_run_id
@@ -88,8 +87,8 @@ class LocalJsonBatchSink:
         )
 
 
+#Return the highest batch sequence already written for a local run.
 def max_accepted_batch_sequence(run_dir: Path) -> int:
-    """Return the highest batch sequence already written for a local run."""
     if not run_dir.is_dir():
         return 0
     last_sequence = 0
