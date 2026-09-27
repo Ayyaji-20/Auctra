@@ -17,7 +17,6 @@ from scrapers.base.runtime_config import (
     ScraperRuntimeConfig,
     log_runtime_policy,
 )
-from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.handoff import HandoffError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper, load_baank_net_config
 from scrapers.sources.baank_net import exit_codes as codes
@@ -153,25 +152,16 @@ def _log_handoff_failure(logger: logging.Logger, exc: HandoffError) -> None:
 
 
 def _log_interrupt(logger: logging.Logger, scraper: BaankNetScraper) -> None:
-    summary = scraper.last_run_summary
-    if summary is not None and summary.checkpoint is not None:
-        checkpoint = summary.checkpoint
-        logger.warning(
-            "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s "
-            "(lastBatchSequence=%s)",
-            checkpoint.client_run_id,
-            checkpoint.next_page,
-            checkpoint.last_accepted_batch_sequence,
-        )
-        return
     checkpoint = scraper.last_checkpoint
     if checkpoint is None:
         logger.warning("Run interrupted")
         return
     logger.warning(
-        "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s",
+        "Run interrupted; checkpoint preserved for clientRunId=%s at nextPage=%s "
+        "(lastBatchSequence=%s)",
         checkpoint.client_run_id,
         checkpoint.next_page,
+        checkpoint.last_accepted_batch_sequence,
     )
 
 
@@ -257,15 +247,23 @@ def run_to_completion(
 
     _log_discovery_outcome(logger, scraper, len(auctions))
     exit_code = resolve_exit_code(scraper)
-    summary_line = (
-        format_run_summary_line(scraper.last_run_summary)
-        if scraper.last_run_summary is not None
-        else "no run summary"
+    discovery = scraper.last_discovery
+    batch = scraper.last_batch_run
+    checkpoint = scraper.last_checkpoint
+    client_run_id = (
+        batch.client_run_id
+        if batch is not None
+        else checkpoint.client_run_id if checkpoint is not None else None
     )
     logger.info(
-        "Run finished exit=%d (%s); %s",
+        "Run finished exit=%d (%s); clientRunId=%s pages=%s discovered=%s "
+        "submitted=%s state=%s",
         exit_code,
         codes.DESCRIPTIONS.get(exit_code, "unknown"),
-        summary_line,
+        client_run_id,
+        discovery.pages_visited if discovery is not None else None,
+        len(discovery.listing_refs) if discovery is not None else None,
+        batch.submitted_record_count if batch is not None else None,
+        discovery.run_state if discovery is not None else None,
     )
     return exit_code

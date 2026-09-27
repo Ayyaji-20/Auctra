@@ -8,7 +8,6 @@ from scrapers.sources.baank_net.e2e_reconcile import (
     reconcile_with_api,
     totals_from_batch_summary,
     totals_from_discovery_json,
-    totals_from_run_summary_json,
 )
 from services.auctra_api.models import CrawlRunStatus
 
@@ -29,22 +28,6 @@ def test_totals_from_batch_summary() -> None:
     assert totals.client_run_id == "run-1"
     assert totals.submitted_record_count == 25
     assert totals.last_sequence == 2
-
-
-def test_totals_from_run_summary_json() -> None:
-    totals = totals_from_run_summary_json(
-        {
-            "clientRunId": "run-1",
-            "counters": {
-                "submitted": 25,
-                "batchCount": 1,
-                "lastSequence": 1,
-                "discovered": 25,
-                "rejectedValidation": 0,
-            },
-        }
-    )
-    assert totals.submitted_record_count == 25
 
 
 def test_totals_from_discovery_json() -> None:

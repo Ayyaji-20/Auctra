@@ -26,7 +26,7 @@ Fill this template when closing issue #20. Attach to the MR — **never** commit
 
 ## Count reconciliation
 
-Paste output of reconcile check (scraper summary vs `GET /runs/{crawlRunId}`):
+Paste output of reconcile check (batch/discovery totals vs `GET /runs/{crawlRunId}`):
 
 ```text
 (paste format_reconcile_report output or manual table)

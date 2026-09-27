@@ -6,17 +6,16 @@ from typing import Literal, Protocol
 
 from utils.json_types import JsonObject
 
+#Status of the crawl checkpoint.
 CheckpointStatus = Literal["active", "completed"]
 
 
 class CheckpointError(Exception):
     """Raised when a checkpoint cannot be loaded or resumed safely."""
 
-
+#The current saved position of one crawl.
 @dataclass(frozen=True)
 class CrawlCheckpoint:
-    """Durable crawl position for crash-safe resume (ingestion contract v1 §4)."""
-
     client_run_id: str
     source_name: str
     crawl_scope: JsonObject
@@ -26,13 +25,17 @@ class CrawlCheckpoint:
     contract_version: str
     status: CheckpointStatus
     updated_at: str
-    # Stable start time so resume replays the same run-start body.
     run_started_at: str = field(default_factory=lambda: _utc_now_iso())
-    # Server run id, recorded once the API accepts the run start.
-    crawl_run_id: str | None = None
-    # True after the enumerator finished walking pages (workers may still be draining).
+    crawl_run_id: str | None = None  # Server run id, recorded once the API accepts the run start.
     enumeration_complete: bool = False
+    ended_at: str | None = None
+    discovered_count: int | None = None
+    submitted_record_count: int | None = None
+    locally_rejected_count: int | None = None
+    is_complete: bool | None = None
 
+
+    #Validate the checkpoint for resume.
     def validate_for_resume(
         self,
         *,
@@ -63,7 +66,8 @@ class CrawlCheckpoint:
             raise CheckpointError(
                 f"Checkpoint next_page must be positive, got {self.next_page}"
             )
-
+    
+    #Create a new checkpoint for a new run.
     @classmethod
     def new_run(
         cls,
@@ -88,6 +92,7 @@ class CrawlCheckpoint:
             run_started_at=run_started_at or _utc_now_iso(),
         )
 
+    #Update the checkpoint after a page is enumerated.
     def after_page_enumerated(
         self,
         *,
@@ -102,7 +107,8 @@ class CrawlCheckpoint:
             enumeration_complete=False,
             updated_at=_utc_now_iso(),
         )
-
+    
+    #Mark the checkpoint as enumeration complete.
     def mark_enumeration_complete(self) -> CrawlCheckpoint:
         return replace(
             self,
@@ -111,7 +117,8 @@ class CrawlCheckpoint:
             status="active",
             updated_at=_utc_now_iso(),
         )
-
+    
+    #Update the checkpoint after a page is accepted.
     def after_page_accepted(
         self,
         *,
@@ -127,7 +134,8 @@ class CrawlCheckpoint:
             status="active",
             updated_at=_utc_now_iso(),
         )
-
+    
+    #Update the checkpoint with the server run id.
     def with_crawl_run_id(self, crawl_run_id: str) -> CrawlCheckpoint:
         return replace(
             self,
@@ -135,7 +143,8 @@ class CrawlCheckpoint:
             crawl_run_id=crawl_run_id,
             updated_at=_utc_now_iso(),
         )
-
+    
+    #Update the checkpoint with the last accepted batch sequence.
     def with_last_accepted_batch_sequence(
         self,
         last_accepted_batch_sequence: int,
@@ -146,18 +155,52 @@ class CrawlCheckpoint:
             last_accepted_batch_sequence=last_accepted_batch_sequence,
             updated_at=_utc_now_iso(),
         )
-
-    def mark_completed(self) -> CrawlCheckpoint:
+    
+    #Mark the checkpoint as completed, optionally with run-complete totals.
+    def mark_completed(
+        self,
+        *,
+        ended_at: str | None = None,
+        discovered_count: int | None = None,
+        submitted_record_count: int | None = None,
+        locally_rejected_count: int | None = None,
+        is_complete: bool | None = None,
+        last_accepted_batch_sequence: int | None = None,
+    ) -> CrawlCheckpoint:
         return replace(
             self,
             crawl_scope=dict(self.crawl_scope),
             status="completed",
             updated_at=_utc_now_iso(),
+            ended_at=ended_at if ended_at is not None else self.ended_at,
+            discovered_count=(
+                discovered_count
+                if discovered_count is not None
+                else self.discovered_count
+            ),
+            submitted_record_count=(
+                submitted_record_count
+                if submitted_record_count is not None
+                else self.submitted_record_count
+            ),
+            locally_rejected_count=(
+                locally_rejected_count
+                if locally_rejected_count is not None
+                else self.locally_rejected_count
+            ),
+            is_complete=is_complete if is_complete is not None else self.is_complete,
+            last_accepted_batch_sequence=(
+                last_accepted_batch_sequence
+                if last_accepted_batch_sequence is not None
+                else self.last_accepted_batch_sequence
+            ),
         )
-
+    
+    #Get the run started at datetime.
     def run_started_at_datetime(self) -> datetime:
         return datetime.fromisoformat(self.run_started_at)
-
+    
+    #Converts the CrawlCheckpoint object into a dictionary that can be stored as JSON.
     def to_wire(self) -> JsonObject:
         return {
             "clientRunId": self.client_run_id,
@@ -172,8 +215,14 @@ class CrawlCheckpoint:
             "runStartedAt": self.run_started_at,
             "crawlRunId": self.crawl_run_id,
             "enumerationComplete": self.enumeration_complete,
+            "endedAt": self.ended_at,
+            "discoveredCount": self.discovered_count,
+            "submittedRecordCount": self.submitted_record_count,
+            "locallyRejectedCount": self.locally_rejected_count,
+            "isComplete": self.is_complete,
         }
-
+    
+    #Loads a checkpoint from JSON and creates a CrawlCheckpoint object.
     @classmethod
     def from_wire(cls, payload: JsonObject) -> CrawlCheckpoint:
         required = (
@@ -226,6 +275,23 @@ class CrawlCheckpoint:
                 f"Invalid checkpoint enumerationComplete: {enumeration_complete!r}"
             )
 
+        ended_at = payload.get("endedAt")
+        discovered_count = _optional_non_negative_int(
+            payload.get("discoveredCount"),
+            field_name="discoveredCount",
+        )
+        submitted_record_count = _optional_non_negative_int(
+            payload.get("submittedRecordCount"),
+            field_name="submittedRecordCount",
+        )
+        locally_rejected_count = _optional_non_negative_int(
+            payload.get("locallyRejectedCount"),
+            field_name="locallyRejectedCount",
+        )
+        is_complete = payload.get("isComplete")
+        if is_complete is not None and not isinstance(is_complete, bool):
+            raise CheckpointError(f"Invalid checkpoint isComplete: {is_complete!r}")
+
         return cls(
             client_run_id=str(payload["clientRunId"]),
             source_name=str(payload["sourceName"]),
@@ -240,17 +306,38 @@ class CrawlCheckpoint:
             run_started_at=str(run_started_at) if run_started_at else updated_at,
             crawl_run_id=str(crawl_run_id) if crawl_run_id else None,
             enumeration_complete=enumeration_complete,
+            ended_at=str(ended_at) if ended_at else None,
+            discovered_count=discovered_count,
+            submitted_record_count=submitted_record_count,
+            locally_rejected_count=locally_rejected_count,
+            is_complete=is_complete if isinstance(is_complete, bool) else None,
         )
 
-
+#Defines what a checkpoint storage system must provide.
 class CheckpointStore(Protocol):
-    """Replaceable durable checkpoint storage (local JSON now; DB later)."""
-
     def load(self, client_run_id: str) -> CrawlCheckpoint | None: ...
 
     def save(self, checkpoint: CrawlCheckpoint) -> None: ...
 
-    def finalize(self, client_run_id: str) -> None: ...
+    def finalize(
+        self,
+        client_run_id: str,
+        *,
+        ended_at: str | None = None,
+        discovered_count: int | None = None,
+        submitted_record_count: int | None = None,
+        locally_rejected_count: int | None = None,
+        is_complete: bool | None = None,
+        last_accepted_batch_sequence: int | None = None,
+    ) -> CrawlCheckpoint | None: ...
+
+
+def _optional_non_negative_int(value: object, *, field_name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise CheckpointError(f"Invalid checkpoint {field_name}: {value!r}")
+    return value
 
 
 def _utc_now_iso() -> str:

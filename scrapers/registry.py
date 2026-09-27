@@ -8,6 +8,6 @@ SOURCES: dict[str, str] = {
 def normalize_source_name(name: str) -> str:
     return name.lower().replace("-", "").replace("_", "")
 
-
+#Returns sorted list of registered source names
 def available_sources() -> list[str]:
     return sorted(SOURCES)

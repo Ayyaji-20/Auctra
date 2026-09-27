@@ -23,7 +23,6 @@ def validate_run_mode_vs_scope(
     settings: Settings,
     source_config: BaankNetConfig,
 ) -> None:
-    """Production intent must not carry dev page caps that imply a partial inventory."""
     if settings.ingestion_run_mode != "TARGETED":
         return
     if source_config.is_page_bounded():

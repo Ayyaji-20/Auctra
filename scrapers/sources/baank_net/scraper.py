@@ -27,7 +27,6 @@ from scrapers.crawl.run_metrics import (
     record_source_http_retry,
 )
 from scrapers.crawl.run_state import CrawlRunState
-from scrapers.crawl.run_summary import CrawlRunSummary
 from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
@@ -63,7 +62,6 @@ from scrapers.sources.baank_net import discovery_persistence
 from scrapers.sources.baank_net import listing_pipeline
 from scrapers.sources.baank_net import request_builder
 from scrapers.sources.baank_net import run_finalization
-from scrapers.sources.baank_net.run_summary import publish_run_final, publish_run_start
 from scrapers.sources.baank_net.models import BaankNetListingRef, CrawlRunIdentity, DiscoveryPageResult, DiscoveryRunResult, RunState
 from scrapers.sources.baank_net.record_mapper import (
     MappingIssue,
@@ -105,8 +103,6 @@ class BaankNetScraper(BaseScraper):
         self.local_skip_count = 0
         self.run_metrics = RunMetrics()
         self.http.on_retry = lambda: record_source_http_retry(self.run_metrics)
-        self.last_run_summary: CrawlRunSummary | None = None
-        self._run_summary_start: CrawlRunSummary | None = None
         self._last_page_map_skips = 0
         self.crawl_run: CrawlRunState | None = None
         self._batch_sink_factory = batch_sink_factory
@@ -620,20 +616,30 @@ class BaankNetScraper(BaseScraper):
             )
         if scrape_error is None and not run_aborted:
             if ctx.drain_queue:
-                ctx.checkpoint_store.finalize(ctx.client_run_id)
-                self.last_checkpoint = None
+                batch = self.last_batch_run
+                completed = ctx.checkpoint_store.finalize(
+                    ctx.client_run_id,
+                    ended_at=datetime.now(timezone.utc)
+                    .replace(microsecond=0)
+                    .isoformat(),
+                    discovered_count=(
+                        batch.discovered_count if batch is not None else None
+                    ),
+                    submitted_record_count=(
+                        batch.submitted_record_count if batch is not None else None
+                    ),
+                    locally_rejected_count=(
+                        batch.locally_rejected_count if batch is not None else None
+                    ),
+                    is_complete=batch.is_complete if batch is not None else None,
+                    last_accepted_batch_sequence=(
+                        batch.last_sequence if batch is not None else None
+                    ),
+                )
+                self.last_checkpoint = completed
             else:
                 self._finish_enumeration(ctx)
         self._settle_final_discovery(run_aborted=run_aborted, started=started)
-        publish_run_final(
-            self,
-            self._run_summary_start,
-            logger=self.logger,
-            run_metrics=self.run_metrics,
-            scrape_error=scrape_error,
-            run_aborted=run_aborted,
-            started_monotonic=started,
-        )
 
     def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
         discovery = self.last_discovery
@@ -718,11 +724,11 @@ class BaankNetScraper(BaseScraper):
         run_aborted = False
 
         self._begin_crawl_run()
-        self._run_summary_start = publish_run_start(
-            self,
-            ctx,
-            logger=self.logger,
-            run_metrics=self.run_metrics,
+        self.logger.info(
+            "Run started: clientRunId=%s source=%s resumed=%s",
+            ctx.client_run_id,
+            SOURCE_LISTING_PREFIX,
+            ctx.identity.starting_batch_sequence > 1,
         )
         try:
             try:

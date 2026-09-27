@@ -36,25 +36,6 @@ def totals_from_batch_summary(summary: BatchRunSummary) -> ScraperRunTotals:
     )
 
 
-def totals_from_run_summary_json(payload: dict[str, JsonValue]) -> ScraperRunTotals:
-    counters = payload.get("counters")
-    if not isinstance(counters, dict):
-        raise ValueError("run summary payload missing counters object")
-
-    client_run_id = payload.get("clientRunId")
-    if not isinstance(client_run_id, str) or not client_run_id:
-        raise ValueError("run summary payload missing clientRunId")
-
-    return ScraperRunTotals(
-        client_run_id=client_run_id,
-        submitted_record_count=_int_field(counters, "submitted"),
-        batch_count=_int_field(counters, "batchCount"),
-        last_sequence=_int_field(counters, "lastSequence"),
-        discovered_count=_int_field(counters, "discovered"),
-        locally_rejected_count=_int_field(counters, "rejectedValidation"),
-    )
-
-
 def totals_from_discovery_json(payload: dict[str, JsonValue]) -> int:
     for key in ("uniqueDiscoveredCount", "count"):
         value = payload.get(key)
@@ -101,10 +82,3 @@ def format_reconcile_report(result: ReconcileResult) -> str:
     lines = ["reconcile failed:"]
     lines.extend(f"  - {item}" for item in result.mismatches)
     return "\n".join(lines)
-
-
-def _int_field(payload: dict[str, JsonValue], key: str) -> int:
-    value = payload.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"run summary counters missing numeric {key!r}")
-    return int(value)

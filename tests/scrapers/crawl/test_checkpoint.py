@@ -73,11 +73,27 @@ def test_crawl_checkpoint_can_be_marked_completed():
         contract_version=CONTRACT_VERSION,
     )
 
-    completed = checkpoint.mark_completed()
+    completed = checkpoint.mark_completed(
+        ended_at="2026-09-27T12:00:00+00:00",
+        discovered_count=30,
+        submitted_record_count=28,
+        locally_rejected_count=2,
+        is_complete=False,
+        last_accepted_batch_sequence=3,
+    )
 
     assert completed.status == "completed"
     assert completed.client_run_id == checkpoint.client_run_id
     assert completed.run_started_at == checkpoint.run_started_at
+    assert completed.ended_at == "2026-09-27T12:00:00+00:00"
+    assert completed.discovered_count == 30
+    assert completed.submitted_record_count == 28
+    assert completed.locally_rejected_count == 2
+    assert completed.is_complete is False
+    assert completed.last_accepted_batch_sequence == 3
+
+    restored = CrawlCheckpoint.from_wire(completed.to_wire())
+    assert restored == completed
 
 
 def test_validate_for_resume_rejects_completed_status():
@@ -213,11 +229,25 @@ def test_local_file_checkpoint_store_save_load_finalize(tmp_path):
     loaded = store.load("run-abc")
     assert loaded == checkpoint
 
-    store.finalize("run-abc")
+    store.finalize(
+        "run-abc",
+        ended_at="2026-09-27T12:00:00+00:00",
+        discovered_count=10,
+        submitted_record_count=9,
+        locally_rejected_count=1,
+        is_complete=True,
+        last_accepted_batch_sequence=2,
+    )
     assert path.exists()
     finalized = store.load("run-abc")
     assert finalized is not None
     assert finalized.status == "completed"
+    assert finalized.ended_at == "2026-09-27T12:00:00+00:00"
+    assert finalized.discovered_count == 10
+    assert finalized.submitted_record_count == 9
+    assert finalized.locally_rejected_count == 1
+    assert finalized.is_complete is True
+    assert finalized.last_accepted_batch_sequence == 2
 
 
 def test_local_file_checkpoint_store_rejects_invalid_json(tmp_path):

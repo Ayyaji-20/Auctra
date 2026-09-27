@@ -7,8 +7,8 @@ from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
 from utils.atomic_json import atomic_write_json
 
 
+#Persists one checkpoint JSON file per clientRunId.
 class LocalFileCheckpointStore:
-    """Persists one checkpoint JSON file per clientRunId."""
 
     def __init__(self, checkpoint_dir: Path) -> None:
         self._checkpoint_dir = checkpoint_dir
@@ -38,7 +38,27 @@ class LocalFileCheckpointStore:
     def save(self, checkpoint: CrawlCheckpoint) -> None:
         atomic_write_json(self.path_for(checkpoint.client_run_id), checkpoint.to_wire())
 
-    def finalize(self, client_run_id: str) -> None:
+    def finalize(
+        self,
+        client_run_id: str,
+        *,
+        ended_at: str | None = None,
+        discovered_count: int | None = None,
+        submitted_record_count: int | None = None,
+        locally_rejected_count: int | None = None,
+        is_complete: bool | None = None,
+        last_accepted_batch_sequence: int | None = None,
+    ) -> CrawlCheckpoint | None:
         checkpoint = self.load(client_run_id)
-        if checkpoint is not None:
-            self.save(checkpoint.mark_completed())
+        if checkpoint is None:
+            return None
+        completed = checkpoint.mark_completed(
+            ended_at=ended_at,
+            discovered_count=discovered_count,
+            submitted_record_count=submitted_record_count,
+            locally_rejected_count=locally_rejected_count,
+            is_complete=is_complete,
+            last_accepted_batch_sequence=last_accepted_batch_sequence,
+        )
+        self.save(completed)
+        return completed

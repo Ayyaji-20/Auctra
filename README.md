@@ -413,7 +413,7 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 | Dev: one page | `start_page=1`, `max_pages=1`, `page_size=5` |
 | Full production crawl | leave `end_page` and `max_pages` unset |
 
-**Output layout** under `output/baank_net/`: `discoveries/`, `checkpoints/`, `runs/`, `batches/` (local sink). Discovery JSON is a slim index (`listingRefs` + metadata); raw bodies travel on SQS. Run summaries: [docs/BAANKNET_RUN_SUMMARIES.md](docs/BAANKNET_RUN_SUMMARIES.md).
+**Output layout** under `output/baank_net/`: `discoveries/`, `checkpoints/` (plus `.processed.json`), `batches/` (local sink). Discovery JSON is a slim index (`listingRefs` + metadata); raw bodies travel on SQS.
 
 ## Production architecture
 

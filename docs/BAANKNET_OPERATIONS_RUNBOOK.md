@@ -65,9 +65,9 @@ Prod HTTP sink writes only what resume and ops need. Listing bodies travel on SQ
 
 | Artifact | Path | When |
 |----------|------|------|
-| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` | Always — resume cursor |
+| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` | Always — resume cursor; on finalize also stores run-complete totals |
+| Processed markers | `output/baank_net/checkpoints/{clientRunId}.processed.json` | Worker skip list on resume |
 | Discovery index | `output/baank_net/discoveries/{clientRunId}.json` | Always — listingRefs + counts (no raw listings) |
-| Crawl run summary | `output/baank_net/runs/{clientRunId}/crawl-run-summary.json` | Always — one small ops file |
 | Batch envelopes | `output/baank_net/batches/{clientRunId}/batch-*.json` | Local JSON sink only |
 
 SQS property messages include `{ schemaVersion, kind, clientRunId, propertyDetailId, discoveredOnPage, listing }`. Workers process from the message. The daemon also enqueues an `enumeration_complete` control message when discovery finishes. The API is the durable record of accepted properties.
@@ -75,13 +75,13 @@ SQS property messages include `{ schemaVersion, kind, clientRunId, propertyDetai
 ### Log lines to watch
 
 ```text
-Run started: run start clientRunId=...
+Run started: clientRunId=... source=BAANKNET resumed=...
 Runtime policy: status=ACTIVE nextRunAt=...
 Page N: hits=... admitted=... duplicates=...
 Batch durably accepted batchId=... seq=...
 Checkpoint advanced after enumeration for run ... completed page N, next page N+1
 Draining queued properties before page enumeration
-Run summary: run clientRunId=... phase=finished ...
+Run finished exit=... clientRunId=... pages=... discovered=... submitted=...
 ```
 
 ---
@@ -91,9 +91,9 @@ Run summary: run clientRunId=... phase=finished ...
 ### Scraper side
 
 1. Note `clientRunId` from **Run started** log.
-2. After finish, read **Run summary** line or open `crawl-run-summary.json`.
-3. Check `failure.category`: `none`, `source`, `parsing`, `validation`, `backend`.
-4. On incomplete runs, read `checkpoint.nextPage` and `lastAcceptedBatchSequence`.
+2. After finish, read discovery JSON and/or the **Run finished** log line.
+3. On incomplete runs, read `checkpoint.nextPage` and `lastAcceptedBatchSequence`.
+4. Worker resume uses `{clientRunId}.processed.json` to skip already-accepted properties.
 
 ### API side
 
@@ -102,17 +102,17 @@ Run summary: run clientRunId=... phase=finished ...
 # GET /api/v1/ingestion/runs/{crawlRunId}
 ```
 
-Compare `lastAcceptedSequence` and `receivedCount` with scraper summary counters.
+Compare `lastAcceptedSequence` and `receivedCount` with discovery counts and batch logs.
 
 ### Reconciliation helper
 
 ```python
 from scrapers.sources.baank_net.e2e_reconcile import (
-    totals_from_run_summary_json,
+    totals_from_batch_summary,
     reconcile_with_api,
     format_reconcile_report,
 )
-# scraper_totals = totals_from_run_summary_json(json.load(...))
+# scraper_totals = totals_from_batch_summary(scraper.last_batch_run)
 # result = reconcile_with_api(scraper_totals, service.get_run(crawl_run_id))
 # print(format_reconcile_report(result))
 ```
@@ -127,15 +127,13 @@ from scrapers.sources.baank_net.e2e_reconcile import (
 | Exit **2** | Bad config / missing credential / TARGETED+caps | Fix `.env`; see preflight errors |
 | Exit **3** | Policy pause mid-crawl | Checkpoint kept; resume when active |
 | Exit **130** | Ctrl+C / SIGTERM | Resume with `--resume` or auto-resume (<24h) |
-| Exit **1** | Scrape or handoff failure | Check `failure.category` in summary |
+| Exit **1** | Scrape or handoff failure | Check logs / discovery `error` / handoff failure log |
 | Handoff **401/403** | Bad or revoked credential | Rotate key in admin |
 | SQS queue missing | LocalStack not started / AWS queue not created | `docker compose -f docker-compose.localstack.yml up -d` |
 | Stuck properties after crash | Messages in-flight or not visible | Resume same `clientRunId`; drain runs at start |
 | `isComplete=false` with DLQ | Permanent mapping/validation failures | Inspect `{queue}-dlq` messages |
 | Count mismatch | Partial page before checkpoint | See §7; re-run reconcile |
 | Duplicate log lines | Logger propagation | Cosmetic; ignore |
-
-Failure categories align with [BAANKNET_RUN_SUMMARIES.md](BAANKNET_RUN_SUMMARIES.md).
 
 ---
 
@@ -219,13 +217,11 @@ pytest -m integration tests/integration/test_baanknet_e2e.py -q
 | Legal docs / OCR | Out of scope (#19) |
 | Stale listing review | Only after API `COMPLETED` + `isComplete=true` |
 | Daemon exact schedule | Poll interval 300s; runs may start a few minutes after `nextRunAt` |
-| `changed` counter in run summary | Backend-owned; scraper emits `0` |
 
 ---
 
 ## Related docs
 
 - [BAANKNET_RUN_COMMAND.md](BAANKNET_RUN_COMMAND.md) — scheduler command
-- [BAANKNET_RUN_SUMMARIES.md](BAANKNET_RUN_SUMMARIES.md) — run summary JSON
 - [BAANKNET_RUNTIME_POLICY.md](BAANKNET_RUNTIME_POLICY.md) — `/me` scheduling
 - [INGESTION_CONTRACT_V1.md](INGESTION_CONTRACT_V1.md) — wire contract

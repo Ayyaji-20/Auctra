@@ -84,16 +84,18 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     assert summary["submittedRecordCount"] == 2
     assert summary["runState"] == "partial"
 
-    crawl_summary_path = (
+    checkpoint_path = (
         Path(batch_source_config.output_dir)
-        / "runs"
-        / scraper.last_batch_run.client_run_id
-        / "crawl-run-summary.json"
+        / "checkpoints"
+        / f"{scraper.last_batch_run.client_run_id}.json"
     )
-    crawl_summary = json.loads(crawl_summary_path.read_text(encoding="utf-8"))
-    assert crawl_summary["phase"] == "finished"
-    assert crawl_summary["clientRunId"] == scraper.last_batch_run.client_run_id
-    assert crawl_summary["counters"]["submitted"] == 2
+    checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+    assert checkpoint["clientRunId"] == scraper.last_batch_run.client_run_id
+    assert checkpoint["lastAcceptedBatchSequence"] == 2
+    assert checkpoint["status"] == "completed"
+    assert checkpoint["submittedRecordCount"] == 2
+    assert checkpoint["discoveredCount"] == 2
+    assert "endedAt" in checkpoint
 
 
 def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):

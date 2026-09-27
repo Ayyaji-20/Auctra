@@ -18,7 +18,6 @@ from scrapers.base.runtime_config import (
     HttpRuntimeConfigClient,
     RuntimeConfigClient,
 )
-from scrapers.crawl.run_summary import format_run_summary_line
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.checkpoint_policy import (
     log_run_resume_plan,
@@ -88,12 +87,7 @@ def run_one_crawl(
 
     discovery = scraper.last_discovery
     logger = get_logger(LOGGER_NAME)
-    if scraper.last_run_summary is not None:
-        logger.info(
-            "Crawl finished: %s",
-            format_run_summary_line(scraper.last_run_summary),
-        )
-    elif discovery is not None:
+    if discovery is not None:
         logger.info(
             "Crawl finished: %d auctions, pages=%d state=%s complete=%s",
             len(auctions),
@@ -101,6 +95,8 @@ def run_one_crawl(
             discovery.run_state,
             discovery.is_complete,
         )
+    else:
+        logger.info("Crawl finished: %d auctions", len(auctions))
 
 
 def build_run_crawl(

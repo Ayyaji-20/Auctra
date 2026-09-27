@@ -134,7 +134,9 @@ class WorkerRunSession:
         if inventory is None:
             return False
         if not isinstance(self.batch_sink, HttpBatchSink):
-            self._finalize_local_run()
+            summary = self._build_run_summary(inventory)
+            self.batch_sink.write_run_summary(summary)
+            self._finalize_local_run(summary)
             return True
 
         summary = self._build_run_summary(inventory)
@@ -158,7 +160,7 @@ class WorkerRunSession:
                     self.client_run_id,
                 )
                 return False
-        self._finalize_local_run()
+        self._finalize_local_run(summary)
         return True
 
     def _enumeration_is_finished(self) -> bool:
@@ -243,9 +245,28 @@ class WorkerRunSession:
         )
         return accepted
 
-    def _finalize_local_run(self) -> None:
+    def _finalize_local_run(self, summary: BatchRunSummary | None = None) -> None:
         if self.checkpoint_store is not None:
-            self.checkpoint_store.finalize(self.client_run_id)
+            ended_at = (
+                datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+            )
+            self.checkpoint_store.finalize(
+                self.client_run_id,
+                ended_at=ended_at,
+                discovered_count=(
+                    summary.discovered_count if summary is not None else None
+                ),
+                submitted_record_count=(
+                    summary.submitted_record_count if summary is not None else None
+                ),
+                locally_rejected_count=(
+                    summary.locally_rejected_count if summary is not None else None
+                ),
+                is_complete=summary.is_complete if summary is not None else None,
+                last_accepted_batch_sequence=(
+                    summary.last_sequence if summary is not None else None
+                ),
+            )
         self.run_complete_reported = True
 
 
