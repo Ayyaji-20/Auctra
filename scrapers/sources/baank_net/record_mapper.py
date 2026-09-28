@@ -55,10 +55,9 @@ REQUIRED_FIELD_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 
+# Why a listing was rejected or flagged, in wire-report shape
 @dataclass(frozen=True)
 class MappingIssue:
-    """Why a listing was rejected or flagged, in wire-report shape."""
-
     property_detail_id: str | None
     reason: str
     fields: list[str]
@@ -197,9 +196,7 @@ def _property_from_sources(
         ownership_type=map_ownership_type(
             pick_str(sources, "ownershipType", "propertyOwnershipType")
         ),
-        title_deed_type=pick_str(
-            sources, "titleDeedType", "propertyTitleDeedType"
-        ),
+        title_deed_type=pick_str(sources, "titleDeedType", "propertyTitleDeedType"),
         owner_name=pick_str(sources, "ownerName"),
         borrower_name=pick_str(sources, "borrowerName"),
         borrower_address=pick_str(sources, "borrowerAddress"),
@@ -284,9 +281,7 @@ def _auction_from_sources(
     return AuctionSubmission(
         source_name=SOURCE_LISTING_PREFIX,
         external_id=property_detail_id,
-        external_property_id=pick_id(
-            sources, "propertyUniqueId", "bankPropertyId"
-        ),
+        external_property_id=pick_id(sources, "propertyUniqueId", "bankPropertyId"),
         bank_name=required.bank_name,
         bank_branch=pick_str(sources, "branch", "departmentName"),
         bank_address=pick_str(sources, "bankAddress"),
@@ -315,9 +310,7 @@ def _auction_from_sources(
         emd_deadline_at=pick_datetime(sources, "emdEndTime", "emdDeadlineAt"),
         emd_starts_at=pick_datetime(sources, "emdStartTime", "emdStartsAt"),
         inspection_at=pick_datetime(sources, "inspectionStart", "inspectionAt"),
-        inspection_ends_at=pick_datetime(
-            sources, "inspectionEnd", "inspectionEndsAt"
-        ),
+        inspection_ends_at=pick_datetime(sources, "inspectionEnd", "inspectionEndsAt"),
         legal_action=pick_str(sources, "legalAction"),
         possession_status=possession,
         contact_name=pick_str(sources, "inspectionName", "contactName"),

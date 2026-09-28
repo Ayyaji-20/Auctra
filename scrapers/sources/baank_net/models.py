@@ -9,9 +9,9 @@ from utils.json_types import JsonValue
 RunState = Literal["running", "complete", "limited", "failed", "aborted"]
 
 
+# Resolved identity for a new or resumed crawl run.
 @dataclass(frozen=True)
 class CrawlRunIdentity:
-    """Resolved identity for a new or resumed crawl run."""
 
     client_run_id: str
     start_page: int
@@ -19,10 +19,9 @@ class CrawlRunIdentity:
     run_started_at: datetime
 
 
+# One discovered listing reference. Page position is never identity.
 @dataclass
 class BaankNetListingRef:
-    """One discovered listing reference. Page position is never identity."""
-
     property_detail_id: str
     source_url: str
     discovered_on_page: int
@@ -30,9 +29,9 @@ class BaankNetListingRef:
     raw_source: dict[str, JsonValue] = field(default_factory=dict)
 
 
+# Outcome of parsing a single listing page envelope.
 @dataclass
 class DiscoveryPageResult:
-    """Outcome of parsing a single listing page envelope."""
 
     requested_page: int
     current_page: int
@@ -43,9 +42,9 @@ class DiscoveryPageResult:
     continuation_exhausted: bool
 
 
+# Prior discovery output reloaded when resuming an interrupted crawl."
 @dataclass(frozen=True)
 class DiscoveryResumeState:
-    """Prior discovery output reloaded when resuming an interrupted crawl."""
 
     listing_refs: list[BaankNetListingRef]
     raw_properties: list[dict[str, JsonValue]]
@@ -56,9 +55,9 @@ class DiscoveryResumeState:
     pagination_loop_detected: bool
 
 
+# Outcome of a full discovery walk across listing pages.
 @dataclass
 class DiscoveryRunResult:
-    """Outcome of a full discovery walk across listing pages."""
 
     filters: dict[str, JsonValue]
     page_size: int

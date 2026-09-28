@@ -18,6 +18,7 @@ from scrapers.sources.baank_net.parsing import (
 from utils.json_types import JsonValue
 
 
+# Parses a discovery response from the BAANKNET listing endpoint.
 def parse_listing_envelope(
     body: JsonValue,
 ) -> tuple[list[dict[str, JsonValue]], int, int, int]:

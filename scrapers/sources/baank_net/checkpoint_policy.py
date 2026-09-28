@@ -15,9 +15,9 @@ from utils.json_types import JsonObject
 ACTIVE_STATUS = "active"
 
 
+# Checks whether a checkpoint is active, fresh, and in-scope for the current crawl run.
 @dataclass(frozen=True)
 class AutoResumeDecision:
-    """Outcome of scanning checkpoints for a fresh in-scope resume target."""
 
     checkpoint: CrawlCheckpoint | None
     expired_discarded: int = 0
@@ -47,9 +47,9 @@ class RunResumePlan:
     def starts_new_run(self) -> bool:
         return self.client_run_id is None
 
+    # Discovery is finished; the worker still has to drain and close the run.
     @property
     def awaits_worker(self) -> bool:
-        """Discovery is finished; the worker still has to drain and close the run."""
         return (
             self.checkpoint is not None
             and self.checkpoint.enumeration_complete
@@ -100,11 +100,11 @@ def is_resumable(
     return is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope)
 
 
+# Read every readable checkpoint in the directory; skip corrupt files.
 def load_checkpoints(
     store: CheckpointStore,
     checkpoint_dir: Path,
 ) -> list[CrawlCheckpoint]:
-    """Read every readable checkpoint in the directory; skip corrupt files."""
     checkpoints: list[CrawlCheckpoint] = []
     for path in sorted(checkpoint_dir.glob("*.json")):
         try:
@@ -116,13 +116,13 @@ def load_checkpoints(
     return checkpoints
 
 
+# Resume the newest fresh active checkpoint; count expired ones as discarded.
 def resolve_auto_resume(
     checkpoint_dir: Path,
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
 ) -> AutoResumeDecision:
-    """Resume the newest fresh active checkpoint; count expired ones as discarded."""
     if not checkpoint_dir.is_dir():
         return AutoResumeDecision(checkpoint=None, expired_discarded=0)
 
@@ -149,13 +149,13 @@ def resolve_auto_resume(
     )
 
 
+# Return the newest active checkpoint that is in scope and not expired."
 def find_resumable_checkpoint(
     checkpoint_dir: Path,
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
 ) -> CrawlCheckpoint | None:
-    """Return the newest active checkpoint that is in scope and not expired."""
     return resolve_auto_resume(
         checkpoint_dir,
         crawl_scope=crawl_scope,
@@ -163,6 +163,7 @@ def find_resumable_checkpoint(
     ).checkpoint
 
 
+# Prefer an explicit id; otherwise auto-resume a fresh in-scope checkpoint.
 def plan_run_resume(
     checkpoint_dir: Path,
     *,
@@ -170,7 +171,6 @@ def plan_run_resume(
     max_age_hours: int,
     explicit_resume_id: str | None = None,
 ) -> RunResumePlan:
-    """Prefer an explicit id; otherwise auto-resume a fresh in-scope checkpoint."""
     if explicit_resume_id:
         return RunResumePlan(
             client_run_id=explicit_resume_id,

@@ -1,5 +1,3 @@
-"""Parse BaankNet detail envelopes and map property documents/photos."""
-
 from __future__ import annotations
 
 from models.auction import DocumentRef
@@ -10,6 +8,7 @@ from utils.asset_mime import filename_from_url, infer_document_mime, infer_photo
 from utils.json_types import JsonValue
 
 
+# Parse BaankNet detail envelopes and map property documents/photos.
 def detail_record(body: JsonValue) -> dict[str, JsonValue] | None:
     if not isinstance(body, dict):
         return None
@@ -72,10 +71,9 @@ def map_property_documents(
             or non_empty_str(item.get("id"))
             or f"{property_detail_id}:doc:{index + 1}"
         )
-        storage_filename = (
-            non_empty_str(item.get("revisedFileName"))
-            or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
-        )
+        storage_filename = non_empty_str(
+            item.get("revisedFileName")
+        ) or filename_from_url(url, fallback=f"document-{index + 1}.pdf")
         original_filename = (
             non_empty_str(item.get("actualFileName"))
             or non_empty_str(item.get("fileName"))
@@ -120,10 +118,9 @@ def map_property_photos(
             or non_empty_str(item.get("id"))
             or f"{property_detail_id}:photo:{index + 1}"
         )
-        storage_filename = (
-            non_empty_str(item.get("revisedFileName"))
-            or filename_from_url(url, fallback=f"photo-{index + 1}.jpg")
-        )
+        storage_filename = non_empty_str(
+            item.get("revisedFileName")
+        ) or filename_from_url(url, fallback=f"photo-{index + 1}.jpg")
         original_filename = (
             non_empty_str(item.get("actualFileName"))
             or non_empty_str(item.get("fileName"))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from email.iterators import walk
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -18,9 +19,9 @@ from scrapers.workqueue.processor import PropertyWorkQueueProcessor
 from utils.json_types import JsonValue
 
 
+# Mutable state for one discovery walk.
 @dataclass
 class DiscoveryProgress:
-    """Mutable state for one discovery walk."""
 
     listing_refs: list[BaankNetListingRef] = field(default_factory=list)
     raw_properties: list[dict[str, JsonValue]] = field(default_factory=list)
@@ -28,9 +29,9 @@ class DiscoveryProgress:
     start_page: int = 1
 
 
+# Terminal discovery-walk result.
 @dataclass(frozen=True)
 class DiscoveryStop:
-    """Terminal discovery-walk result."""
 
     stop_reason: str
     run_state: RunState

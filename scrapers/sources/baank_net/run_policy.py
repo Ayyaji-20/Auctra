@@ -9,9 +9,9 @@ from scrapers.base.runtime_config import ScraperRuntimeConfig
 from scrapers.sources.baank_net import exit_codes as codes
 
 
+# Whether a scheduled run should crawl now, or exit without source work.
 @dataclass(frozen=True)
 class RunStartDecision:
-    """Whether a scheduled run should crawl now, or exit without source work."""
 
     exit_code: int
     reason: str | None = None

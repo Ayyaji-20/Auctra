@@ -173,7 +173,9 @@ def save_discovery_summary(
     return str(path)
 
 
-def save_raw_json(scraper: BaankNetScraper, properties: list[dict[str, JsonValue]]) -> str:
+def save_raw_json(
+    scraper: BaankNetScraper, properties: list[dict[str, JsonValue]]
+) -> str:
     refs = [
         BaankNetListingRef(
             property_detail_id=str(item.get("propertyDetailId")),
