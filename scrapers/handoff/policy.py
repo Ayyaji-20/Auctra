@@ -13,6 +13,7 @@ from services.auctra_api import (
 from utils.http_client import HttpError
 
 
+# Decides whether an error is retryable or terminal.
 class HandoffAction(str, Enum):
     RETRY = "retry"
     FAIL = "fail"
@@ -25,7 +26,8 @@ class HandoffDecision:
     message: str
     retryable: bool
 
-#Codes that indicate a permanent error.
+
+# Codes that indicate a permanent error.
 _PERMANENT_ENVELOPE_CODES = frozenset(
     {
         "UNAUTHORIZED",
@@ -44,7 +46,8 @@ _PERMANENT_ENVELOPE_CODES = frozenset(
     }
 )
 
-#Map transport/API failures to retry or terminal handoff behavior.
+
+# Map transport/API failures to retry or terminal handoff behavior.
 def classify_handoff_error(exc: Exception) -> HandoffDecision:
     if isinstance(exc, ApiEnvelopeError):
         retryable = exc.retryable and exc.code not in _PERMANENT_ENVELOPE_CODES

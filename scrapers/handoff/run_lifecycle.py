@@ -18,7 +18,8 @@ from utils.logger import redact_secrets
 
 SleepFn = Callable[[float], None]
 
-#Report a terminal crawl failure to the API .
+
+# Report a terminal crawl failure to the API .
 def report_run_failure(
     sink: HttpBatchSink,
     *,
@@ -56,6 +57,7 @@ def report_run_failure(
         )
 
 
+# Submit run-complete to the API; return True when accepted
 def report_run_complete_with_retry(
     sink: HttpBatchSink,
     request: JsonObject,
@@ -66,7 +68,6 @@ def report_run_complete_with_retry(
     max_attempts: int = 3,
     sleep: SleepFn = time.sleep,
 ) -> bool:
-    """Submit run-complete to the API; return True when accepted."""
     if max_attempts <= 0:
         raise ValueError("max_attempts must be greater than 0")
 
@@ -85,7 +86,10 @@ def report_run_complete_with_retry(
         except Exception as exc:
             last_error = exc
             decision = classify_handoff_error(exc)
-            if isinstance(exc, ApiEnvelopeError) and decision.action is HandoffAction.FAIL:
+            if (
+                isinstance(exc, ApiEnvelopeError)
+                and decision.action is HandoffAction.FAIL
+            ):
                 logger.error(
                     "Run-complete rejected clientRunId=%s code=%s error=%s",
                     client_run_id,
@@ -117,7 +121,10 @@ def report_run_complete_with_retry(
     return False
 
 
-def _server_status(sink: HttpBatchSink, logger: logging.Logger) -> CrawlRunStatus | None:
+# Fetches run status from the server using the sink’s ingestion service.
+def _server_status(
+    sink: HttpBatchSink, logger: logging.Logger
+) -> CrawlRunStatus | None:
     try:
         status = sink.ingestion_service.get_run(sink.crawl_run_id)
     except Exception:
@@ -153,12 +160,12 @@ def _acknowledged_sequence(
     return status.last_accepted_sequence
 
 
+# Make sure the local completion request matches the server’s real totals
 def _align_complete_request(
     sink: HttpBatchSink,
     request: JsonObject,
     logger: logging.Logger,
 ) -> JsonObject:
-    """Close with the server's totals. A resumed worker only counted its own batches."""
     status = _server_status(sink, logger)
     if status is None:
         return request
