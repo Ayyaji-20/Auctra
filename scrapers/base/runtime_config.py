@@ -8,16 +8,16 @@ from typing import Protocol
 from config.settings import Settings
 from services.auctra_api import ApiClientConfig, IngestionService
 from services.auctra_api.errors import AuctraApiError
-from utils.datetime_utils import require_iso_datetime_utc
+from utils.datetime_utils import require_iso_to_utc_datetime
 from utils.json_types import JsonObject
 
 DEFAULT_SCHEDULE_INTERVAL_SECONDS = 86400
 ACTIVE_STATUS = "ACTIVE"
 
 
+# Runtime policy from GET /api/v1/ingestion/me
 @dataclass(frozen=True)
 class ScraperRuntimeConfig:
-    """Runtime policy from GET /api/v1/ingestion/me (M5 daemon schedule)."""
 
     status: str
     next_run_at: datetime | None
@@ -31,8 +31,6 @@ class ScraperRuntimeConfig:
         return self.status == ACTIVE_STATUS
 
     def is_run_time(self, now: datetime) -> bool:
-
-
         """A null nextRunAt means no crawl is scheduled"""
         if not self.is_active:
             return False
@@ -48,7 +46,7 @@ class RuntimeConfigClient(Protocol):
 def parse_next_run_at(value: object) -> datetime | None:
     if value is None or value == "":
         return None
-    return require_iso_datetime_utc(value, "nextRunAt")
+    return require_iso_to_utc_datetime(value, "nextRunAt")
 
 
 def parse_permissions(value: object) -> tuple[str, ...]:
@@ -85,12 +83,10 @@ def parse_runtime_config(payload: JsonObject) -> ScraperRuntimeConfig:
     )
 
 
+# One-line human summary for operator logs.
 def format_runtime_policy_line(runtime: ScraperRuntimeConfig) -> str:
-    """One-line human summary for operator logs."""
     next_run = (
-        runtime.next_run_at.isoformat()
-        if runtime.next_run_at is not None
-        else "null"
+        runtime.next_run_at.isoformat() if runtime.next_run_at is not None else "null"
     )
     parts = [
         f"status={runtime.status}",
@@ -111,15 +107,17 @@ def log_runtime_policy(
     logger.info("%s", format_runtime_policy_line(runtime))
 
 
+# Fetches scraper runtime policy from GET /api/v1/ingestion/me.
 class HttpRuntimeConfigClient:
-    """Fetches scraper runtime policy from GET /api/v1/ingestion/me."""
 
     def __init__(self, service: IngestionService) -> None:
         self._service = service
         self._last: ScraperRuntimeConfig | None = None
 
     @classmethod
-    def from_settings(cls, settings: Settings, *, scraper_name: str) -> HttpRuntimeConfigClient:
+    def from_settings(
+        cls, settings: Settings, *, scraper_name: str
+    ) -> HttpRuntimeConfigClient:
         base_url = settings.auctra_api_base_url
         credential = settings.get_scraper_credential(scraper_name)
         if not base_url or not credential:

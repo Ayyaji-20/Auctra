@@ -5,9 +5,8 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from config.settings import Settings
 
 
+# Shared daemon loop settings for long-running scraper processes.
 class DaemonConfig(BaseModel):
-    """Shared daemon loop settings for long-running scraper processes."""
-
     model_config = ConfigDict(extra="ignore")
 
     polling_interval_seconds: int = 300

@@ -9,7 +9,7 @@ from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from utils.datetime_utils import require_iso_datetime_utc
+from utils.datetime_utils import require_iso_to_utc_datetime
 from utils.json_types import JsonObject
 
 ACTIVE_STATUS = "active"
@@ -58,7 +58,7 @@ class RunResumePlan:
 
 
 def checkpoint_age(checkpoint: CrawlCheckpoint) -> timedelta:
-    updated = require_iso_datetime_utc(checkpoint.updated_at, "updated_at")
+    updated = require_iso_to_utc_datetime(checkpoint.updated_at, "updated_at")
     return datetime.now(timezone.utc) - updated
 
 

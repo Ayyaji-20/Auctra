@@ -17,7 +17,8 @@ from utils.logger import get_logger
 # Sleep between shutdown checks so Ctrl+C stays responsive.
 SHUTDOWN_CHECK_SECONDS = 1.0
 
-#States of the daemon.
+
+# States of the daemon.
 class DaemonState(str, Enum):
     SHUTDOWN = "shutdown"
     WAIT_CONFIG_ERROR = "wait_config_error"
@@ -25,7 +26,8 @@ class DaemonState(str, Enum):
     WAIT_SCHEDULE = "wait_schedule"
     RUN_CRAWL = "run_crawl"
 
-#States where the daemon should wait instead of crawling.
+
+# States where the daemon should wait instead of crawling.
 WAIT_STATES = frozenset(
     {
         DaemonState.WAIT_CONFIG_ERROR,
@@ -50,14 +52,16 @@ class ShutdownController:
 class RuntimeConfigSource(Protocol):
     def fetch(self) -> ScraperRuntimeConfig: ...
 
-#Get the current UTC time.
+
+# Get the current UTC time.
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
-#Everything a state handler needs, so handlers stay single-argument.
+
+# Everything a state handler needs, so handlers stay single-argument.
 @dataclass
 class DaemonContext:
-    
+
     config: DaemonConfig
     run_crawl: Callable[[], None]
     shutdown: ShutdownController = field(default_factory=ShutdownController)
@@ -94,7 +98,8 @@ def sleep_polling_interval(
         remaining = deadline - monotonic_fn()
         sleep_fn(min(SHUTDOWN_CHECK_SECONDS, max(0.0, remaining)))
 
-#Single place that decides what the daemon does next.
+
+# Single place that decides what the daemon does next.
 def resolve_daemon_state(
     runtime: ScraperRuntimeConfig | None,
     *,
@@ -111,7 +116,8 @@ def resolve_daemon_state(
         return DaemonState.WAIT_SCHEDULE
     return DaemonState.RUN_CRAWL
 
-#Human-readable cause for a wait state, used only for logging.
+
+# Human-readable cause for a wait state, used only for logging.
 def describe_wait_reason(
     state: DaemonState,
     runtime: ScraperRuntimeConfig | None,
@@ -130,7 +136,8 @@ def describe_wait_reason(
     )
     return f"before scheduled run time ({next_run})"
 
-#Fetch runtime policy. A daemon must survive a flaky control-plane.
+
+# Fetch runtime policy. A daemon must survive a flaky control-plane.
 def poll_runtime_config(
     config_client: RuntimeConfigSource,
     *,
@@ -142,7 +149,8 @@ def poll_runtime_config(
         logger.exception("Could not fetch runtime config")
         return None
 
-#Handles the waiting states.
+
+# Handles the waiting states.
 def handle_wait(
     ctx: DaemonContext,
     *,
@@ -156,7 +164,8 @@ def handle_wait(
     )
     ctx.sleep_until_next_poll()
 
-#Run the crawl.
+
+# Run the crawl.
 def handle_run_crawl(
     ctx: DaemonContext,
     *,
@@ -171,9 +180,7 @@ def handle_run_crawl(
         return
     except ScrapeError as exc:
         label = (
-            "Batch handoff failed"
-            if isinstance(exc, HandoffError)
-            else "Crawl failed"
+            "Batch handoff failed" if isinstance(exc, HandoffError) else "Crawl failed"
         )
         ctx.logger.exception("%s; daemon will retry after poll interval", label)
         ctx.sleep_until_next_poll()
@@ -188,7 +195,7 @@ def handle_run_crawl(
     ctx.sleep_until_next_poll()
 
 
-#Handle one daemon state. Returns False when the loop should exit.
+# Handle one daemon state. Returns False when the loop should exit.
 def dispatch_daemon_state(
     state: DaemonState,
     ctx: DaemonContext,
@@ -210,7 +217,8 @@ def dispatch_daemon_state(
             raise ValueError(f"Unhandled daemon state: {state}")
     return not ctx.shutdown.requested
 
-#Main function that keeps the daemon running.
+
+# Main function that keeps the daemon running.
 def run_daemon_loop(
     *,
     daemon_config: DaemonConfig,

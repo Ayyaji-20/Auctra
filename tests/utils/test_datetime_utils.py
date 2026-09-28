@@ -11,7 +11,7 @@ from utils.datetime_utils import (
     normalize_iso_text,
     parse_iso_datetime,
     parse_iso_datetime_utc,
-    require_iso_datetime_utc,
+    require_iso_to_utc_datetime,
 )
 
 
@@ -50,9 +50,9 @@ def test_parse_iso_datetime_utc_normalizes():
     )
 
 
-def test_require_iso_datetime_utc_raises_with_field_name():
+def test_require_iso_to_utc_datetime_raises_with_field_name():
     with pytest.raises(ValueError, match="nextRunAt"):
-        require_iso_datetime_utc("nope", "nextRunAt")
+        require_iso_to_utc_datetime("nope", "nextRunAt")
 
 
 def test_parse_iso_datetime_returns_datetime_not_date_for_full_timestamp():
