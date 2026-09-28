@@ -36,7 +36,7 @@ class BaseScraper(ABC):
 
         self.logger = get_logger(self.scraper_name)
 
-        self.api_key = settings.get_api_key(self.scraper_name)
+        self.api_key = settings.get_source_api_key(self.scraper_name)
         if self.requires_api_key and not self.api_key:
             raise ScrapeError(
                 f"API key required for scraper '{self.scraper_name}'. "
@@ -102,7 +102,9 @@ class BaseScraper(ABC):
             separator = "&" if "?" in path else "?"
             path = f"{path}{separator}{query_string}"
 
-        logged_url = redact_url(f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint)
+        logged_url = redact_url(
+            f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint
+        )
         self.logger.info("Fetching: %s %s", method, logged_url)
 
         try:
@@ -155,7 +157,9 @@ class BaseScraper(ABC):
         auctions: list[AuctionSubmission],
     ) -> None:
         if not isinstance(auctions, list):
-            raise ScrapeError("scrape() must return a list of AuctionSubmission objects")
+            raise ScrapeError(
+                "scrape() must return a list of AuctionSubmission objects"
+            )
         for auction in auctions:
             if not isinstance(auction, AuctionSubmission):
                 raise ScrapeError(

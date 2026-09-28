@@ -219,7 +219,7 @@ class Settings(BaseSettings):
             raise ValueError(f"Batch size must be greater than 0, got {size}")
         return min(size, V1_LIMITS["maxBatchRecords"])
 
-    def get_api_key(self, scraper_name: str) -> str | None:
+    def get_source_api_key(self, scraper_name: str) -> str | None:
         return self._lookup(f"{scraper_name.lower()}_api_key")
 
     def get_scraper_credential(self, scraper_name: str) -> str | None:

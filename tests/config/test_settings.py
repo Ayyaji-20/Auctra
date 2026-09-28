@@ -6,30 +6,32 @@ from pydantic import ValidationError
 from config.settings import Settings
 
 
-def test_get_api_key_from_constructor_kwargs():
+def test_get_source_api_key_from_constructor_kwargs():
     settings = Settings(bank_a_api_key="from-kwargs", _env_file=None)
-    assert settings.get_api_key("bank_a") == "from-kwargs"
-    assert settings.get_api_key("BANK_A") == "from-kwargs"
+    assert settings.get_source_api_key("bank_a") == "from-kwargs"
+    assert settings.get_source_api_key("BANK_A") == "from-kwargs"
 
 
-def test_get_api_key_from_os_environ(monkeypatch: pytest.MonkeyPatch):
+def test_get_source_api_key_from_os_environ(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("BANK_A_API_KEY", "from-os-env")
     settings = Settings(_env_file=None)
-    assert settings.get_api_key("bank_a") == "from-os-env"
+    assert settings.get_source_api_key("bank_a") == "from-os-env"
 
 
-def test_get_api_key_from_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_get_source_api_key_from_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     env_file = tmp_path / ".env"
     env_file.write_text("BANK_B_API_KEY=from-env-file\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
     settings = Settings(_env_file=str(env_file))
-    assert settings.get_api_key("bank_b") == "from-env-file"
+    assert settings.get_source_api_key("bank_b") == "from-env-file"
 
 
-def test_get_api_key_missing_returns_none():
+def test_get_source_api_key_missing_returns_none():
     settings = Settings(_env_file=None)
-    assert settings.get_api_key("unknown_bank") is None
+    assert settings.get_source_api_key("unknown_bank") is None
 
 
 def test_get_scraper_credential_from_os_environ(monkeypatch: pytest.MonkeyPatch):
