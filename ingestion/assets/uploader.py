@@ -58,9 +58,8 @@ def _stored_asset_ref(
         original_filename=original_filename,
     )
 
-
+#Skip if the asset is a video file based on its MIME type or file extension.
 def _is_skipped_video_asset(document: DocumentRef) -> bool:
-    """True for video files we never upload (property still continues)."""
     mime = (document.mime_type or "").strip().lower()
     if mime.startswith("video/"):
         return True

@@ -8,10 +8,9 @@ from ingestion.v1.envelope import build_complete_request
 from utils.json_types import JsonObject
 
 
+# This module contains functions for building and interpreting inventory data for the ingestion process.
 @dataclass(frozen=True)
 class DiscoveryInventory:
-    """Deduped discovery outcome used to build a run-complete inventory report."""
-
     run_state: str
     is_complete: bool
     discovered_count: int
@@ -52,7 +51,6 @@ def may_report_run_complete(
 
 
 def supports_stale_review(*, api_status: str, is_complete: bool) -> bool:
-    """Documented gate: only a committed complete inventory run may infer absence."""
     return api_status == "COMPLETED" and is_complete
 
 

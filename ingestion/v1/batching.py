@@ -45,8 +45,8 @@ def _batch_id(client_run_id: str, sequence: int) -> str:
     return f"{client_run_id}:{sequence:04d}"
 
 
+# Bounded in-memory buffer that emits v1 wire batches on size or max wait.
 class BatchBuffer:
-    """Bounded in-memory buffer that emits v1 wire batches on size or max wait."""
 
     def __init__(
         self,
@@ -181,7 +181,9 @@ class BatchBuffer:
         self._next_assign_sequence += 1
         batch_id = _batch_id(self._client_run_id, sequence)
         records = self._records
-        batch = build_batch_request(batch_id=batch_id, sequence=sequence, records=records)
+        batch = build_batch_request(
+            batch_id=batch_id, sequence=sequence, records=records
+        )
         body_bytes = estimate_body_bytes(batch)
         max_body = V1_LIMITS["maxBodyBytes"]
         if body_bytes > max_body:
