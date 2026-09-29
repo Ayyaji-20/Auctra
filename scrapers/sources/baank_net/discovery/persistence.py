@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net.constants import OUTPUT_FILE
 from scrapers.sources.baank_net.urls import source_detail_url
-from scrapers.sources.baank_net.discovery_state import (
+from scrapers.sources.baank_net.discovery.state import (
     build_resume_state,
     discovery_summary_payload,
     listing_refs_from_payload,

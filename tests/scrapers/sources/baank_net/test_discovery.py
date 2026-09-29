@@ -9,7 +9,7 @@ import pytest
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from scrapers.sources.baank_net.parsing import source_continuation_exhausted
+from scrapers.sources.baank_net.mapping.json_guards import source_continuation_exhausted
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,

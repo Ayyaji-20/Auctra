@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 
-from scrapers.workers.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 
 
 class _RecordingQueue:

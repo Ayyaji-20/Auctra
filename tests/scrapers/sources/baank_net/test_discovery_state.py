@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from scrapers.sources.baank_net.discovery_state import (
+from scrapers.sources.baank_net.discovery.state import (
     build_resume_state,
     discovery_summary_payload,
     listing_refs_from_payload,

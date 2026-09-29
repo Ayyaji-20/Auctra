@@ -6,7 +6,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.sources.baank_net.config import BaankNetConfig
-from scrapers.sources.baank_net.run_preflight import PreflightError, validate_run_preflight
+from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
 
 
 def test_preflight_allows_local_sink_without_api_credentials():

@@ -3,10 +3,7 @@ from __future__ import annotations
 from scrapers.base.exceptions import ScrapeError
 from utils.json_types import JsonValue
 
-# Low-level parsing utility file.
-
-
-# True when the source itself says there is nothing left to walk.
+#True when the source itself says there is nothing left to walk.
 def source_continuation_exhausted(
     *,
     current_page: int,

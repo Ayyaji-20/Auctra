@@ -23,7 +23,7 @@ from scrapers.sources.baank_net.checkpoint_policy import (
     log_run_resume_plan,
     plan_run_resume,
 )
-from scrapers.sources.baank_net.run_preflight import (
+from scrapers.sources.baank_net.run.preflight import (
     PreflightError,
     validate_run_preflight,
 )

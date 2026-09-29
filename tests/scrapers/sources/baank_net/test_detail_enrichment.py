@@ -6,7 +6,7 @@ from scrapers.sources.baank_net.detail_enrichment import (
     map_property_documents,
     map_property_photos,
 )
-from scrapers.sources.baank_net.record_mapper import map_baanknet_item
+from scrapers.sources.baank_net.mapping.record import map_baanknet_item
 from tests.scrapers.sources.baank_net.helpers import load_fixture
 
 

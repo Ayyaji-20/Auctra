@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from models.auction import DocumentRef
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.baank_net.mapping import as_bool, non_empty_str
-from scrapers.sources.baank_net.parsing import require_detail_data
+from scrapers.sources.baank_net.mapping.fields import as_bool, non_empty_str
+from scrapers.sources.baank_net.mapping.json_guards import require_detail_data
 from utils.asset_mime import filename_from_url, infer_document_mime, infer_photo_mime
 from utils.json_types import JsonValue
 

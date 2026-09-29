@@ -6,7 +6,7 @@ from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics, record_queue_heartbeat_failure
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from scrapers.sources.baank_net.run_preflight import PreflightError, validate_run_preflight
+from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
 from scrapers.workers.processor import (
     dead_letter_poison_message,
     dead_letter_received_message,
@@ -14,7 +14,7 @@ from scrapers.workers.processor import (
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.factory import create_property_work_queue
-from scrapers.workers.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import ReceivedWorkItem
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.loop import PropertyWorkerLoop

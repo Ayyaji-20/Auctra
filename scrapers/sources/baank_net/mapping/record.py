@@ -19,7 +19,7 @@ from scrapers.sources.baank_net.asset_kind import (
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
-from scrapers.sources.baank_net.mapping import (
+from scrapers.sources.baank_net.mapping.fields import (
     SourceMaps,
     classify_areas,
     label_from_value,

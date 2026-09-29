@@ -1,0 +1,383 @@
+#Crawl open/close/execute orchestration for BaankNetScraper.
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+from models.auction import AuctionSubmission
+from scrapers.base.exceptions import CrawlPausedError, ScrapeError
+from scrapers.crawl.run_metrics import record_queue_enqueued
+from scrapers.handoff import HandoffError
+from scrapers.sinks.http_batch import HttpBatchSink
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
+from scrapers.sources.baank_net.models import BaankNetListingRef
+from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.workers.processor import (
+    PropertyWorkQueueProcessor,
+    assert_no_foreign_run_messages,
+)
+from scrapers.workers.shutdown import ShutdownSignal
+
+if TYPE_CHECKING:
+    from scrapers.sources.baank_net.scraper import BaankNetScraper
+
+
+def open_crawl_run_context(
+    scraper: BaankNetScraper,
+    *,
+    drain_queue: bool,
+) -> CrawlRunContext:
+    checkpoint_store = scraper._create_checkpoint_store()
+    identity = scraper._resolve_run_identity(checkpoint_store)
+    scraper._configure_run_output_file(identity.client_run_id)
+
+    batch_sink = scraper._create_batch_sink(identity)
+    scraper.logger.info(
+        "Ingestion sink: %s",
+        "http" if isinstance(batch_sink, HttpBatchSink) else "local-json",
+    )
+    scraper._bind_server_crawl_run(checkpoint_store, batch_sink)
+    scraper._asset_uploader = scraper._create_asset_uploader(batch_sink)
+
+    work_queue = scraper._create_property_work_queue()
+    assert_no_foreign_run_messages(work_queue, identity.client_run_id)
+    scraper._active_queue_processor = None
+    if drain_queue:
+        shutdown = ShutdownSignal()
+        shutdown.install_handlers()
+        scraper._active_queue_processor = PropertyWorkQueueProcessor(
+            settings=scraper.settings,
+            queue=work_queue,
+            processed_store=scraper._processed_marker_store(identity.client_run_id),
+            metrics=scraper.run_metrics,
+            logger=scraper.logger,
+            client_run_id=identity.client_run_id,
+            process_listing=lambda raw, pid, page: scraper._process_one_listing_ref(
+                raw,
+                pid,
+                page,
+                collect=True,
+            ),
+            shutdown=shutdown,
+            on_run_failure=scraper._build_run_failure_reporter(
+                batch_sink,
+                client_run_id=identity.client_run_id,
+            ),
+        )
+
+    return CrawlRunContext(
+        checkpoint_store=checkpoint_store,
+        identity=identity,
+        batch_sink=batch_sink,
+        batch_buffer=scraper._create_batch_buffer(
+            identity,
+            batch_sink=batch_sink,
+            starting_sequence=scraper._resolve_starting_batch_sequence(
+                checkpoint_store,
+                batch_sink,
+                identity,
+            ),
+        ),
+        handoff=scraper._create_handoff_coordinator(),
+        observed_at=datetime.now(timezone.utc),
+        work_queue=work_queue,
+        drain_queue=drain_queue,
+    )
+
+
+def drain_work_queue_at_start(
+    scraper: BaankNetScraper,
+    ctx: CrawlRunContext,
+) -> None:
+    queue_processor = scraper._active_queue_processor
+    if queue_processor is None:
+        return
+    if (
+        ctx.work_queue.pending_count() == 0
+        and ctx.work_queue.not_visible_count() == 0
+    ):
+        return
+    scraper.logger.info("Draining queued properties before page enumeration")
+    queue_processor.drain_until_idle(
+        batch_buffer=ctx.batch_buffer,
+        batch_sink=ctx.batch_sink,
+        handoff=ctx.handoff,
+        observed_at=ctx.observed_at,
+        page=None,
+        crawl_run_id=scraper.last_crawl_run_id,
+        submit_incomplete_records=scraper.source_config.submit_incomplete_records,
+    )
+    scraper._submit_pending_batches(
+        ctx.batch_buffer,
+        ctx.batch_sink,
+        handoff=ctx.handoff,
+        page=None,
+        queue_processor=queue_processor,
+    )
+    scraper._sync_checkpoint_batch_sequence(
+        ctx.checkpoint_store,
+        ctx.client_run_id,
+        ctx.batch_buffer,
+    )
+
+
+def on_page_listings(
+    scraper: BaankNetScraper,
+    ctx: CrawlRunContext,
+    collected: list[AuctionSubmission],
+) -> Callable[[list[BaankNetListingRef], int], None]:
+    #Enqueue property IDs; listing payload travels with the SQS message.
+
+    def handler(refs: list[BaankNetListingRef], page: int) -> None:
+        scraper._last_page_map_skips = 0
+        if not refs:
+            return
+        work_items: list[PropertyWorkItem] = []
+        for ref in refs:
+            if ref.raw_source is None:
+                continue
+            work_items.append(
+                PropertyWorkItem(
+                    client_run_id=ctx.client_run_id,
+                    property_detail_id=ref.property_detail_id,
+                    discovered_on_page=page,
+                    listing=dict(ref.raw_source),
+                )
+            )
+        if not work_items:
+            return
+        ctx.work_queue.enqueue_many(work_items)
+        record_queue_enqueued(scraper.run_metrics, len(work_items))
+        scraper.logger.info(
+            "Enqueued %s properties to SQS clientRunId=%s page=%s",
+            len(work_items),
+            ctx.client_run_id,
+            page,
+        )
+
+    return handler
+
+
+def on_page_accepted(
+    scraper: BaankNetScraper,
+    ctx: CrawlRunContext,
+    should_continue: Callable[[], bool] | None,
+    collected: list[AuctionSubmission],
+) -> Callable[[int], None]:
+    #Checkpoint enumeration, drain SQS, and flush accepted batches.
+
+    def handler(page: int) -> None:
+        scraper._advance_checkpoint_after_enumeration(
+            ctx.checkpoint_store,
+            client_run_id=ctx.client_run_id,
+            completed_page=page,
+        )
+        if scraper._active_queue_processor is not None:
+            scraper._active_queue_processor.drain_until_idle(
+                batch_buffer=ctx.batch_buffer,
+                batch_sink=ctx.batch_sink,
+                handoff=ctx.handoff,
+                observed_at=ctx.observed_at,
+                page=page,
+                crawl_run_id=scraper.last_crawl_run_id,
+                submit_incomplete_records=scraper.source_config.submit_incomplete_records,
+            )
+            collected.extend(scraper._drained_auctions)
+            scraper._drained_auctions.clear()
+            scraper._submit_pending_batches(
+                ctx.batch_buffer,
+                ctx.batch_sink,
+                handoff=ctx.handoff,
+                page=page,
+                queue_processor=scraper._active_queue_processor,
+            )
+            scraper._sync_checkpoint_batch_sequence(
+                ctx.checkpoint_store,
+                ctx.client_run_id,
+                ctx.batch_buffer,
+            )
+        if should_continue is not None and not should_continue():
+            raise CrawlPausedError(
+                "Scraper disabled by runtime policy after page checkpoint"
+            )
+
+    return handler
+
+
+def close_crawl_run(
+    scraper: BaankNetScraper,
+    ctx: CrawlRunContext,
+    *,
+    scrape_error: ScrapeError | None,
+    run_aborted: bool,
+    started: float,
+) -> None:
+    #Always-run teardown: drain batches, report, and settle checkpoints.
+    queue_processor = scraper._active_queue_processor
+    if run_aborted or isinstance(scrape_error, HandoffError):
+        if queue_processor is not None:
+            queue_processor.abandon_pending_leases()
+    if (
+        scrape_error is None
+        and not run_aborted
+        and queue_processor is not None
+    ):
+        queue_processor.drain_until_idle(
+            batch_buffer=ctx.batch_buffer,
+            batch_sink=ctx.batch_sink,
+            handoff=ctx.handoff,
+            observed_at=ctx.observed_at,
+            page=None,
+            crawl_run_id=scraper.last_crawl_run_id,
+            submit_incomplete_records=scraper.source_config.submit_incomplete_records,
+        )
+        queue_processor.drain_final(
+            timeout_seconds=scraper.settings.sqs_final_drain_timeout_seconds,
+        )
+    if ctx.drain_queue:
+        scraper._finalize_batch_handoff(
+            ctx.batch_buffer,
+            ctx.batch_sink,
+            handoff=ctx.handoff,
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+            checkpoint_store=ctx.checkpoint_store,
+            client_run_id=ctx.client_run_id,
+            queue_processor=queue_processor,
+        )
+    if scrape_error is None and not run_aborted:
+        if ctx.drain_queue:
+            batch = scraper.last_batch_run
+            completed = ctx.checkpoint_store.finalize(
+                ctx.client_run_id,
+                ended_at=datetime.now(timezone.utc)
+                .replace(microsecond=0)
+                .isoformat(),
+                discovered_count=(
+                    batch.discovered_count if batch is not None else None
+                ),
+                submitted_record_count=(
+                    batch.submitted_record_count if batch is not None else None
+                ),
+                locally_rejected_count=(
+                    batch.locally_rejected_count if batch is not None else None
+                ),
+                is_complete=batch.is_complete if batch is not None else None,
+                last_accepted_batch_sequence=(
+                    batch.last_sequence if batch is not None else None
+                ),
+            )
+            scraper.last_checkpoint = completed
+        else:
+            finish_enumeration(scraper, ctx)
+    settle_final_discovery(scraper, run_aborted=run_aborted, started=started)
+
+
+def settle_final_discovery(
+    scraper: BaankNetScraper,
+    *,
+    run_aborted: bool,
+    started: float,
+) -> None:
+    discovery = scraper.last_discovery
+    if discovery is None:
+        return
+    if run_aborted:
+        discovery.run_state = "aborted"
+        discovery.is_complete = False
+        discovery.stop_reason = "interrupted"
+    discovery.duration_seconds = elapsed_seconds(started)
+    scraper.save_discovery_summary(discovery)
+
+
+def finish_enumeration(
+    scraper: BaankNetScraper,
+    ctx: CrawlRunContext,
+) -> None:
+    #Mark discovery done and tell workers they may report run-complete.
+    discovery = scraper.last_discovery
+    discovered_count = len(discovery.listing_refs) if discovery is not None else 0
+    is_complete = bool(discovery is not None and discovery.is_complete)
+    current = scraper.last_checkpoint
+    if current is not None and current.enumeration_complete:
+        scraper.logger.info(
+            "Enumeration already complete for clientRunId=%s; "
+            "not enqueueing another marker",
+            ctx.client_run_id,
+        )
+        return
+    ctx.work_queue.enqueue_many(
+        [
+            PropertyWorkItem.enumeration_complete(
+                client_run_id=ctx.client_run_id,
+                discovered_count=discovered_count,
+                is_complete=is_complete,
+            )
+        ]
+    )
+    if current is None:
+        return
+    updated = current.mark_enumeration_complete()
+    ctx.checkpoint_store.save(updated)
+    scraper.last_checkpoint = updated
+    scraper.logger.info(
+        "Enumeration finished for clientRunId=%s discovered=%s isComplete=%s "
+        "(enumeration_complete marker enqueued)",
+        ctx.client_run_id,
+        discovered_count,
+        is_complete,
+    )
+
+
+def execute_crawl(
+    scraper: BaankNetScraper,
+    *,
+    should_continue: Callable[[], bool] | None = None,
+    drain_queue: bool,
+) -> list[AuctionSubmission]:
+    started = time.monotonic()
+    auctions: list[AuctionSubmission] = []
+    ctx = open_crawl_run_context(scraper, drain_queue=drain_queue)
+    scraper._active_client_run_id = ctx.client_run_id
+    scraper._active_checkpoint_store = ctx.checkpoint_store
+    scrape_error: ScrapeError | None = None
+    run_aborted = False
+
+    scraper._begin_crawl_run()
+    scraper.logger.info(
+        "Run started: clientRunId=%s source=%s resumed=%s",
+        ctx.client_run_id,
+        SOURCE_LISTING_PREFIX,
+        ctx.identity.starting_batch_sequence > 1,
+    )
+    try:
+        try:
+            drain_work_queue_at_start(scraper, ctx)
+            scraper.discover(
+                start_page=ctx.identity.start_page,
+                on_page_listings=on_page_listings(scraper, ctx, auctions),
+                on_page_accepted=on_page_accepted(
+                    scraper, ctx, should_continue, auctions
+                ),
+            )
+        except ScrapeError as exc:
+            scrape_error = exc
+            if isinstance(exc, HandoffError):
+                scraper.last_handoff_failure = exc.failure
+            raise
+        return auctions
+    except (KeyboardInterrupt, SystemExit):
+        run_aborted = True
+        raise
+    finally:
+        close_crawl_run(
+            scraper,
+            ctx,
+            scrape_error=scrape_error,
+            run_aborted=run_aborted,
+            started=started,
+        )

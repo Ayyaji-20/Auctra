@@ -10,15 +10,38 @@ auctra-scrapers/
 ├── models/                 # Shared data shapes (AuctionSubmission, …)
 ├── scrapers/
 │   ├── base/               # BaseScraper, daemon loop, runtime policy
-│   ├── supervisor/         # Starts daemon + worker per enabled source
-│   ├── sinks/              # Local JSON vs HTTP ingestion
+│   ├── crawl/              # Crawl/checkpoint infrastructure
 │   ├── handoff/            # Batch retries and checkpoint gating
-│   └── sources/baank_net/  # BaankNet config, parsing, mapping
+│   ├── sinks/              # Local JSON vs HTTP ingestion
+│   ├── supervisor/         # Starts daemon + worker per enabled source
+│   ├── workqueue/          # Queue transport, lease, visibility heartbeat
+│   ├── workers/            # Queue message processing (generic)
+│   └── sources/baank_net/  # Source-specific discovery, mapping, run
 ├── services/auctra_api/    # Ingestion API client
 ├── ingestion/              # Wire serializer (v1) + S3 asset uploads
 ├── tests/                  # pytest (mirrors package layout)
 └── docs/                   # Contracts and runbooks
 ```
+
+### Glossary
+
+| Term | Role |
+| --- | --- |
+| **Daemon** | Discovers source listings and enqueues work. |
+| **Work queue** | Transports work messages (SQS / in-memory). |
+| **Worker** | Consumes queue messages and processes properties. |
+| **Source** | Understands one external site (e.g. BaankNet). |
+| **Ingestion** | Builds the Auctra API payload (v1 contract). |
+| **Handoff** | Reliably submits accepted batches to the backend. |
+
+### Policies (do not merge)
+
+| Module | Owns |
+| --- | --- |
+| `scrapers/handoff/policy.py` | Batch handoff / API acceptance retry |
+| `scrapers/workers/failure_policy.py` | Per-message queue failure (retry / DLQ / abort) |
+| `scrapers/sources/baank_net/checkpoint_policy.py` | BaankNet checkpoint resume rules |
+| `scrapers/sources/baank_net/run/policy.py` | BaankNet run-start behavior |
 
 Key paths: [`config/settings.py`](config/settings.py) (`.env`), [`config/scrapers.yaml`](config/scrapers.yaml) (enable sources), [`scrapers/sources/baank_net/config.py`](scrapers/sources/baank_net/config.py) (filters, pacing, pagination). Full index: [docs/README.md](docs/README.md).
 

@@ -12,7 +12,7 @@ from scrapers.sources.baank_net.mapping import (
     label_from_value,
     map_property_type,
 )
-from scrapers.sources.baank_net.record_mapper import (
+from scrapers.sources.baank_net.mapping.record import (
     auction_availability_warnings,
     map_baanknet_item,
     resolve_required_fields,

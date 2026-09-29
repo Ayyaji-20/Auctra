@@ -8,7 +8,7 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.mapping import optional_id
 from scrapers.sources.baank_net.models import BaankNetListingRef, DiscoveryPageResult
-from scrapers.sources.baank_net.parsing import (
+from scrapers.sources.baank_net.mapping.json_guards import (
     extract_properties,
     require_listing_data,
     require_non_negative_int,

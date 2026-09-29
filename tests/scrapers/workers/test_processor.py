@@ -10,7 +10,7 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics
-from scrapers.workers.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import PropertyWorkItem
 from scrapers.workers.processor import (

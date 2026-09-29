@@ -11,7 +11,7 @@ import pytest
 from config.settings import Settings
 from scrapers.sources.baank_net import exit_codes as codes
 from scrapers.sources.baank_net.e2e_reconcile import totals_from_discovery_json
-from scrapers.sources.baank_net.run_command import run_to_completion
+from scrapers.sources.baank_net.run.command import run_to_completion
 from tests.integration.helpers import build_ingestion_service, integration_env_ready
 from tests.scrapers.sources.baank_net.helpers import FAST_PACING, make_source_config
 

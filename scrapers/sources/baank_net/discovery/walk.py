@@ -8,11 +8,13 @@ from models.auction import AuctionSubmission
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net.constants import LISTING_PATH
-from scrapers.sources.baank_net.crawl_context import (
+from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryProgress,
     DiscoveryStop,
     PAGE_LIMIT_REACHED,
     SOURCE_EXHAUSTED,
+)
+from scrapers.sources.baank_net.run.context import (
     elapsed_seconds,
     index_listing_ref,
 )
@@ -182,15 +184,17 @@ def walk_discovery_pages(
         if effective_end is not None and page > effective_end:
             return PAGE_LIMIT_REACHED
         crawl_run.begin_discovery_state(page)
-        page_result = scraper._fetch_discovery_page(page)
-        scraper._absorb_discovery_page(
+        page_result = fetch_discovery_page(scraper, page)
+        absorb_discovery_page(
+            scraper,
             crawl_run,
             progress,
             page_result,
             page=page,
             on_page_listings=on_page_listings,
         )
-        scraper._publish_running_discovery(
+        publish_running_discovery(
+            scraper,
             progress,
             crawl_run,
             duration_seconds=elapsed_seconds(started),
@@ -198,7 +202,7 @@ def walk_discovery_pages(
         if on_page_accepted is not None:
             on_page_accepted(page)
 
-        stop = scraper._resolve_discovery_stop(page_result, page=page)
+        stop = resolve_discovery_stop(scraper, page_result, page=page)
         if stop is not None:
             return stop
         page = crawl_run.next_discovery_page(page)
@@ -226,11 +230,12 @@ def discover(
     on_page_accepted: Callable[[int], None] | None = None,
 ) -> DiscoveryRunResult:
     scraper.crawl_run = scraper._begin_crawl_run()
-    return scraper._walk_listing_discovery(
+    return walk_listing_discovery(
+        scraper,
         start_page=start_page,
         on_page_listings=on_page_listings,
         on_page_accepted=on_page_accepted,
-        seed_progress=scraper._seed_progress_from_resume(),
+        seed_progress=seed_progress_from_resume(scraper),
     )
 
 
@@ -270,15 +275,17 @@ def walk_listing_discovery(
             pagination_loop_detected=False,
         )
     else:
-        progress = scraper._start_discovery_progress(
+        progress = start_discovery_progress(
+            scraper,
             crawl_run,
             initial_page=current_page,
             resume_requested=start_page is not None and start_page != scraper.start_page,
         )
-    scraper._publish_running_discovery(progress, crawl_run, duration_seconds=0.0)
+    publish_running_discovery(scraper, progress, crawl_run, duration_seconds=0.0)
 
     try:
-        stop = scraper._walk_discovery_pages(
+        stop = walk_discovery_pages(
+            scraper,
             crawl_run,
             progress,
             first_page=current_page,
@@ -286,7 +293,8 @@ def walk_listing_discovery(
             on_page_listings=on_page_listings,
             on_page_accepted=on_page_accepted,
         )
-        result = scraper._publish_discovery(
+        result = publish_discovery(
+            scraper,
             progress,
             crawl_run,
             run_state=stop.run_state,
@@ -294,10 +302,11 @@ def walk_listing_discovery(
             stop_reason=stop.stop_reason,
             duration_seconds=elapsed_seconds(started),
         )
-        scraper._log_discovery_finished(result)
+        log_discovery_finished(scraper, result)
         return result
     except CrawlPausedError:
-        scraper._publish_discovery(
+        publish_discovery(
+            scraper,
             progress,
             crawl_run,
             run_state="limited",
@@ -307,7 +316,8 @@ def walk_listing_discovery(
         )
         raise
     except ScrapeError as exc:
-        scraper._publish_discovery(
+        publish_discovery(
+            scraper,
             progress,
             crawl_run,
             run_state="failed",

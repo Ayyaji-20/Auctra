@@ -12,7 +12,7 @@ from scrapers.sources.baank_net.source_snapshot import (
     build_source_snapshot_bytes,
 )
 from scrapers.sources.baank_net.models import BaankNetListingRef
-from scrapers.sources.baank_net.record_mapper import (
+from scrapers.sources.baank_net.mapping.record import (
     MappingIssue,
     map_baanknet_item,
 )
@@ -35,7 +35,8 @@ def map_one_listing(
         property_detail_id=property_detail_id,
         listing=raw_source,
     )
-    mapped = scraper._assemble_mapped_record(
+    mapped = assemble_mapped_record(
+        scraper,
         raw_source,
         property_detail_id,
         snapshot=snapshot,
@@ -110,7 +111,8 @@ def process_one_listing_ref(
     asset_uploader: RecordAssetUploader | None = None,
     collect: bool = False,
 ) -> AuctionSubmission | None:
-    mapped = scraper._map_one_listing(
+    mapped = map_one_listing(
+        scraper,
         raw_source,
         property_detail_id,
         asset_uploader=asset_uploader,
@@ -131,7 +133,7 @@ def map_listing_refs(
     scraper.mapping_errors = []
     page_skips = 0
     for ref in listing_refs:
-        mapped = scraper._map_one_listing(ref.raw_source, ref.property_detail_id)
+        mapped = map_one_listing(scraper, ref.raw_source, ref.property_detail_id)
         if mapped is None:
             page_skips += 1
             continue

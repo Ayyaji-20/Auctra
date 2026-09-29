@@ -25,7 +25,7 @@ from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
 from scrapers.handoff.run_lifecycle import report_run_complete_with_retry
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
-from scrapers.workers.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from scrapers.workers.processor import PropertyWorkQueueProcessor
 from scrapers.workers.shutdown import ShutdownSignal

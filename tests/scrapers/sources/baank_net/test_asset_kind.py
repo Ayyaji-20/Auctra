@@ -8,7 +8,7 @@ from scrapers.sources.baank_net.asset_kind import (
     get_asset_kind_classifier,
     resolve_property_type_id,
 )
-from scrapers.sources.baank_net.record_mapper import map_baanknet_item
+from scrapers.sources.baank_net.mapping.record import map_baanknet_item
 from ingestion.v1.serializer import serialize_record
 from datetime import datetime, timezone
 

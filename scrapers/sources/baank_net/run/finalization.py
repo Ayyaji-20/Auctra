@@ -170,13 +170,23 @@ def resolve_queue_aware_is_complete(
     scrape_error: ScrapeError | None,
     run_aborted: bool,
 ) -> bool:
-    base = resolve_is_complete(inventory)
-    if not base:
+    """Combine discovery completeness with queue-processing success for run-complete.
+
+    Three distinct questions:
+    1. Discovery complete — inventory / resolve_is_complete(inventory)
+    2. Queue processing complete — processor state has no DLQ/timeout/breaker abort
+    3. Run complete — both (1) and (2), and no scrape error / abort
+
+    This helper only answers (3) for the isComplete flag on run-complete reporting.
+    """
+    discovery_complete = resolve_is_complete(inventory)
+    if not discovery_complete:
         return False
     if scrape_error is not None or run_aborted:
         return False
     if queue_processor is None:
-        return base
+        # No worker drain in this mode — discovery completeness alone applies.
+        return discovery_complete
     state = queue_processor.state
     metrics = scraper.run_metrics
     if metrics.queue_dead_lettered_count > 0:

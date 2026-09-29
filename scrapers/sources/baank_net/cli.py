@@ -6,7 +6,7 @@ import sys
 from config.settings import Settings
 from scrapers.sources.baank_net import load_baank_net_config
 from scrapers.sources.baank_net.daemon import run_daemon
-from scrapers.sources.baank_net.run_command import run_to_completion
+from scrapers.sources.baank_net.run.command import run_to_completion
 from scrapers.sources.baank_net.worker import run_worker
 
 

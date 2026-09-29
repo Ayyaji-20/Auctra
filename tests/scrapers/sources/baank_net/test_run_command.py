@@ -11,8 +11,10 @@ from config.settings import Settings
 from scrapers.base.runtime_config import ScraperRuntimeConfig
 from scrapers.sources.baank_net import BaankNetConfig, exit_codes as codes
 from scrapers.sources.baank_net.checkpoint_policy import RunResumePlan
-from scrapers.sources.baank_net.run_command import run_to_completion
+from scrapers.sources.baank_net.run.command import run_to_completion
 from tests.scrapers.sources.baank_net.helpers import make_settings, make_source_config
+
+_COMMAND = "scrapers.sources.baank_net.run.command"
 
 
 def _runtime(**kwargs) -> ScraperRuntimeConfig:
@@ -33,7 +35,7 @@ class _FakeLoader:
         return self._runtime
 
 
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_returns_success(mock_scraper_cls):
     scraper = MagicMock()
     scraper.scrape.return_value = []
@@ -50,7 +52,7 @@ def test_run_to_completion_returns_success(mock_scraper_cls):
     scraper.scrape.assert_called_once()
 
 
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_skips_when_disabled(mock_scraper_cls):
     exit_code = run_to_completion(
         settings=make_settings(
@@ -67,7 +69,7 @@ def test_run_to_completion_skips_when_disabled(mock_scraper_cls):
 
 
 def test_run_to_completion_preflight_fails_before_scraper():
-    with patch("scrapers.sources.baank_net.run_command.BaankNetScraper") as mock_scraper_cls:
+    with patch(f"{_COMMAND}.BaankNetScraper") as mock_scraper_cls:
         exit_code = run_to_completion(
             settings=make_settings(ingestion_run_mode="TARGETED"),
             source_config=make_source_config(max_pages=1),
@@ -77,10 +79,10 @@ def test_run_to_completion_preflight_fails_before_scraper():
 
 
 @patch(
-    "scrapers.sources.baank_net.run_command.plan_run_resume",
+    f"{_COMMAND}.plan_run_resume",
     return_value=RunResumePlan(client_run_id="run-1", auto_resumed=True),
 )
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_auto_resumes_checkpoint(mock_scraper_cls, mock_plan):
     scraper = MagicMock()
     scraper.scrape.return_value = []
@@ -96,8 +98,8 @@ def test_run_to_completion_auto_resumes_checkpoint(mock_scraper_cls, mock_plan):
     assert passed_settings.ingestion_resume_client_run_id == "run-1"
 
 
-@patch("scrapers.sources.baank_net.run_command.plan_run_resume")
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.plan_run_resume")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_prefers_explicit_resume_id(mock_scraper_cls, mock_plan):
     mock_plan.return_value = RunResumePlan(
         client_run_id="00000000-0000-4000-8000-000000000099",
@@ -120,7 +122,7 @@ def test_run_to_completion_prefers_explicit_resume_id(mock_scraper_cls, mock_pla
     assert mock_plan.call_args.kwargs["explicit_resume_id"] == explicit
 
 
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_skips_when_next_run_at_is_null(mock_scraper_cls):
     exit_code = run_to_completion(
         settings=make_settings(
@@ -136,7 +138,7 @@ def test_run_to_completion_skips_when_next_run_at_is_null(mock_scraper_cls):
     mock_scraper_cls.return_value.scrape.assert_not_called()
 
 
-@patch("scrapers.sources.baank_net.run_command.BaankNetScraper")
+@patch(f"{_COMMAND}.BaankNetScraper")
 def test_run_to_completion_skips_before_next_run_at(mock_scraper_cls):
     exit_code = run_to_completion(
         settings=make_settings(

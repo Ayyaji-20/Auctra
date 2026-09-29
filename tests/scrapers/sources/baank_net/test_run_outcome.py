@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 from scrapers.sources.baank_net import exit_codes as codes
 from scrapers.sources.baank_net.models import DiscoveryRunResult
-from scrapers.sources.baank_net.run_outcome import resolve_exit_code
+from scrapers.sources.baank_net.run.outcome import resolve_exit_code
 
 
 def _scraper(*, discovery=None, batch=None):
