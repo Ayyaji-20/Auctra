@@ -15,7 +15,7 @@ from scrapers.sources.baank_net.models import (
     RunState,
 )
 from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.processor import PropertyWorkQueueProcessor
+from scrapers.workers.processor import PropertyWorkQueueProcessor
 from utils.json_types import JsonValue
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from scrapers.workers.session import WorkerSessionRegistry
-from scrapers.workqueue.shutdown import ShutdownSignal
+from scrapers.workers.shutdown import ShutdownSignal
 
 
 def _registry(session: MagicMock) -> WorkerSessionRegistry:

@@ -35,13 +35,13 @@ from scrapers.sinks.local_json import LocalJsonBatchSink, max_accepted_batch_seq
 from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.models import PropertyWorkItem
-from scrapers.workqueue.stores import ProcessedMarkerStore
-from scrapers.workqueue.processor import (
+from scrapers.workers.stores import ProcessedMarkerStore
+from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     RunFailureReporter,
     assert_no_foreign_run_messages,
 )
-from scrapers.workqueue.shutdown import ShutdownSignal
+from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.sources.baank_net.config import BaankNetConfig
 from scrapers.sources.baank_net.config_loader import load_baank_net_config

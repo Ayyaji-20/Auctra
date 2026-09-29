@@ -20,7 +20,7 @@ from scrapers.handoff.run_lifecycle import (
 )
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
-from scrapers.workqueue.processor import (
+from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     RunFailureContext,
     RunFailureReporter,

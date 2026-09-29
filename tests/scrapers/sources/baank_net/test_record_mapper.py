@@ -70,7 +70,9 @@ def test_map_baanknet_item_maps_required_fields():
     assert auction.property.address.line1 == "3BHK flat"
     assert auction.property.address.locality == "Jayanagar"
     assert auction.currency == "INR"
-    assert auction.source_url.endswith("/property-detail/295100")
+    from scrapers.sources.baank_net.urls import source_detail_url
+
+    assert auction.source_url == source_detail_url(295100)
 
 
 def test_map_baanknet_item_strict_mode_drops_incomplete_record():

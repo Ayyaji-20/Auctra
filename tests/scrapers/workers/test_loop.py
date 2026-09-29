@@ -10,7 +10,7 @@ import pytest
 from scrapers.handoff import HandoffError, HandoffFailure
 from scrapers.workers.loop import PropertyWorkerLoop
 from scrapers.workqueue.models import ReceivedWorkItem
-from scrapers.workqueue.shutdown import ShutdownSignal
+from scrapers.workers.shutdown import ShutdownSignal
 
 
 def _loop(handle_batch, queue) -> PropertyWorkerLoop:

@@ -142,6 +142,7 @@ def test_lookup_assets_validates_and_parses(api_config):
                 {
                     "originalFilename": "648413.jpg",
                     "assetKind": "PHOTO",
+                    "etag": "6f5c2762564465347a8e81fb941445d7",
                     "decision": "REUSE",
                     "storageBucket": "auctra-ingestion",
                     "storageKey": "ingestion/baanknet/BAANKNET__230549/photos/648413.jpg",

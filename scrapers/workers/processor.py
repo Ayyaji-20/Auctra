@@ -26,16 +26,16 @@ from scrapers.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.workqueue.backoff import release_delay_seconds
 from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.lease import LeaseResolution, MessageLease
+from scrapers.workers.heartbeat import VisibilityHeartbeat
+from scrapers.workers.lease import LeaseResolution, MessageLease
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
-from scrapers.workqueue.policy import (
+from scrapers.workers.failure_policy import (
     WorkFailureAction,
     classify_work_failure,
     parse_poison_body,
 )
-from scrapers.workqueue.shutdown import ShutdownSignal
-from scrapers.workqueue.stores import ProcessedMarkerStore
+from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.workers.stores import ProcessedMarkerStore
 from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 

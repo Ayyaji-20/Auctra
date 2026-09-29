@@ -7,7 +7,7 @@ import pytest
 from scrapers.workqueue.backoff import release_delay_seconds
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import KIND_ENUMERATION_COMPLETE, PropertyWorkItem
-from scrapers.workqueue.policy import WorkFailureAction, classify_work_failure
+from scrapers.workers.failure_policy import WorkFailureAction, classify_work_failure
 
 
 def test_property_work_item_wire_round_trip():

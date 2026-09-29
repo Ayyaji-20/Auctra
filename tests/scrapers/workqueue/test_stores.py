@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scrapers.workqueue.stores import ProcessedMarkerStore
+from scrapers.workers.stores import ProcessedMarkerStore
 
 
 def test_processed_marker_store_tracks_ids_in_memory():

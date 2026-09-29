@@ -11,7 +11,7 @@ from scrapers.sources.baank_net.worker import (
     _drain_sessions_on_shutdown,
 )
 from scrapers.workers.session import WorkerRunSession
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workers.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
 

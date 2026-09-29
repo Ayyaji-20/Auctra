@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION
@@ -76,11 +77,14 @@ def test_purge_removes_only_matching_old_completed_checkpoints(tmp_path):
         checkpoint_dir, "old-completed", status="completed"
     )
     old_active = _write_checkpoint(checkpoint_dir, "old-active")
+    recent_updated_at = (
+        datetime.now(timezone.utc) - timedelta(days=1)
+    ).isoformat()
     new_completed = _write_checkpoint(
         checkpoint_dir,
         "new-completed",
         status="completed",
-        updated_at="2026-08-30T00:00:00+00:00",
+        updated_at=recent_updated_at,
     )
 
     assert main(

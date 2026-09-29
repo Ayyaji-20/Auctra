@@ -10,14 +10,14 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workers.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import PropertyWorkItem
-from scrapers.workqueue.processor import (
+from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
-from scrapers.workqueue.stores import ProcessedMarkerStore
+from scrapers.workers.stores import ProcessedMarkerStore
 
 
 def _processor(

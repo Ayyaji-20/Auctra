@@ -7,7 +7,7 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.handoff import HandoffError
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
-from scrapers.workqueue.shutdown import ShutdownSignal
+from scrapers.workers.shutdown import ShutdownSignal
 
 
 class PropertyWorkerLoop:

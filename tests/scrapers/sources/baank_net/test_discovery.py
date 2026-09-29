@@ -63,7 +63,9 @@ def test_parse_discovery_page_from_page1_fixture(discovery_settings, discovery_s
     assert page.hit_count == 2
     assert not page.continuation_exhausted
     assert [ref.property_detail_id for ref in page.listing_refs] == ["1001", "1002"]
-    assert page.listing_refs[0].source_url.endswith("/property-detail/1001")
+    from scrapers.sources.baank_net.urls import source_detail_url
+
+    assert page.listing_refs[0].source_url == source_detail_url(1001)
     assert page.listing_refs[0].discovered_on_page == 1
 
 

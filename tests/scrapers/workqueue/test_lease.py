@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from scrapers.workqueue.errors import WorkQueueError
-from scrapers.workqueue.lease import LeaseResolution, MessageLease
+from scrapers.workers.lease import LeaseResolution, MessageLease
 
 
 def test_message_lease_resolves_once_and_notifies_callback():
