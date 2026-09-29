@@ -324,6 +324,35 @@ class WorkerSessionRegistry:
                 "Closed worker session for clientRunId=%s", client_run_id
             )
 
+    def drain_on_shutdown(
+        self,
+        *,
+        queue_pending: int,
+        queue_in_flight: int,
+    ) -> None:
+        # Hand off any buffered records, then always release leases.
+        for session in self.all_sessions():
+            pending = len(session.batch_buffer.pending_record_keys())
+            try:
+                if pending:
+                    self._logger.info(
+                        "Shutdown flush clientRunId=%s pendingRecords=%s",
+                        session.client_run_id,
+                        pending,
+                    )
+                session.flush_pending_batches()
+                session.try_report_run_complete(
+                    queue_pending=queue_pending,
+                    queue_in_flight=queue_in_flight,
+                )
+            except Exception:
+                self._logger.exception(
+                    "Shutdown flush/run-complete failed clientRunId=%s",
+                    session.client_run_id,
+                )
+            finally:
+                session.processor.abandon_pending_leases()
+
     @staticmethod
     def build_handoff(
         logger: logging.Logger,

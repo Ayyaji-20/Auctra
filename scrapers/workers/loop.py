@@ -20,6 +20,7 @@ class PropertyWorkerLoop:
         logger: logging.Logger,
         max_messages: int,
         idle_hook: Callable[[], None] | None = None,
+        stop_hook: Callable[[], None] | None = None,
     ) -> None:
         self._queue = queue
         self._handle_batch = handle_batch
@@ -27,6 +28,7 @@ class PropertyWorkerLoop:
         self._logger = logger
         self._max_messages = max_messages
         self._idle_hook = idle_hook
+        self._stop_hook = stop_hook
 
     def run_forever(self) -> None:
         self._logger.info("Property worker loop started")
@@ -62,4 +64,10 @@ class PropertyWorkerLoop:
                     raise
         except KeyboardInterrupt:
             self._shutdown.request()
-        self._logger.info("Property worker loop stopped")
+        finally:
+            if self._stop_hook is not None:
+                try:
+                    self._stop_hook()
+                except Exception:
+                    self._logger.exception("Worker stop hook failed")
+            self._logger.info("Property worker loop stopped")

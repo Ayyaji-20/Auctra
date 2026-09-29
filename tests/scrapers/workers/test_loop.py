@@ -86,3 +86,30 @@ def test_loop_keeps_polling_after_handoff_error():
     )
     loop.run_forever()
     assert calls["n"] == 1
+
+
+def test_loop_runs_stop_hook_on_shutdown():
+    shutdown = ShutdownSignal()
+    stop = MagicMock()
+
+    def handle_batch(_items: list[ReceivedWorkItem]) -> None:
+        shutdown.request()
+
+    received = [
+        ReceivedWorkItem(
+            item=None,
+            receipt_handle="h1",
+            receive_count=1,
+            raw_body="{}",
+        )
+    ]
+    loop = PropertyWorkerLoop(
+        queue=_queue_with(received),
+        handle_batch=handle_batch,
+        shutdown=shutdown,
+        logger=logging.getLogger("test.worker.loop"),
+        max_messages=10,
+        stop_hook=stop,
+    )
+    loop.run_forever()
+    stop.assert_called_once()

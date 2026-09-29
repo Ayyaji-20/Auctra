@@ -93,6 +93,12 @@ def _run_worker_loop(
             queue_in_flight=queue.not_visible_count(),
         )
 
+    def on_stop() -> None:
+        registry.drain_on_shutdown(
+            queue_pending=queue.pending_count(),
+            queue_in_flight=queue.not_visible_count(),
+        )
+
     loop = PropertyWorkerLoop(
         queue=queue,
         handle_batch=handle_batch,
@@ -100,34 +106,12 @@ def _run_worker_loop(
         logger=logger,
         max_messages=settings.sqs_max_messages_per_receive,
         idle_hook=on_idle,
+        stop_hook=on_stop,
     )
     try:
         loop.run_forever()
     finally:
         heartbeat.stop()
-        _drain_sessions_on_shutdown(registry, queue, logger)
-
-
-def _drain_sessions_on_shutdown(
-    registry: WorkerSessionRegistry,
-    queue: PropertyWorkQueue,
-    logger,
-) -> None:
-    """Flush leftover batches on exit, then always release leases."""
-    for session in registry.all_sessions():
-        try:
-            session.flush_pending_batches()
-            session.try_report_run_complete(
-                queue_pending=queue.pending_count(),
-                queue_in_flight=queue.not_visible_count(),
-            )
-        except Exception:
-            logger.exception(
-                "Shutdown flush/run-complete failed clientRunId=%s",
-                session.client_run_id,
-            )
-        finally:
-            session.processor.abandon_pending_leases()
 
 
 def _dispatch_batch(
