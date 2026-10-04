@@ -10,6 +10,3 @@ LISTING_PAGE_URL = f"{SITE_ORIGIN}/property-listing"
 SOURCE_DETAIL_URL = f"{SITE_ORIGIN}/property-detail/{{property_detail_id}}"
 
 SOURCE_LISTING_PREFIX = "BAANKNET"
-
-# Legacy path for old output files; crawl runs write under output/baank_net/discoveries.
-OUTPUT_FILE = "baank_net_properties.json"

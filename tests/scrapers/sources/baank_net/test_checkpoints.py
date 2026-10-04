@@ -55,7 +55,6 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
     responses = [json.dumps(page1).encode(), json.dumps(page2).encode()]
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -83,7 +82,6 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
     ]
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -101,13 +99,13 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
     assert checkpoint.last_completed_page == 1
     assert checkpoint.next_page == 2
     assert checkpoint.last_accepted_batch_sequence == 2
-    discovery = json.loads(
-        Path(scraper.output_file).read_text(encoding="utf-8")
-    )
-    assert discovery["runState"] == "failed"
-    assert discovery["isComplete"] is False
-    assert discovery["pagesVisited"] == 1
-    assert discovery["count"] == 2
+    assert checkpoint.discovered_count == 2
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.run_state == "failed"
+    assert discovery.is_complete is False
+    assert discovery.pages_visited == 1
+    assert discovery.discovered_count == 2
 
 
 def test_resume_continues_from_saved_checkpoint(
@@ -136,7 +134,6 @@ def test_resume_continues_from_saved_checkpoint(
         update={"ingestion_resume_client_run_id": run_id}
     )
     scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     page2_body = json.dumps(page2).encode()
     side_effect = urlopen_side_effect_for_scrape(page2_body)
@@ -226,7 +223,6 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
         raise KeyboardInterrupt()
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(
         Path(checkpoint_source_config.output_dir) / "checkpoints"
     )
@@ -252,22 +248,23 @@ def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
     )
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["runState"] == "aborted"
-    discovery = json.loads(
-        Path(scraper.output_file).read_text(encoding="utf-8")
-    )
-    assert discovery["runState"] == "aborted"
-    assert discovery["runMode"] == "ABORTED"
-    assert discovery["isComplete"] is False
-    assert discovery["pagesVisited"] == 1
-    assert discovery["count"] == 2
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.run_state == "aborted"
+    assert discovery.is_complete is False
+    assert discovery.pages_visited == 1
+    assert discovery.discovered_count == 2
+    assert checkpoint.discovered_count == 2
 
 
-def test_resume_accumulates_discovery_json_count(
+def test_resume_accumulates_discovered_count_on_checkpoint(
     checkpoint_settings, checkpoint_source_config, tmp_path
 ):
     page1 = load_fixture("listing_page1_envelope.json")
     page2 = load_fixture("listing_last_short_page.json")
-    output_file = tmp_path / "discovery.json"
+    store = LocalFileCheckpointStore(
+        Path(checkpoint_source_config.output_dir) / "checkpoints"
+    )
 
     page1_body = json.dumps(page1).encode()
     listing_responses = urlopen_side_effect_for_scrape(page1_body)
@@ -281,7 +278,6 @@ def test_resume_accumulates_discovery_json_count(
         raise KeyboardInterrupt()
 
     scraper = BaankNetScraper(checkpoint_settings, source_config=checkpoint_source_config)
-    scraper.output_file = str(output_file)
 
     with patch("utils.http_client.urlopen", side_effect=urlopen_side_effect):
         with pytest.raises(KeyboardInterrupt):
@@ -289,9 +285,10 @@ def test_resume_accumulates_discovery_json_count(
 
     assert scraper.last_batch_run is not None
     run_id = scraper.last_batch_run.client_run_id
-    interrupted = json.loads(output_file.read_text(encoding="utf-8"))
-    assert interrupted["count"] == 2
-    assert interrupted["clientRunId"] == run_id
+    interrupted = store.load(run_id)
+    assert interrupted is not None
+    assert interrupted.discovered_count == 2
+    assert interrupted.next_page == 2
 
     resume_settings = checkpoint_settings.model_copy(
         update={"ingestion_resume_client_run_id": run_id}
@@ -299,7 +296,6 @@ def test_resume_accumulates_discovery_json_count(
     resume_scraper = BaankNetScraper(
         resume_settings, source_config=checkpoint_source_config
     )
-    resume_scraper.output_file = str(output_file)
 
     page2_body = json.dumps(page2).encode()
     with patch(
@@ -308,12 +304,13 @@ def test_resume_accumulates_discovery_json_count(
     ):
         resume_scraper.run()
 
-    merged = json.loads(output_file.read_text(encoding="utf-8"))
-    assert merged["count"] == 4
-    assert len(merged["listingRefs"]) == 4
-    assert "properties" not in merged
-    assert merged["clientRunId"] == run_id
-    assert merged["pagesVisited"] == 2
+    completed = store.load(run_id)
+    assert completed is not None
+    assert completed.discovered_count == 4
+    assert resume_scraper.last_discovery is not None
+    assert resume_scraper.last_discovery.discovered_count == 4
+    assert resume_scraper.last_discovery.pages_visited == 2
+    assert resume_scraper.last_discovery.listing_refs == []
 
 
 def test_resume_replays_same_page_with_original_batch_sequences(
@@ -348,7 +345,6 @@ def test_resume_replays_same_page_with_original_batch_sequences(
             updated_at="2026-08-30T00:00:00+00:00",
         )
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     page1_body = json.dumps(page1).encode()
     with patch(

@@ -114,23 +114,29 @@ def _log_discovery_outcome(
     auction_count: int,
 ) -> None:
     discovery = scraper.last_discovery
+    checkpoint = scraper.last_checkpoint
+    client_run_id = (
+        checkpoint.client_run_id if checkpoint is not None else scraper._active_client_run_id
+    )
     if discovery is None:
         logger.info(
-            "Done: %d properties saved to %s",
+            "Done: %d properties clientRunId=%s",
             auction_count,
-            scraper.output_file,
+            client_run_id,
         )
         return
     logger.info(
-        "Done: %d auctions from %d pages (%s, isComplete=%s, "
-        "duplicatesSkipped=%d, %.3fs) -> %s",
+        "Done: %d auctions from %d pages discovered=%s (%s, isComplete=%s, "
+        "duplicatesSkipped=%d, %.3fs) clientRunId=%s nextPage=%s",
         auction_count,
         discovery.pages_visited,
+        discovery.discovered_count,
         discovery.run_state,
         discovery.is_complete,
         discovery.duplicates_skipped,
         discovery.duration_seconds,
-        scraper.output_file,
+        client_run_id,
+        checkpoint.next_page if checkpoint is not None else None,
     )
 
 
@@ -262,7 +268,7 @@ def run_to_completion(
         codes.DESCRIPTIONS.get(exit_code, "unknown"),
         client_run_id,
         discovery.pages_visited if discovery is not None else None,
-        len(discovery.listing_refs) if discovery is not None else None,
+        discovery.discovered_count if discovery is not None else None,
         batch.submitted_record_count if batch is not None else None,
         discovery.run_state if discovery is not None else None,
     )

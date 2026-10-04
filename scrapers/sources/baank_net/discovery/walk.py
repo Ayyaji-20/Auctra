@@ -4,7 +4,6 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from models.auction import AuctionSubmission
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net.constants import LISTING_PATH
@@ -14,10 +13,7 @@ from scrapers.sources.baank_net.discovery.progress import (
     PAGE_LIMIT_REACHED,
     SOURCE_EXHAUSTED,
 )
-from scrapers.sources.baank_net.run.context import (
-    elapsed_seconds,
-    index_listing_ref,
-)
+from scrapers.sources.baank_net.run.context import elapsed_seconds
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
     DiscoveryPageResult,
@@ -36,29 +32,16 @@ def start_discovery_progress(
     initial_page: int,
     resume_requested: bool,
 ) -> DiscoveryProgress:
-    resume_state = (
-        scraper._load_discovery_state_for_resume(scraper._active_client_run_id)
-        if resume_requested and scraper._active_client_run_id
-        else None
-    )
-    if resume_state is None:
-        scraper.local_skip_count = 0
-        return DiscoveryProgress(start_page=initial_page)
-
-    crawl_run.restore_prior_progress(
-        visited_discovery_states=resume_state.visited_discovery_states,
-        emitted_external_ids=[
-            ref.property_detail_id for ref in resume_state.listing_refs
-        ],
-        duplicates_skipped=resume_state.duplicates_skipped,
-        pagination_loop_detected=resume_state.pagination_loop_detected,
-    )
-    return DiscoveryProgress(
-        listing_refs=list(resume_state.listing_refs),
-        raw_properties=list(resume_state.raw_properties),
-        pages_visited=resume_state.pages_visited,
-        start_page=resume_state.start_page,
-    )
+    del crawl_run, resume_requested
+    scraper.local_skip_count = 0
+    checkpoint = scraper.last_checkpoint
+    if checkpoint is not None and checkpoint.discovered_count is not None:
+        return DiscoveryProgress(
+            discovered_count=checkpoint.discovered_count,
+            pages_visited=checkpoint.last_completed_page or 0,
+            start_page=checkpoint.next_page,
+        )
+    return DiscoveryProgress(start_page=initial_page)
 
 
 def publish_discovery(
@@ -74,8 +57,9 @@ def publish_discovery(
 ) -> DiscoveryRunResult:
     result = scraper._build_discovery_result(
         pages_visited=progress.pages_visited,
-        listing_refs=progress.listing_refs,
-        raw_properties=progress.raw_properties,
+        listing_refs=[],
+        raw_properties=[],
+        discovered_count=progress.discovered_count,
         run_state=run_state,
         is_complete=is_complete,
         stop_reason=stop_reason,
@@ -85,7 +69,6 @@ def publish_discovery(
         start_page=progress.start_page,
     )
     scraper.last_discovery = result
-    scraper.save_discovery_summary(result)
     return result
 
 
@@ -135,7 +118,6 @@ def absorb_discovery_page(
     page: int,
     on_page_listings: Callable[[list[BaankNetListingRef], int], None] | None,
 ) -> None:
-    progress.pages_visited += 1
     admitted = scraper._admit_listing_refs(crawl_run, page_result.listing_refs)
     if on_page_listings is not None:
         on_page_listings(admitted, page)
@@ -143,6 +125,8 @@ def absorb_discovery_page(
     else:
         rejected = 0
 
+    progress.pages_visited += 1
+    progress.discovered_count += len(admitted)
     scraper.logger.info(
         "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
         page,
@@ -151,7 +135,6 @@ def absorb_discovery_page(
         len(page_result.listing_refs) - len(admitted),
         rejected,
     )
-    progress.listing_refs.extend(index_listing_ref(ref) for ref in admitted)
 
 
 def resolve_discovery_stop(
@@ -213,10 +196,10 @@ def log_discovery_finished(
     result: DiscoveryRunResult,
 ) -> None:
     scraper.logger.info(
-        "Discovery finished: state=%s pages=%s refs=%s reason=%s duration=%.3fs",
+        "Discovery finished: state=%s pages=%s discovered=%s reason=%s duration=%.3fs",
         result.run_state,
         result.pages_visited,
-        len(result.listing_refs),
+        result.discovered_count,
         result.stop_reason,
         result.duration_seconds,
     )
@@ -240,16 +223,13 @@ def discover(
 
 
 def seed_progress_from_resume(scraper: BaankNetScraper) -> DiscoveryProgress | None:
-    if scraper.last_checkpoint is None or not scraper._active_client_run_id:
-        return None
-    resume_state = scraper._load_discovery_state_for_resume(scraper._active_client_run_id)
-    if resume_state is None:
+    checkpoint = scraper.last_checkpoint
+    if checkpoint is None or not scraper._active_client_run_id:
         return None
     return DiscoveryProgress(
-        listing_refs=list(resume_state.listing_refs),
-        raw_properties=list(resume_state.raw_properties),
-        pages_visited=resume_state.pages_visited,
-        start_page=resume_state.start_page,
+        discovered_count=checkpoint.discovered_count or 0,
+        pages_visited=checkpoint.last_completed_page or 0,
+        start_page=checkpoint.next_page,
     )
 
 
@@ -266,14 +246,14 @@ def walk_listing_discovery(
     current_page = scraper.start_page if start_page is None else start_page
     if seed_progress is not None:
         progress = seed_progress
-        crawl_run.restore_prior_progress(
-            visited_discovery_states=[],
-            emitted_external_ids=[
-                ref.property_detail_id for ref in seed_progress.listing_refs
-            ],
-            duplicates_skipped=0,
-            pagination_loop_detected=False,
-        )
+        if scraper.last_checkpoint is not None:
+            crawl_run.restore_prior_progress(
+                visited_discovery_states=list(
+                    range(1, (scraper.last_checkpoint.last_completed_page or 0) + 1)
+                ),
+                duplicates_skipped=0,
+                pagination_loop_detected=False,
+            )
     else:
         progress = start_discovery_progress(
             scraper,

@@ -94,7 +94,6 @@ def test_handoff_failure_preserves_checkpoint(
         source_config=handoff_source_config,
         batch_sink_factory=lambda _run_id: _HandoffFailSink(),
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -132,7 +131,6 @@ def test_handoff_failure_does_not_submit_trailing_batches(
         source_config=handoff_source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",

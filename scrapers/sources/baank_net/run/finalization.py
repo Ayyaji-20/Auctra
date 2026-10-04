@@ -219,7 +219,7 @@ def discovery_inventory_for(
     return discovery_inventory(
         run_state=discovery.run_state,
         is_complete=discovery.is_complete,
-        discovered_count=len(discovery.listing_refs),
+        discovered_count=discovery.discovered_count,
     )
 
 

@@ -54,7 +54,6 @@ def test_listing_normal_maps_listing_and_auction_fields(
     baank_settings, baank_source_config, tmp_path
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     with no_detail_http(scraper):
         auctions = scraper.parse_response(
             HttpResponse(status_code=200, text="", body=load_fixture("listing_normal.json"))
@@ -152,7 +151,6 @@ def test_builtup_area_fallback_and_image_ids(
     baank_settings, baank_source_config, tmp_path
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     with no_detail_http(scraper):
         auctions = scraper.parse_response(
             HttpResponse(
@@ -177,7 +175,6 @@ def test_missing_required_records_error_with_source_context(
     baank_settings, baank_source_config, tmp_path
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     mapped = scraper._try_map_item(
         {
@@ -202,7 +199,6 @@ def test_incomplete_optional_fields_remain_nullable(
     baank_settings, baank_source_config, tmp_path
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     with no_detail_http(scraper):
         auctions = scraper.parse_response(
             HttpResponse(
@@ -226,7 +222,6 @@ def test_detail_fills_empty_branch_and_property_id(mock_urlopen, tmp_path):
     mock_urlopen.side_effect = _detail_responses()
 
     scraper = BaankNetScraper(settings, source_config=make_source_config())
-    scraper.output_file = str(tmp_path / "out.json")
     page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
     auctions = scraper._map_listing_refs(page.listing_refs)
 
@@ -398,11 +393,9 @@ def test_every_mapped_listing_fetches_both_detail_apis(mock_urlopen, tmp_path):
 
 
 def test_mixed_page_keeps_valid_and_records_mapping_errors(
-    baank_settings, baank_source_config, tmp_path
+    baank_settings, baank_source_config
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    output_path = tmp_path / "out.json"
-    scraper.output_file = str(output_path)
     normal = load_fixture("listing_normal.json")["data"]["data"][0]
     invalid = {
         "_id": "bad",
@@ -432,10 +425,9 @@ def test_mixed_page_keeps_valid_and_records_mapping_errors(
     assert auctions[0].external_id == "293156"
     assert len(scraper.mapping_errors) == 1
     assert scraper.mapping_errors[0]["propertyDetailId"] == "888001"
-
-    payload = json.loads(output_path.read_text(encoding="utf-8"))
-    assert payload["mappingErrors"] == scraper.mapping_errors
-    assert payload["count"] == 2
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.discovered_count == 2
 
 
 def test_image_document_ids_available_for_listing_hash(
@@ -444,7 +436,6 @@ def test_image_document_ids_available_for_listing_hash(
     from ingestion.v1.hashes import listing_hash
 
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     with no_detail_http(scraper):
         auctions = scraper.parse_response(
             HttpResponse(

@@ -65,9 +65,8 @@ Prod HTTP sink writes only what resume and ops need. Listing bodies travel on SQ
 
 | Artifact | Path | When |
 |----------|------|------|
-| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` | Always — resume cursor; on finalize also stores run-complete totals |
+| Checkpoint | `output/baank_net/checkpoints/{clientRunId}.json` | Always — resume cursor (`nextPage`, `discoveredCount`, `enumerationComplete`) |
 | Processed markers | `output/baank_net/checkpoints/{clientRunId}.processed.json` | Worker skip list on resume |
-| Discovery index | `output/baank_net/discoveries/{clientRunId}.json` | Always — listingRefs + counts (no raw listings) |
 | Batch envelopes | `output/baank_net/batches/{clientRunId}/batch-*.json` | Local JSON sink only |
 
 SQS property messages include `{ schemaVersion, kind, clientRunId, propertyDetailId, discoveredOnPage, listing }`. Workers process from the message. The daemon also enqueues an `enumeration_complete` control message when discovery finishes. The API is the durable record of accepted properties.

@@ -38,7 +38,6 @@ from scrapers.sources.baank_net.config import BaankNetConfig
 from scrapers.sources.baank_net.config_loader import load_baank_net_config
 from scrapers.sources.baank_net.constants import (
     API_BASE_URL,
-    OUTPUT_FILE,
     SOURCE_LISTING_PREFIX,
 )
 from scrapers.sources.baank_net import detail_fetch
@@ -73,7 +72,6 @@ class BaankNetScraper(BaseScraper):
     ):
         self.source_config = source_config or load_baank_net_config(settings)
         super().__init__(settings)
-        self.output_file = OUTPUT_FILE
         self.output_root = Path(self.source_config.output_dir)
         self.checkpoint_dir = self.output_root / "checkpoints"
         self.batch_output_dir = self.output_root / "batches"
@@ -190,20 +188,6 @@ class BaankNetScraper(BaseScraper):
             self.logger.error("HTTP fetch failed: %s", exc)
             raise ScrapeError(f"HTTP request failed: {exc}") from exc
 
-    def _run_discovery_path(self, client_run_id: str) -> Path:
-        return discovery_persistence.run_discovery_path(
-            self.output_root,
-            client_run_id,
-        )
-
-    def _find_legacy_discovery_file(self, client_run_id: str) -> Path | None:
-        """Locate output from the layouts used before the source output root."""
-        return discovery_persistence.find_legacy_discovery_file(client_run_id)
-
-    def _configure_run_output_file(self, client_run_id: str) -> None:
-        """Use one discovery file per run unless a caller explicitly supplied a path."""
-        discovery_persistence.configure_run_output_file(self, client_run_id)
-
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)
         return self.crawl_run
@@ -213,16 +197,21 @@ class BaankNetScraper(BaseScraper):
         crawl_run: CrawlRunState,
         listing_refs: list[BaankNetListingRef],
     ) -> list[BaankNetListingRef]:
+        # Page-local dedupe only; do not retain a crawl-wide seen set.
+        seen_on_page: set[str] = set()
         admitted: list[BaankNetListingRef] = []
         for ref in listing_refs:
-            if crawl_run.try_admit_listing(ref.property_detail_id):
-                admitted.append(ref)
+            identity = crawl_run.listing_identity(ref.property_detail_id)
+            if identity in seen_on_page:
+                crawl_run.duplicates_skipped += 1
+                self.logger.warning(
+                    "Skipping duplicate BaankNet property %s from page %s",
+                    ref.property_detail_id,
+                    ref.discovered_on_page,
+                )
                 continue
-            self.logger.warning(
-                "Skipping duplicate BaankNet property %s from page %s",
-                ref.property_detail_id,
-                ref.discovered_on_page,
-            )
+            seen_on_page.add(identity)
+            admitted.append(ref)
         return admitted
 
     def build_headers(self) -> dict[str, str]:
@@ -395,6 +384,7 @@ class BaankNetScraper(BaseScraper):
         *,
         client_run_id: str,
         completed_page: int,
+        discovered_count: int | None = None,
     ) -> None:
         current = self.last_checkpoint
         if current is None or current.client_run_id != client_run_id:
@@ -403,15 +393,17 @@ class BaankNetScraper(BaseScraper):
             )
         updated = current.after_page_enumerated(
             completed_page=completed_page,
+            discovered_count=discovered_count,
         )
         checkpoint_store.save(updated)
         self.last_checkpoint = updated
         self.logger.info(
             "Checkpoint advanced after enumeration for run %s: completed page %s, "
-            "next page %s",
+            "next page %s discoveredCount=%s",
             client_run_id,
             completed_page,
             updated.next_page,
+            updated.discovered_count,
         )
 
     def _create_batch_buffer(
@@ -592,7 +584,6 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store = self._create_checkpoint_store()
         identity = self._attach_worker_identity(checkpoint_store, client_run_id)
 
-        self._configure_run_output_file(client_run_id)
         batch_sink = self._create_batch_sink(identity)
         self._bind_server_crawl_run(checkpoint_store, batch_sink)
         asset_uploader = self._create_asset_uploader(batch_sink)
@@ -642,7 +633,6 @@ class BaankNetScraper(BaseScraper):
             observed_at=datetime.now(timezone.utc),
             crawl_run_id=self.last_crawl_run_id,
             submit_incomplete_records=self.source_config.submit_incomplete_records,
-            discovery_path=self._run_discovery_path(client_run_id),
             skip_count=lambda: max(0, self.local_skip_count - skip_baseline),
             checkpoint_store=checkpoint_store,
             metrics=metrics,
@@ -832,7 +822,6 @@ class BaankNetScraper(BaseScraper):
                 "BaankNet returned properties but none had the required fields"
             )
         result.duration_seconds = elapsed_seconds(started)
-        self.save_discovery_summary(result)
         return auctions
 
     def _process_one_listing_ref(
@@ -872,6 +861,7 @@ class BaankNetScraper(BaseScraper):
         error: str | None = None,
         crawl_run: CrawlRunState | None = None,
         start_page: int | None = None,
+        discovered_count: int | None = None,
     ) -> DiscoveryRunResult:
         return discovery_persistence.build_discovery_result(
             filters=self._discovery_filters(),
@@ -882,6 +872,11 @@ class BaankNetScraper(BaseScraper):
             pages_visited=pages_visited,
             listing_refs=listing_refs,
             raw_properties=raw_properties,
+            discovered_count=(
+                discovered_count
+                if discovered_count is not None
+                else len(listing_refs)
+            ),
             run_state=run_state,
             is_complete=is_complete,
             stop_reason=stop_reason,
@@ -890,32 +885,6 @@ class BaankNetScraper(BaseScraper):
             crawl_run=crawl_run or self.crawl_run,
             start_page=start_page,
         )
-
-    def _load_discovery_state_for_resume(
-        self,
-        client_run_id: str | None,
-    ) -> DiscoveryResumeState | None:
-        """Reload prior output for this run, or None when it cannot be trusted."""
-        return discovery_persistence.load_discovery_state_for_resume(
-            output_file=self.output_file,
-            client_run_id=client_run_id,
-            current_filters=self._discovery_filters(),
-            default_start_page=self.start_page,
-            logger=self.logger,
-        )
-
-    def save_discovery_summary(self, discovery: DiscoveryRunResult) -> str:
-        return discovery_persistence.save_discovery_summary(
-            output_file=self.output_file,
-            discovery=discovery,
-            source=self.scraper_name,
-            client_run_id=self._active_client_run_id,
-            mapping_errors=self.mapping_errors,
-            logger=self.logger,
-        )
-
-    def save_raw_json(self, properties: list[dict[str, JsonValue]]) -> str:
-        return discovery_persistence.save_raw_json(self, properties)
 
     def _parse_discovery_page(
         self,

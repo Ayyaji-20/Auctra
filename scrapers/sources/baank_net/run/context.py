@@ -16,10 +16,7 @@ from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryProgress,
     DiscoveryStop,
 )
-from scrapers.sources.baank_net.models import (
-    BaankNetListingRef,
-    CrawlRunIdentity,
-)
+from scrapers.sources.baank_net.models import CrawlRunIdentity
 from scrapers.workqueue.base import PropertyWorkQueue
 
 __all__ = [
@@ -29,7 +26,6 @@ __all__ = [
     "PAGE_LIMIT_REACHED",
     "SOURCE_EXHAUSTED",
     "elapsed_seconds",
-    "index_listing_ref",
 ]
 
 
@@ -52,13 +48,3 @@ class CrawlRunContext:
 
 def elapsed_seconds(started: float) -> float:
     return round(time.monotonic() - started, 3)
-
-
-def index_listing_ref(ref: BaankNetListingRef) -> BaankNetListingRef:
-    #Keep identity fields only; listing body travels on the queue message.
-    return BaankNetListingRef(
-        property_detail_id=ref.property_detail_id,
-        source_url=ref.source_url,
-        discovered_on_page=ref.discovered_on_page,
-        auction_id=ref.auction_id,
-    )

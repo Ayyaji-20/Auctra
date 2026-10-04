@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -31,7 +30,6 @@ def paused_scraper(tmp_path) -> BaankNetScraper:
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     return scraper
 
 
@@ -54,12 +52,6 @@ def test_pause_marks_discovery_limited_not_failed(paused_scraper):
     assert discovery.is_complete is False
     assert discovery.stop_reason == "paused_by_policy"
     assert discovery.error is None
-
-    summary = json.loads(
-        Path(paused_scraper.output_file).read_text(encoding="utf-8")
-    )
-    assert summary["runMode"] == "LIMITED"
-    assert summary["error"] is None
 
 
 def test_pause_reports_partial_run_without_error(paused_scraper):

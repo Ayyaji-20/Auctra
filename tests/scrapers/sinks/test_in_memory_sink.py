@@ -47,7 +47,6 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
         source_config=source_config,
         batch_sink_factory=lambda _client_run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",

@@ -153,7 +153,6 @@ def _asset_complete_envelope() -> bytes:
 
 def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
     scraper = _make_http_scraper(tmp_path)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
@@ -256,7 +255,6 @@ def test_effective_batch_size_ignores_local_sink(tmp_path):
 
 def test_run_start_failure_keeps_checkpoint_and_raises_scrape_error(tmp_path):
     scraper = _make_http_scraper(tmp_path)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -288,7 +286,6 @@ def test_batch_handoff_failure_does_not_complete_run(tmp_path):
             "ingestion_handoff_max_delay_seconds": 0.001,
         },
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
 
     def urlopen_side_effect(request, *_args, **_kwargs):

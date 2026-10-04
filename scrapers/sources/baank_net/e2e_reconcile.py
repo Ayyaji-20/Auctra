@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ingestion.v1.batching import BatchRunSummary
-from utils.json_types import JsonValue
 from services.auctra_api.models import CrawlRunStatus
 
 
@@ -34,17 +33,6 @@ def totals_from_batch_summary(summary: BatchRunSummary) -> ScraperRunTotals:
         discovered_count=summary.discovered_count,
         locally_rejected_count=summary.locally_rejected_count,
     )
-
-
-def totals_from_discovery_json(payload: dict[str, JsonValue]) -> int:
-    for key in ("uniqueDiscoveredCount", "count"):
-        value = payload.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-    listing_refs = payload.get("listingRefs")
-    if isinstance(listing_refs, list):
-        return len(listing_refs)
-    raise ValueError("discovery payload missing discovered count")
 
 
 def reconcile_with_api(

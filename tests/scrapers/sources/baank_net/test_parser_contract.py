@@ -26,7 +26,6 @@ def baank_source_config() -> BaankNetConfig:
 
 
 def _parse_fixture(scraper: BaankNetScraper, name: str, tmp_path: Path):
-    scraper.output_file = str(tmp_path / "out.json")
     body = load_fixture(name)
     response = HttpResponse(status_code=200, text="", body=body)
     with no_detail_http(scraper):
@@ -120,7 +119,6 @@ def test_listing_missing_required_field_fails_run(
     baank_settings, baank_source_config, tmp_path
 ):
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     body = load_fixture("listing_missing_required.json")
     response = HttpResponse(status_code=200, text="", body=body)
 

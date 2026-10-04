@@ -33,8 +33,6 @@ def open_crawl_run_context(
 ) -> CrawlRunContext:
     checkpoint_store = scraper._create_checkpoint_store()
     identity = scraper._resolve_run_identity(checkpoint_store)
-    scraper._configure_run_output_file(identity.client_run_id)
-
     batch_sink = scraper._create_batch_sink(identity)
     scraper.logger.info(
         "Ingestion sink: %s",
@@ -171,10 +169,16 @@ def on_page_accepted(
     #Checkpoint enumeration, drain SQS, and flush accepted batches.
 
     def handler(page: int) -> None:
+        discovered_count = (
+            scraper.last_discovery.discovered_count
+            if scraper.last_discovery is not None
+            else None
+        )
         scraper._advance_checkpoint_after_enumeration(
             ctx.checkpoint_store,
             client_run_id=ctx.client_run_id,
             completed_page=page,
+            discovered_count=discovered_count,
         )
         if scraper._active_queue_processor is not None:
             scraper._active_queue_processor.drain_until_idle(
@@ -291,7 +295,6 @@ def settle_final_discovery(
         discovery.is_complete = False
         discovery.stop_reason = "interrupted"
     discovery.duration_seconds = elapsed_seconds(started)
-    scraper.save_discovery_summary(discovery)
 
 
 def finish_enumeration(
@@ -300,7 +303,7 @@ def finish_enumeration(
 ) -> None:
     #Mark discovery done and tell workers they may report run-complete.
     discovery = scraper.last_discovery
-    discovered_count = len(discovery.listing_refs) if discovery is not None else 0
+    discovered_count = discovery.discovered_count if discovery is not None else 0
     is_complete = bool(discovery is not None and discovery.is_complete)
     current = scraper.last_checkpoint
     if current is not None and current.enumeration_complete:
@@ -321,7 +324,10 @@ def finish_enumeration(
     )
     if current is None:
         return
-    updated = current.mark_enumeration_complete()
+    updated = current.mark_enumeration_complete(
+        discovered_count=discovered_count,
+        is_complete=is_complete,
+    )
     ctx.checkpoint_store.save(updated)
     scraper.last_checkpoint = updated
     scraper.logger.info(

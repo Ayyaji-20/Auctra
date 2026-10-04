@@ -97,6 +97,7 @@ class CrawlCheckpoint:
         self,
         *,
         completed_page: int,
+        discovered_count: int | None = None,
     ) -> CrawlCheckpoint:
         return replace(
             self,
@@ -105,15 +106,33 @@ class CrawlCheckpoint:
             last_completed_page=completed_page,
             status="active",
             enumeration_complete=False,
+            discovered_count=(
+                discovered_count
+                if discovered_count is not None
+                else self.discovered_count
+            ),
             updated_at=_utc_now_iso(),
         )
     
     #Mark the checkpoint as enumeration complete.
-    def mark_enumeration_complete(self) -> CrawlCheckpoint:
+    def mark_enumeration_complete(
+        self,
+        *,
+        discovered_count: int | None = None,
+        is_complete: bool | None = None,
+    ) -> CrawlCheckpoint:
         return replace(
             self,
             crawl_scope=dict(self.crawl_scope),
             enumeration_complete=True,
+            discovered_count=(
+                discovered_count
+                if discovered_count is not None
+                else self.discovered_count
+            ),
+            is_complete=(
+                is_complete if is_complete is not None else self.is_complete
+            ),
             status="active",
             updated_at=_utc_now_iso(),
         )

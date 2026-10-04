@@ -200,7 +200,6 @@ def test_crash_after_acceptance_before_page_checkpoint(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -237,7 +236,6 @@ def test_crash_after_acceptance_before_page_checkpoint(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: resume_sink,
     )
-    resume_scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -267,7 +265,6 @@ def test_handoff_failure_preserves_unaccepted_checkpoint(
         source_config=recovery_source_config,
         batch_sink_factory=lambda _run_id: _HandoffFailSink(),
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -295,7 +292,6 @@ def test_scrape_retries_503_with_same_idempotency_key(
         source_config=recovery_source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -327,7 +323,6 @@ def test_scrape_retries_timeout_with_same_idempotency_key(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -360,7 +355,6 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -401,7 +395,6 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
         batch_sink_factory=lambda _run_id: _HandoffFailSink(),
         property_work_queue_factory=queue_factory,
     )
-    fail_scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(fail_scraper.checkpoint_dir)
 
     with patch(
@@ -425,7 +418,6 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
         batch_sink_factory=lambda _run_id: sink,
         property_work_queue_factory=queue_factory,
     )
-    resume_scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -443,7 +435,6 @@ def test_scrape_fails_on_pagination_loop(
 ):
     page1 = load_fixture("listing_page1_envelope.json")
     scraper = BaankNetScraper(recovery_settings, source_config=recovery_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     with patch(
@@ -458,9 +449,10 @@ def test_scrape_fails_on_pagination_loop(
     assert checkpoint.last_completed_page == 1
     assert checkpoint.next_page == 2
 
-    payload = json.loads(Path(scraper.output_file).read_text(encoding="utf-8"))
-    assert payload["paginationLoopDetected"] is True
-    assert payload["stopReason"] == "pagination_loop"
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.pagination_loop_detected is True
+    assert discovery.stop_reason == "pagination_loop"
 
 
 def test_scrape_skips_duplicate_listing_in_one_run(
@@ -478,7 +470,6 @@ def test_scrape_skips_duplicate_listing_in_one_run(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -487,12 +478,13 @@ def test_scrape_skips_duplicate_listing_in_one_run(
         scraper.run()
 
     run_id = scraper.last_batch_run.client_run_id
+    del run_id
     assert len(sink.submissions) == 2
     assert {submission[3] for submission in sink.submissions} == {1}
-    payload = json.loads(Path(scraper.output_file).read_text(encoding="utf-8"))
-    assert payload["duplicatesSkipped"] == 1
-    assert payload["uniqueDiscoveredCount"] == 2
-    assert payload["count"] == 2
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.duplicates_skipped == 1
+    assert discovery.discovered_count == 2
     assert scraper.last_batch_run.locally_rejected_count == 0
 
 
@@ -512,7 +504,6 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -524,10 +515,11 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
     assert {submission[3] for submission in sink.submissions} == {1}
     assert scraper.last_batch_run.locally_rejected_count == 0
     assert scraper.last_batch_run.submitted_record_count == 2
-    payload = json.loads(Path(scraper.output_file).read_text(encoding="utf-8"))
-    assert payload["count"] == 2
-    assert len(payload["mappingErrors"]) == 1
-    assert payload["mappingErrors"][0]["propertyDetailId"] == "888001"
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.discovered_count == 2
+    assert len(scraper.mapping_errors) == 1
+    assert scraper.mapping_errors[0]["propertyDetailId"] == "888001"
 
 
 def test_restart_from_checkpoint_skips_completed_page(
@@ -564,7 +556,6 @@ def test_restart_from_checkpoint_skips_completed_page(
         source_config=recovery_source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     page2_body = json.dumps(page2).encode()
     side_effect = urlopen_side_effect_for_scrape(page2_body)
@@ -619,7 +610,6 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",

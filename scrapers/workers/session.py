@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
@@ -29,7 +27,6 @@ from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from scrapers.workers.processor import PropertyWorkQueueProcessor
 from scrapers.workers.shutdown import ShutdownSignal
-from utils.json_types import JsonObject, as_json_object
 
 #Everything needed to process queued properties for one clientRunId.
 @dataclass
@@ -43,7 +40,6 @@ class WorkerRunSession:
     observed_at: datetime
     crawl_run_id: str | None
     submit_incomplete_records: bool
-    discovery_path: Path
     skip_count: Callable[[], int]
     checkpoint_store: CheckpointStore | None = None
     metrics: RunMetrics = field(default_factory=RunMetrics)
@@ -165,47 +161,32 @@ class WorkerRunSession:
     def _enumeration_is_finished(self) -> bool:
         if self.enumeration_finished:
             return True
+        return self._hydrate_enumeration_from_checkpoint()
+
+    def _hydrate_enumeration_from_checkpoint(self) -> bool:
         checkpoint = (
             self.checkpoint_store.load(self.client_run_id)
             if self.checkpoint_store is not None
             else None
         )
-        if checkpoint is not None and checkpoint.enumeration_complete:
-            self.enumeration_finished = True
-            return True
-        payload = _read_json_object(self.discovery_path)
-        if payload is None:
+        if checkpoint is None or not checkpoint.enumeration_complete:
             return False
-        if payload.get("isComplete") is True and payload.get("runState") == "complete":
-            self.enumeration_finished = True
-            self.inventory_is_complete = True
-            count = payload.get("uniqueDiscoveredCount", payload.get("count", 0))
-            if isinstance(count, int):
-                self.discovered_count = count
-            return True
-        return False
+        self.enumeration_finished = True
+        if checkpoint.discovered_count is not None:
+            self.discovered_count = checkpoint.discovered_count
+        if checkpoint.is_complete is not None:
+            self.inventory_is_complete = checkpoint.is_complete
+        return True
 
     def _resolve_inventory(self) -> DiscoveryInventory | None:
-        if self.enumeration_finished:
-            return discovery_inventory(
-                run_state="complete" if self.inventory_is_complete else "limited",
-                is_complete=self.inventory_is_complete,
-                discovered_count=self.discovered_count,
-            )
-        payload = _read_json_object(self.discovery_path)
-        if payload is None:
+        if not self.enumeration_finished:
+            self._hydrate_enumeration_from_checkpoint()
+        if not self.enumeration_finished:
             return None
-        run_state = payload.get("runState")
-        is_complete = payload.get("isComplete")
-        count = payload.get("uniqueDiscoveredCount", payload.get("count", 0))
-        if not isinstance(run_state, str) or not isinstance(is_complete, bool):
-            return None
-        if not isinstance(count, int):
-            count = 0
         return discovery_inventory(
-            run_state=run_state,
-            is_complete=is_complete,
-            discovered_count=count,
+            run_state="complete" if self.inventory_is_complete else "limited",
+            is_complete=self.inventory_is_complete,
+            discovered_count=self.discovered_count,
         )
 
     def _build_run_summary(self, inventory: DiscoveryInventory) -> BatchRunSummary:
@@ -377,13 +358,3 @@ class WorkerSessionRegistry:
 
 
 _RUN_COMPLETE_RETRY_SECONDS = 60.0
-
-
-def _read_json_object(path: Path) -> JsonObject | None:
-    if not path.is_file():
-        return None
-    try:
-        loaded: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return as_json_object(loaded)

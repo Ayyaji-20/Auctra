@@ -10,7 +10,6 @@ import pytest
 
 from config.settings import Settings
 from scrapers.sources.baank_net import exit_codes as codes
-from scrapers.sources.baank_net.e2e_reconcile import totals_from_discovery_json
 from scrapers.sources.baank_net.run.command import run_to_completion
 from tests.integration.helpers import build_ingestion_service, integration_env_ready
 from tests.scrapers.sources.baank_net.helpers import FAST_PACING, make_source_config
@@ -37,18 +36,19 @@ def _settings_for_e2e() -> Settings:
     )
 
 
-def _latest_discovery_path(output_root: Path) -> Path:
-    discoveries = sorted((output_root / "discoveries").glob("*.json"))
-    if not discoveries:
-        raise AssertionError(f"no discovery JSON under {output_root / 'discoveries'}")
-    return discoveries[-1]
-
-
 def _checkpoint_for(output_root: Path, client_run_id: str) -> dict:
     path = output_root / "checkpoints" / f"{client_run_id}.json"
     if not path.is_file():
         raise AssertionError(f"missing checkpoint {path}")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _latest_checkpoint(output_root: Path) -> dict:
+    checkpoints = sorted((output_root / "checkpoints").glob("*.json"))
+    checkpoints = [path for path in checkpoints if not path.name.endswith(".processed.json")]
+    if not checkpoints:
+        raise AssertionError(f"no checkpoint JSON under {output_root / 'checkpoints'}")
+    return json.loads(checkpoints[-1].read_text(encoding="utf-8"))
 
 
 def test_target_scope_crawl_reaches_backend_acceptance(tmp_path):
@@ -68,17 +68,18 @@ def test_target_scope_crawl_reaches_backend_acceptance(tmp_path):
     if exit_code == codes.SKIPPED:
         pytest.skip("scraper skipped by runtime policy (/me); set ACTIVE + due nextRunAt")
 
-    discovery_path = _latest_discovery_path(output_dir)
-    discovery = json.loads(discovery_path.read_text(encoding="utf-8"))
-    client_run_id = discovery.get("clientRunId")
-    assert isinstance(client_run_id, str) and client_run_id
+    assert not (output_dir / "discoveries").exists() or not any(
+        (output_dir / "discoveries").glob("*.json")
+    )
 
-    checkpoint = _checkpoint_for(output_dir, client_run_id)
+    checkpoint = _latest_checkpoint(output_dir)
+    client_run_id = checkpoint.get("clientRunId")
+    assert isinstance(client_run_id, str) and client_run_id
     crawl_run_id = checkpoint.get("crawlRunId")
     assert crawl_run_id, "checkpoint must include crawlRunId for HTTP sink"
 
-    discovered = totals_from_discovery_json(discovery)
-    assert discovered >= 0
+    discovered = checkpoint.get("discoveredCount")
+    assert discovered is None or discovered >= 0
 
     api_status = build_ingestion_service().get_run(str(crawl_run_id))
     assert api_status.client_run_id == client_run_id

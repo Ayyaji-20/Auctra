@@ -116,7 +116,6 @@ def test_discover_walks_pages_until_source_termination(
     ]
 
     scraper = BaankNetScraper(discovery_settings, source_config=discovery_source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     result = scraper.discover()
 
@@ -125,12 +124,8 @@ def test_discover_walks_pages_until_source_termination(
     assert result.run_state == "complete"
     assert result.is_complete is True
     assert result.stop_reason == "source_termination"
-    assert [ref.property_detail_id for ref in result.listing_refs] == [
-        "1001",
-        "1002",
-        "2001",
-        "2002",
-    ]
+    assert result.discovered_count == 4
+    assert result.listing_refs == []
 
 
 @patch("utils.http_client.urlopen")
@@ -141,7 +136,6 @@ def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     result = scraper.discover()
 
@@ -152,7 +146,8 @@ def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     assert result.stop_reason == "page_limit"
     assert result.max_pages == 1
     assert result.end_page is None
-    assert len(result.listing_refs) == 2
+    assert result.discovered_count == 2
+    assert result.listing_refs == []
 
 
 @patch("utils.http_client.urlopen")
@@ -167,7 +162,6 @@ def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
     ]
 
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     result = scraper.discover()
 
@@ -189,7 +183,6 @@ def test_discover_stops_at_end_page_spanning_multiple_pages(mock_urlopen, tmp_pa
     ]
 
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     result = scraper.discover()
 
@@ -201,40 +194,27 @@ def test_discover_stops_at_end_page_spanning_multiple_pages(mock_urlopen, tmp_pa
 
 
 @patch("utils.http_client.urlopen")
-def test_scrape_writes_discovery_summary(
+def test_scrape_keeps_discovery_metadata_in_memory_without_catalogue_file(
     mock_urlopen, discovery_settings, discovery_source_config, tmp_path
 ):
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
     mock_urlopen.side_effect = urlopen_side_effect_for_scrape(page1, page2)
-    output_path = tmp_path / "baank_net_properties.json"
 
     scraper = BaankNetScraper(discovery_settings, source_config=discovery_source_config)
-    scraper.output_file = str(output_path)
     auctions = scraper.scrape()
 
-    payload = json.loads(output_path.read_text(encoding="utf-8"))
-    assert payload["runMode"] == "COMPLETE"
-    assert payload["runState"] == "complete"
-    assert payload["isComplete"] is True
-    assert payload["stopReason"] == "source_termination"
-    assert payload["pagesVisited"] == 2
-    assert payload["pageSize"] == 2
-    assert payload["maxPages"] is None
-    assert payload["endPage"] is None
-    assert payload["count"] == 4
-    assert payload["durationSeconds"] >= 0
-    assert payload["error"] is None
-    assert payload["duplicatesSkipped"] == 0
-    assert payload["visitedDiscoveryStates"] == [1, 2]
-    assert payload["paginationLoopDetected"] is False
-    assert len(payload["listingRefs"]) == 4
-    assert payload["listingRefs"][0]["propertyDetailId"] == "1001"
-    assert payload["listingRefs"][0]["recordKey"] == "BAANKNET:1001"
-    assert payload["uniqueDiscoveredCount"] == 4
-    assert "properties" not in payload
-    assert not (Path(discovery_source_config.output_dir) / "listings").exists()
-    assert not (Path(discovery_source_config.output_dir) / "processed").exists()
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.run_state == "complete"
+    assert discovery.is_complete is True
+    assert discovery.stop_reason == "source_termination"
+    assert discovery.pages_visited == 2
+    assert discovery.discovered_count == 4
+    assert discovery.listing_refs == []
+    assert discovery.duplicates_skipped == 0
+    assert discovery.visited_discovery_states == [1, 2]
+    assert not (Path(discovery_source_config.output_dir) / "discoveries").exists()
     assert len(auctions) == 4
 
 
@@ -246,7 +226,6 @@ def test_parse_response_empty_hits_is_not_error(tmp_path):
         max_pages=None,
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     response = HttpResponse(
         status_code=200,
         text="",
@@ -259,7 +238,7 @@ def test_parse_response_empty_hits_is_not_error(tmp_path):
 
 
 @patch("utils.http_client.urlopen")
-def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
+def test_scrape_keeps_failed_discovery_in_memory_on_http_error(mock_urlopen):
     from io import BytesIO
     from urllib.error import HTTPError as UrllibHTTPError
 
@@ -280,20 +259,18 @@ def test_scrape_writes_failed_summary_on_http_error(mock_urlopen, tmp_path):
         hdrs={},  # type: ignore[arg-type]
         fp=fp,  # type: ignore[arg-type]
     )
-    output_path = tmp_path / "out.json"
 
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(output_path)
 
     with pytest.raises(ScrapeError, match="HTTP request failed"):
         scraper.scrape()
 
-    payload = json.loads(output_path.read_text(encoding="utf-8"))
-    assert payload["runMode"] == "FAILED"
-    assert payload["runState"] == "failed"
-    assert payload["isComplete"] is False
-    assert payload["stopReason"] == "transport_error"
-    assert payload["pagesVisited"] == 0
-    assert payload["count"] == 0
-    assert payload["durationSeconds"] >= 0
-    assert payload["error"]
+    discovery = scraper.last_discovery
+    assert discovery is not None
+    assert discovery.run_state == "failed"
+    assert discovery.is_complete is False
+    assert discovery.stop_reason == "transport_error"
+    assert discovery.pages_visited == 0
+    assert discovery.discovered_count == 0
+    assert discovery.duration_seconds >= 0
+    assert discovery.error

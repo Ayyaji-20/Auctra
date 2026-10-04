@@ -64,6 +64,24 @@ def test_crawl_checkpoint_after_page_accepted():
     assert updated.status == "active"
 
 
+def test_crawl_checkpoint_after_page_enumerated_stores_discovered_count():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    )
+    updated = checkpoint.after_page_enumerated(
+        completed_page=1,
+        discovered_count=25,
+    )
+    assert updated.last_completed_page == 1
+    assert updated.next_page == 2
+    assert updated.discovered_count == 25
+    assert updated.enumeration_complete is False
+
+
 def test_crawl_checkpoint_can_be_marked_completed():
     checkpoint = CrawlCheckpoint.new_run(
         client_run_id="run-1",
@@ -204,13 +222,20 @@ def test_checkpoint_tracks_enumeration_complete():
         start_page=1,
         contract_version=CONTRACT_VERSION,
     )
-    advanced = checkpoint.after_page_enumerated(completed_page=3)
+    advanced = checkpoint.after_page_enumerated(completed_page=3, discovered_count=40)
     assert advanced.next_page == 4
-    finished = advanced.mark_enumeration_complete()
+    finished = advanced.mark_enumeration_complete(
+        discovered_count=40,
+        is_complete=True,
+    )
     assert finished.enumeration_complete is True
+    assert finished.discovered_count == 40
+    assert finished.is_complete is True
     assert finished.status == "active"
     restored = CrawlCheckpoint.from_wire(finished.to_wire())
     assert restored.enumeration_complete is True
+    assert restored.discovered_count == 40
+    assert restored.is_complete is True
 
 
 def test_local_file_checkpoint_store_save_load_finalize(tmp_path):

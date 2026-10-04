@@ -83,7 +83,6 @@ def test_session_notes_enumeration_complete_before_ack():
         observed_at=MagicMock(),
         crawl_run_id="crawl-1",
         submit_incomplete_records=True,
-        discovery_path=MagicMock(),
         skip_count=lambda: 0,
     )
     from scrapers.workqueue.models import PropertyWorkItem
@@ -107,3 +106,40 @@ def test_session_notes_enumeration_complete_before_ack():
     assert session.inventory_is_complete is True
     processor.process_one.assert_called_once()
     assert processor.process_one.call_args.kwargs["page"] is None
+
+
+def test_session_hydrates_enumeration_from_checkpoint(tmp_path):
+    from scrapers.crawl.checkpoint import CrawlCheckpoint
+    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+    from ingestion.v1.constants import CONTRACT_VERSION
+
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    store.save(
+        CrawlCheckpoint.new_run(
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            crawl_scope={"pageSize": 2, "startPage": 1},
+            start_page=1,
+            contract_version=CONTRACT_VERSION,
+        )
+        .after_page_enumerated(completed_page=2, discovered_count=4)
+        .mark_enumeration_complete(discovered_count=4, is_complete=True)
+    )
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=MagicMock(),
+        batch_buffer=MagicMock(),
+        handoff=MagicMock(),
+        processor=MagicMock(),
+        observed_at=MagicMock(),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        checkpoint_store=store,
+    )
+
+    assert session._enumeration_is_finished() is True
+    inventory = session._resolve_inventory()
+    assert inventory is not None
+    assert inventory.discovered_count == 4
+    assert inventory.is_complete is True

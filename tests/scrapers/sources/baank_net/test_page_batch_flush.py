@@ -72,7 +72,6 @@ def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
         source_config=flush_source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     page1_body = json.dumps(page1).encode()
@@ -101,7 +100,6 @@ def test_abort_flush_updates_checkpoint_batch_sequence(
         source_config=source_config,
         batch_sink_factory=lambda _run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
     page1_body = json.dumps(page1).encode()
     listing_responses = urlopen_side_effect_for_scrape(page1_body)
@@ -173,7 +171,6 @@ def test_resume_aligns_starting_sequence_with_server(
         source_config=resume_source_config,
         batch_sink_factory=lambda _client_run_id: sink,
     )
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     page2_body = json.dumps(page2).encode()
     with patch(

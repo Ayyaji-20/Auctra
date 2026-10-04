@@ -192,7 +192,6 @@ def test_baanknet_fixture_maps_auction_fields_for_hash(tmp_path):
         make_settings(),
         source_config=make_source_config(),
     )
-    scraper.output_file = str(tmp_path / "out.json")
     with no_detail_http(scraper):
         auctions = scraper.parse_response(
             HttpResponse(

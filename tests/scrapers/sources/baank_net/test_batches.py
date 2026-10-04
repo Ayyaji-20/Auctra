@@ -54,7 +54,6 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     responses = [json.dumps(page1).encode("utf-8")]
 
     scraper = _make_scraper(batch_settings, batch_source_config)
-    scraper.output_file = str(tmp_path / "discovery.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -113,7 +112,6 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
 
     with patch(
         "utils.http_client.urlopen",
@@ -158,7 +156,6 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         output_dir=str(tmp_path / "baank_net"),
     )
     scraper = BaankNetScraper(settings, source_config=source_config)
-    scraper.output_file = str(tmp_path / "out.json")
     responses = [
         json.dumps(page1).encode("utf-8"),
         json.dumps(bad_page).encode("utf-8"),
