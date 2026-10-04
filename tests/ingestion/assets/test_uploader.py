@@ -231,6 +231,43 @@ def test_upload_record_assets_reuses_completed_asset_without_put_or_complete(
     service.lookup_assets.assert_not_called()
 
 
+def test_upload_source_snapshot_reuses_mint_without_put(auction_with_document):
+    snapshot_bytes = b'{"propertyDetailId":"295517","listing":{"id":1}}'
+    checksum = sha256_hex(snapshot_bytes)
+    storage_key = (
+        "ingestion/baanknet/BAANKNET__295517/snapshots/source-snapshot.json"
+    )
+    service = MagicMock()
+    service.mint_asset_upload_url.return_value = reused_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000002",
+        storage_bucket="auctra-ingestion",
+        storage_key=storage_key,
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+    auction_with_document.documents = []
+
+    with patch("ingestion.assets.uploader.put_bytes", return_value=200) as put:
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:295517",
+            snapshot_body=snapshot_bytes,
+        )
+
+    assert result.source_snapshot is not None
+    assert result.source_snapshot.storage_bucket == "auctra-ingestion"
+    assert result.source_snapshot.storage_key == storage_key
+    assert result.source_snapshot.checksum_sha256 == checksum
+    assert result.source_snapshot.byte_size == len(snapshot_bytes)
+    put.assert_not_called()
+    service.complete_asset_upload.assert_not_called()
+    service.lookup_assets.assert_not_called()
+    service.mint_asset_upload_url.assert_called_once()
+    mint_body = service.mint_asset_upload_url.call_args.args[0]
+    assert mint_body["assetKind"] == "SOURCE_SNAPSHOT"
+    assert mint_body["checksumSha256"] == checksum
+    assert mint_body["originalFilename"] == "source-snapshot.json"
+
+
 def test_upload_record_assets_reuses_lookup_without_download(auction_with_document):
     service = MagicMock()
     service.lookup_assets.return_value = AssetLookupResult(
