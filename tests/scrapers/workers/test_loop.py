@@ -5,22 +5,10 @@ from __future__ import annotations
 import logging
 from unittest.mock import MagicMock
 
-import pytest
-
 from scrapers.handoff import HandoffError, HandoffFailure
 from scrapers.workers.loop import PropertyWorkerLoop
 from scrapers.workqueue.models import ReceivedWorkItem
 from scrapers.workers.shutdown import ShutdownSignal
-
-
-def _loop(handle_batch, queue) -> PropertyWorkerLoop:
-    return PropertyWorkerLoop(
-        queue=queue,
-        handle_batch=handle_batch,
-        shutdown=ShutdownSignal(),
-        logger=logging.getLogger("test.worker.loop"),
-        max_messages=10,
-    )
 
 
 def _queue_with(received: list[ReceivedWorkItem]) -> MagicMock:
@@ -31,7 +19,7 @@ def _queue_with(received: list[ReceivedWorkItem]) -> MagicMock:
     return queue
 
 
-def test_loop_stops_on_unexpected_batch_error():
+def test_loop_keeps_polling_after_unexpected_batch_error():
     received = [
         ReceivedWorkItem(
             item=None,
@@ -40,12 +28,51 @@ def test_loop_stops_on_unexpected_batch_error():
             raw_body="{}",
         )
     ]
+    shutdown = ShutdownSignal()
+    calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
-        raise RuntimeError("unexpected")
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("unexpected")
+        shutdown.request()
 
-    with pytest.raises(RuntimeError, match="unexpected"):
-        _loop(handle_batch, _queue_with(received)).run_forever()
+    loop = PropertyWorkerLoop(
+        queue=_queue_with(received),
+        handle_batch=handle_batch,
+        shutdown=shutdown,
+        logger=logging.getLogger("test.worker.loop"),
+        max_messages=10,
+    )
+    loop.run_forever()
+    assert calls["n"] == 2
+
+
+def test_loop_keeps_polling_after_idle_hook_error():
+    shutdown = ShutdownSignal()
+    idle_calls = {"n": 0}
+
+    def idle_hook() -> None:
+        idle_calls["n"] += 1
+        if idle_calls["n"] == 1:
+            raise RuntimeError("idle failed")
+        shutdown.request()
+
+    queue = MagicMock()
+    queue.receive.return_value = []
+    queue.pending_count.return_value = 0
+    queue.not_visible_count.return_value = 0
+
+    loop = PropertyWorkerLoop(
+        queue=queue,
+        handle_batch=lambda _items: None,
+        shutdown=shutdown,
+        logger=logging.getLogger("test.worker.loop"),
+        max_messages=10,
+        idle_hook=idle_hook,
+    )
+    loop.run_forever()
+    assert idle_calls["n"] == 2
 
 
 def test_loop_keeps_polling_after_handoff_error():

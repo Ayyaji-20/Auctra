@@ -37,7 +37,12 @@ class PropertyWorkerLoop:
                 received = self._queue.receive(max_messages=self._max_messages)
                 if not received:
                     if self._idle_hook is not None:
-                        self._idle_hook()
+                        try:
+                            self._idle_hook()
+                        except Exception:
+                            self._logger.exception(
+                                "Idle hook failed; worker keeps polling"
+                            )
                     continue
                 self._logger.info(
                     "Received %s SQS message(s) queuePending=%s inFlight=%s",
@@ -59,9 +64,9 @@ class PropertyWorkerLoop:
                     continue
                 except Exception:
                     self._logger.exception(
-                        "Unexpected batch handler failure; stopping worker loop"
+                        "Unexpected batch handler failure; worker keeps polling"
                     )
-                    raise
+                    continue
         except KeyboardInterrupt:
             self._shutdown.request()
         finally:

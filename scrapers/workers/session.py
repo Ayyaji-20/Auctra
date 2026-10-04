@@ -318,6 +318,12 @@ class WorkerSessionRegistry:
                     exc.failure.error_code,
                 )
                 session.processor.abandon_pending_leases()
+            except Exception:
+                self._logger.exception(
+                    "Idle flush/run-complete failed clientRunId=%s; worker keeps polling",
+                    client_run_id,
+                )
+                session.processor.abandon_pending_leases()
         for client_run_id in finalized:
             del self._sessions[client_run_id]
             self._logger.info(
