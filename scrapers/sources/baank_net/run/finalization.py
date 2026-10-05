@@ -265,11 +265,10 @@ def report_run_complete(
         max_attempts=scraper.settings.ingestion_run_complete_max_attempts,
     )
     if accepted:
-        report_is_complete = resolve_is_complete(inventory)
         scraper.logger.info(
             "Run-complete request sent for clientRunId=%s (reportIsComplete=%s)",
             summary.client_run_id,
-            report_is_complete,
+            request.get("isComplete", summary.is_complete),
         )
 
 

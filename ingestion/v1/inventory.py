@@ -66,5 +66,5 @@ def build_run_complete_request(
         discovered_count=unique_discovered_count(inventory),
         submitted_record_count=summary.submitted_record_count,
         locally_rejected_count=summary.locally_rejected_count,
-        is_complete=resolve_is_complete(inventory),
+        is_complete=summary.is_complete,
     )

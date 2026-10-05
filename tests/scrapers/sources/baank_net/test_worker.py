@@ -2,15 +2,58 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
 
+from ingestion.v1.batching import BatchBuffer
+from ingestion.v1.inventory import build_run_complete_request
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics
 from scrapers.sources.baank_net.worker import _dispatch_batch
+from scrapers.workers.processor import WorkQueueDrainState
 from scrapers.workers.session import WorkerRunSession
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
+
+
+def _session_with_complete_inventory(**kwargs) -> WorkerRunSession:
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    buffer = BatchBuffer(
+        batch_size=10,
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope={"pageSize": 25, "startPage": 1},
+    )
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=MagicMock(),
+        batch_buffer=buffer,
+        handoff=MagicMock(),
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        metrics=RunMetrics(),
+        **kwargs,
+    )
+    session.enumeration_finished = True
+    session.discovered_count = 2
+    session.inventory_is_complete = True
+    return session
+
+
+def _wire_complete_payload(session: WorkerRunSession) -> dict:
+    inventory = session._resolve_inventory()
+    assert inventory is not None
+    summary = session._build_run_summary(inventory)
+    return build_run_complete_request(
+        ended_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        summary=summary,
+        inventory=inventory,
+    )
 
 
 def test_dispatch_batch_dead_letters_poison_messages():
@@ -143,3 +186,70 @@ def test_session_hydrates_enumeration_from_checkpoint(tmp_path):
     assert inventory is not None
     assert inventory.discovered_count == 4
     assert inventory.is_complete is True
+
+
+def test_complete_payload_is_false_after_dead_letter():
+    session = _session_with_complete_inventory()
+    session.metrics.queue_dead_lettered_count = 1
+
+    inventory = session._resolve_inventory()
+    assert inventory is not None
+    assert inventory.is_complete is True
+
+    payload = _wire_complete_payload(session)
+    assert payload["isComplete"] is False
+    assert payload["discoveredCount"] == 2
+
+
+def test_complete_payload_is_false_after_processing_breaker():
+    session = _session_with_complete_inventory()
+    session.processor.state.circuit_breaker_tripped = True
+
+    payload = _wire_complete_payload(session)
+    assert payload["isComplete"] is False
+
+
+def test_complete_payload_is_false_after_mapping_breaker():
+    session = _session_with_complete_inventory()
+    session.processor.state.mapping_breaker_tripped = True
+
+    payload = _wire_complete_payload(session)
+    assert payload["isComplete"] is False
+
+
+def test_complete_payload_is_false_after_drain_timeout():
+    session = _session_with_complete_inventory()
+    session.processor.state.final_drain_timed_out = True
+
+    payload = _wire_complete_payload(session)
+    assert payload["isComplete"] is False
+
+
+def test_send_run_complete_posts_queue_aware_is_complete_false():
+    from scrapers.sinks.http_batch import HttpBatchSink
+
+    sink = MagicMock(spec=HttpBatchSink)
+    session = _session_with_complete_inventory()
+    session.batch_sink = sink
+    session.metrics.queue_dead_lettered_count = 1
+    inventory = session._resolve_inventory()
+    assert inventory is not None
+    summary = session._build_run_summary(inventory)
+
+    with patch(
+        "scrapers.workers.session.report_run_complete_with_retry",
+        return_value=True,
+    ) as report:
+        assert session._send_run_complete(summary, inventory) is True
+
+    request = report.call_args.args[1]
+    assert request["isComplete"] is False
+    assert request["discoveredCount"] == 2
+    assert request["submittedRecordCount"] == summary.submitted_record_count
+
+
+def test_complete_payload_true_when_queue_clean_and_inventory_complete():
+    session = _session_with_complete_inventory()
+    payload = _wire_complete_payload(session)
+    assert payload["isComplete"] is True
+    assert payload["discoveredCount"] == 2

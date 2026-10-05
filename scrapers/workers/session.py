@@ -192,7 +192,11 @@ class WorkerRunSession:
     def _build_run_summary(self, inventory: DiscoveryInventory) -> BatchRunSummary:
         processor_state = self.processor.state
         is_complete = resolve_is_complete(inventory)
-        if processor_state.circuit_breaker_tripped or processor_state.mapping_breaker_tripped:
+        if (
+            processor_state.circuit_breaker_tripped
+            or processor_state.mapping_breaker_tripped
+            or processor_state.final_drain_timed_out
+        ):
             is_complete = False
         if self.metrics.queue_dead_lettered_count > 0:
             is_complete = False

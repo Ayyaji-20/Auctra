@@ -78,6 +78,7 @@ def test_build_run_complete_request_uses_inventory_counts():
         submitted_record_count=8,
         last_sequence=2,
         locally_rejected_count=1,
+        is_complete=False,
     )
     inventory = discovery_inventory(
         run_state="limited",
@@ -96,6 +97,67 @@ def test_build_run_complete_request_uses_inventory_counts():
     assert payload["locallyRejectedCount"] == 1
     assert payload["lastSequence"] == 2
     assert payload["isComplete"] is False
+
+
+def test_build_run_complete_request_preserves_queue_aware_summary_is_complete():
+    """Wire isComplete must follow summary, not inventory discovery alone.
+
+    Example: discovery finished fully, but DLQ/breaker downgraded the summary.
+    """
+    summary = BatchRunSummary(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope={"city": "Bengaluru"},
+        submitted_record_count=1,
+        last_sequence=1,
+        locally_rejected_count=0,
+        is_complete=False,
+        run_state="limited",
+        discovered_count=2,
+    )
+    inventory = discovery_inventory(
+        run_state="complete",
+        is_complete=True,
+        discovered_count=2,
+    )
+
+    payload = build_run_complete_request(
+        ended_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        summary=summary,
+        inventory=inventory,
+    )
+
+    assert resolve_is_complete(inventory) is True
+    assert payload["discoveredCount"] == 2
+    assert payload["submittedRecordCount"] == 1
+    assert payload["isComplete"] is False
+
+
+def test_build_run_complete_request_can_send_complete_when_summary_is_complete():
+    summary = BatchRunSummary(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope={"city": "Bengaluru"},
+        submitted_record_count=2,
+        last_sequence=1,
+        locally_rejected_count=0,
+        is_complete=True,
+        run_state="complete",
+        discovered_count=2,
+    )
+    inventory = discovery_inventory(
+        run_state="complete",
+        is_complete=True,
+        discovered_count=2,
+    )
+
+    payload = build_run_complete_request(
+        ended_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        summary=summary,
+        inventory=inventory,
+    )
+
+    assert payload["isComplete"] is True
 
 
 def test_supports_stale_review_requires_completed_inventory_run():
