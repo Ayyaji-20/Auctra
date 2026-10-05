@@ -49,6 +49,7 @@ class WorkerRunSession:
     enumeration_finished: bool = False
     discovered_count: int = 0
     inventory_is_complete: bool = False
+    handoff_failed: bool = False
 
     def process_received(
         self,
@@ -62,17 +63,21 @@ class WorkerRunSession:
         page = None
         if item is not None and not item.is_enumeration_complete():
             page = item.discovered_on_page
-        self.processor.process_one(
-            received,
-            heartbeat=heartbeat,
-            batch_buffer=self.batch_buffer,
-            batch_sink=self.batch_sink,
-            handoff=self.handoff,
-            observed_at=self.observed_at,
-            crawl_run_id=self.crawl_run_id,
-            submit_incomplete_records=self.submit_incomplete_records,
-            page=page,
-        )
+        try:
+            self.processor.process_one(
+                received,
+                heartbeat=heartbeat,
+                batch_buffer=self.batch_buffer,
+                batch_sink=self.batch_sink,
+                handoff=self.handoff,
+                observed_at=self.observed_at,
+                crawl_run_id=self.crawl_run_id,
+                submit_incomplete_records=self.submit_incomplete_records,
+                page=page,
+            )
+        except HandoffError:
+            self.handoff_failed = True
+            raise
 
     def note_enumeration_complete(self, item: PropertyWorkItem) -> None:
         self.enumeration_finished = True
@@ -95,13 +100,18 @@ class WorkerRunSession:
     def flush_pending_batches(self) -> None:
         trailing = self.batch_buffer.flush()
         for batch, meta in trailing:
-            self.handoff.submit_batch(
-                self.batch_sink,
-                batch,
-                meta,
-                page=None,
-                crawl_run_id=self.crawl_run_id,
-            )
+            try:
+                self.handoff.submit_batch(
+                    self.batch_sink,
+                    batch,
+                    meta,
+                    page=None,
+                    crawl_run_id=self.crawl_run_id,
+                )
+            except HandoffError:
+                self.batch_buffer.rollback_unaccepted(meta, batch)
+                self.handoff_failed = True
+                raise
             self._on_batch_committed(meta)
             self.batch_buffer.commit_accepted(meta)
             record_keys = [
@@ -110,7 +120,6 @@ class WorkerRunSession:
                 if isinstance(record.get("recordKey"), str)
             ]
             self.processor.complete_batch(record_keys)
-
     def try_report_run_complete(self, *, queue_pending: int, queue_in_flight: int) -> bool:
         if self.run_complete_reported:
             return False
@@ -271,8 +280,14 @@ class WorkerSessionRegistry:
 
     def session_for(self, client_run_id: str) -> WorkerRunSession:
         existing = self._sessions.get(client_run_id)
-        if existing is not None:
+        if existing is not None and not existing.handoff_failed:
             return existing
+        if existing is not None and existing.handoff_failed:
+            del self._sessions[client_run_id]
+            self._logger.warning(
+                "Reopening worker session for clientRunId=%s after handoff failure",
+                client_run_id,
+            )
         session = self._open_session(client_run_id)
         self._sessions[client_run_id] = session
         self._logger.info("Opened worker session for clientRunId=%s", client_run_id)
@@ -281,6 +296,9 @@ class WorkerSessionRegistry:
     def all_sessions(self) -> list[WorkerRunSession]:
         return list(self._sessions.values())
 
+    def discard(self, client_run_id: str) -> None:
+        self._sessions.pop(client_run_id, None)
+
     def on_idle(
         self,
         *,
@@ -288,6 +306,7 @@ class WorkerSessionRegistry:
         queue_in_flight: int,
     ) -> None:
         finalized: list[str] = []
+        failed: list[str] = []
         for client_run_id, session in list(self._sessions.items()):
             try:
                 session.flush_pending_batches()
@@ -298,21 +317,31 @@ class WorkerSessionRegistry:
                     finalized.append(client_run_id)
             except HandoffError as exc:
                 self._logger.error(
-                    "Handoff failed for clientRunId=%s code=%s; worker keeps polling",
+                    "Handoff failed for clientRunId=%s code=%s; "
+                    "discarding session so sequence can be replayed",
                     client_run_id,
                     exc.failure.error_code,
                 )
                 session.processor.abandon_pending_leases()
+                failed.append(client_run_id)
             except Exception:
                 self._logger.exception(
-                    "Idle flush/run-complete failed clientRunId=%s; worker keeps polling",
+                    "Idle flush/run-complete failed clientRunId=%s; "
+                    "discarding session; worker keeps polling",
                     client_run_id,
                 )
                 session.processor.abandon_pending_leases()
+                failed.append(client_run_id)
         for client_run_id in finalized:
             del self._sessions[client_run_id]
             self._logger.info(
                 "Closed worker session for clientRunId=%s", client_run_id
+            )
+        for client_run_id in failed:
+            self.discard(client_run_id)
+            self._logger.info(
+                "Discarded worker session for clientRunId=%s after handoff failure",
+                client_run_id,
             )
 
     def drain_on_shutdown(
@@ -343,7 +372,7 @@ class WorkerSessionRegistry:
                 )
             finally:
                 session.processor.abandon_pending_leases()
-
+                self.discard(session.client_run_id)
     @staticmethod
     def build_handoff(
         logger: logging.Logger,

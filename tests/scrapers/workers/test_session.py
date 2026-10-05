@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
-from scrapers.workers.session import WorkerSessionRegistry
+import pytest
+
+from ingestion.v1.batching import BatchBuffer
+from scrapers.handoff.failure import HandoffError, HandoffFailure
+from scrapers.workers.processor import WorkQueueDrainState
+from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 
 
@@ -13,6 +19,22 @@ def _registry(session: MagicMock) -> WorkerSessionRegistry:
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
         shutdown=ShutdownSignal(),
+    )
+
+
+def _handoff_error(sequence: int = 1) -> HandoffError:
+    return HandoffError(
+        HandoffFailure(
+            client_run_id="run-1",
+            batch_id="run-1:0001",
+            sequence=sequence,
+            page=None,
+            attempt=1,
+            max_attempts=1,
+            error_code="TRANSIENT",
+            message="api down",
+            retryable=True,
+        )
     )
 
 
@@ -39,6 +61,35 @@ def test_on_idle_keeps_session_when_run_is_still_open():
     assert registry.all_sessions() == [session]
 
 
+def test_on_idle_discards_session_after_handoff_failure():
+    session = MagicMock()
+    session.flush_pending_batches.side_effect = _handoff_error()
+    registry = _registry(session)
+    registry.session_for("run-1")
+
+    registry.on_idle(queue_pending=0, queue_in_flight=0)
+
+    assert registry.all_sessions() == []
+    session.processor.abandon_pending_leases.assert_called_once()
+
+
+def test_session_for_reopens_after_handoff_failed_flag():
+    first = MagicMock()
+    first.handoff_failed = True
+    second = MagicMock()
+    second.handoff_failed = False
+    opener = MagicMock(side_effect=[first, second])
+    registry = WorkerSessionRegistry(
+        open_session=opener,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    assert registry.session_for("run-1") is first
+    assert registry.session_for("run-1") is second
+    assert opener.call_count == 2
+
+
 def test_drain_on_shutdown_flushes_then_abandons_leases():
     session = MagicMock()
     session.client_run_id = "run-1"
@@ -54,6 +105,7 @@ def test_drain_on_shutdown_flushes_then_abandons_leases():
         queue_in_flight=0,
     )
     session.processor.abandon_pending_leases.assert_called_once()
+    assert registry.all_sessions() == []
 
 
 def test_drain_on_shutdown_abandons_leases_when_flush_fails():
@@ -68,3 +120,55 @@ def test_drain_on_shutdown_abandons_leases_when_flush_fails():
 
     session.try_report_run_complete.assert_not_called()
     session.processor.abandon_pending_leases.assert_called_once()
+    assert registry.all_sessions() == []
+
+
+def test_flush_pending_batches_rolls_back_and_replays_same_sequence():
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    buffer = BatchBuffer(
+        batch_size=10,
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope={"pageSize": 25},
+    )
+    wire = {
+        "recordKey": "BAANKNET:1",
+        "sourceRecordId": "1",
+        "sourceName": "BAANKNET",
+    }
+    assert buffer.add(wire) == []
+
+    handoff = MagicMock()
+    handoff.submit_batch.side_effect = [_handoff_error(), None]
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=MagicMock(),
+        batch_buffer=buffer,
+        handoff=handoff,
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+    )
+
+    with pytest.raises(HandoffError):
+        session.flush_pending_batches()
+
+    assert session.handoff_failed is True
+    assert buffer.pending_count == 1
+    assert buffer.pending_record_keys() == {"BAANKNET:1"}
+
+    # Same process recovers without restart: clear failure flag and replay seq 1.
+    session.handoff_failed = False
+    session.flush_pending_batches()
+
+    assert handoff.submit_batch.call_count == 2
+    first_meta = handoff.submit_batch.call_args_list[0].args[2]
+    second_meta = handoff.submit_batch.call_args_list[1].args[2]
+    assert first_meta.sequence == 1
+    assert second_meta.sequence == 1
+    assert first_meta.idempotency_key == second_meta.idempotency_key
+    assert buffer.pending_count == 0
+    processor.complete_batch.assert_called_once_with(["BAANKNET:1"])

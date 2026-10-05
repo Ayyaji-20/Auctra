@@ -230,3 +230,48 @@ def test_size_flush_resets_buffer_open_time():
     due = buffer.flush_due(10.0)
     assert len(due) == 1
     _commit(buffer, due)
+
+
+def test_rollback_unaccepted_restores_records_and_sequence():
+    buffer = _buffer(10)
+    wire = _wire_record_variant(1)
+    assert buffer.add(wire) == []
+    flushed = buffer.flush()
+    assert len(flushed) == 1
+    batch, meta = flushed[0]
+    assert meta.sequence == 1
+    assert meta.idempotency_key == f"{CLIENT_RUN_ID}:0001"
+    assert buffer.pending_count == 0
+
+    buffer.rollback_unaccepted(meta, batch)
+
+    assert buffer.pending_count == 1
+    assert buffer.pending_record_keys() == {wire["recordKey"]}
+    retry = buffer.flush()
+    assert len(retry) == 1
+    retry_batch, retry_meta = retry[0]
+    assert retry_meta.sequence == 1
+    assert retry_meta.idempotency_key == meta.idempotency_key
+    assert retry_batch["batchId"] == batch["batchId"]
+    _commit(buffer, retry)
+    summary = buffer.run_summary()
+    assert summary.last_sequence == 1
+    assert summary.batch_count == 1
+
+
+def test_rollback_then_next_batch_gets_sequence_two_only_after_commit():
+    buffer = _buffer(10)
+    first = _wire_record_variant(1)
+    second = _wire_record_variant(2)
+    assert buffer.add(first) == []
+    batch, meta = buffer.flush()[0]
+    buffer.rollback_unaccepted(meta, batch)
+    assert buffer.add(second) == []
+    # Still uncommitted sequence 1 pending with two records after rollback+add
+    flushed = buffer.flush()
+    assert flushed[0][1].sequence == 1
+    _commit(buffer, flushed)
+    assert buffer.add(_wire_record_variant(3)) == []
+    next_batch = buffer.flush()
+    assert next_batch[0][1].sequence == 2
+    _commit(buffer, next_batch)

@@ -151,6 +151,29 @@ class BatchBuffer:
         self._batch_count += 1
         self._submitted_record_count += meta.record_count
         self._batch_sequences.append(meta.sequence)
+    #Rollback unaccepted batch to the previous sequence.
+    def rollback_unaccepted(
+        self,
+        meta: BatchMeta,
+        batch: JsonObject,
+    ) -> None:
+        if meta.sequence != self._next_commit_sequence:
+            raise ValueError(
+                f"Cannot rollback batch sequence {meta.sequence}; "
+                f"next expected sequence is {self._next_commit_sequence}"
+            )
+        if self._next_assign_sequence != meta.sequence + 1:
+            raise ValueError(
+                f"Cannot rollback batch sequence {meta.sequence}; "
+                f"assign cursor is {self._next_assign_sequence}"
+            )
+        records = batch.get("records")
+        if not isinstance(records, list):
+            raise ValueError("batch must include a records list to rollback")
+        restored = [record for record in records if isinstance(record, dict)]
+        self._next_assign_sequence = meta.sequence
+        self._records = restored
+        self._opened_at = self._monotonic() if restored else None
 
     def run_summary(
         self,
@@ -180,7 +203,7 @@ class BatchBuffer:
         sequence = self._next_assign_sequence
         self._next_assign_sequence += 1
         batch_id = _batch_id(self._client_run_id, sequence)
-        records = self._records
+        records = list(self._records)
         batch = build_batch_request(
             batch_id=batch_id, sequence=sequence, records=records
         )

@@ -316,13 +316,17 @@ def submit_pending(
     crawl_run_id: str | None,
 ) -> None:
     for batch, meta in pending_batches:
-        handoff.submit_batch(
-            batch_sink,
-            batch,
-            meta,
-            page=page,
-            crawl_run_id=crawl_run_id,
-        )
+        try:
+            handoff.submit_batch(
+                batch_sink,
+                batch,
+                meta,
+                page=page,
+                crawl_run_id=crawl_run_id,
+            )
+        except HandoffError:
+            batch_buffer.rollback_unaccepted(meta, batch)
+            raise
         if processor._on_batch_committed is not None:
             processor._on_batch_committed(meta)
         batch_buffer.commit_accepted(meta)
