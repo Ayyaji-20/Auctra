@@ -53,6 +53,11 @@ def auction_with_document() -> AuctionSubmission:
 def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     pdf_bytes = b"pdf!!"
     snapshot_bytes = b'{"propertyDetailId":"295517","listing":{"id":1}}'
+    snapshot_checksum = sha256_hex(snapshot_bytes)
+    snapshot_filename = f"source-snapshot.{snapshot_checksum}.json"
+    snapshot_key = (
+        f"ingestion/baanknet/run/snapshots/{snapshot_filename}"
+    )
     service = MagicMock()
     service.mint_asset_upload_url.side_effect = [
         pending_mint_result(
@@ -64,7 +69,7 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
         pending_mint_result(
             asset_id="00000000-0000-4000-8000-000000000002",
             storage_bucket="auctra-ingestion",
-            storage_key="ingestion/baanknet/run/snapshots/source-snapshot.json",
+            storage_key=snapshot_key,
             content_type="application/json",
         ),
     ]
@@ -81,10 +86,10 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
         AssetCompleteResult(
             asset_id="00000000-0000-4000-8000-000000000002",
             storage_bucket="auctra-ingestion",
-            storage_key="ingestion/baanknet/run/snapshots/source-snapshot.json",
+            storage_key=snapshot_key,
             status="COMPLETED",
             byte_size=len(snapshot_bytes),
-            checksum_sha256=sha256_hex(snapshot_bytes),
+            checksum_sha256=snapshot_checksum,
             completed_at="2026-08-15T08:31:01Z",
         ),
     ]
@@ -112,7 +117,7 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
         f"{CRAWL_RUN_ID}:{record_key}:DOCUMENT:notice.pdf"
     )
     assert mint_calls[1].kwargs["idempotency_key"] == (
-        f"{CRAWL_RUN_ID}:{record_key}:SOURCE_SNAPSHOT:source-snapshot.json"
+        f"{CRAWL_RUN_ID}:{record_key}:SOURCE_SNAPSHOT:{snapshot_filename}"
     )
 
     complete_calls = service.complete_asset_upload.call_args_list
@@ -234,8 +239,9 @@ def test_upload_record_assets_reuses_completed_asset_without_put_or_complete(
 def test_upload_source_snapshot_reuses_mint_without_put(auction_with_document):
     snapshot_bytes = b'{"propertyDetailId":"295517","listing":{"id":1}}'
     checksum = sha256_hex(snapshot_bytes)
+    snapshot_filename = f"source-snapshot.{checksum}.json"
     storage_key = (
-        "ingestion/baanknet/BAANKNET__295517/snapshots/source-snapshot.json"
+        f"ingestion/baanknet/BAANKNET__295517/snapshots/{snapshot_filename}"
     )
     service = MagicMock()
     service.mint_asset_upload_url.return_value = reused_mint_result(
@@ -265,7 +271,106 @@ def test_upload_source_snapshot_reuses_mint_without_put(auction_with_document):
     mint_body = service.mint_asset_upload_url.call_args.args[0]
     assert mint_body["assetKind"] == "SOURCE_SNAPSHOT"
     assert mint_body["checksumSha256"] == checksum
-    assert mint_body["originalFilename"] == "source-snapshot.json"
+    assert mint_body["originalFilename"] == snapshot_filename
+
+
+def test_source_snapshot_filename_is_content_addressed_across_crawls(
+    auction_with_document,
+):
+    """Same recordKey, different JSON → distinct immutable snapshot identities."""
+    first_bytes = b'{"propertyDetailId":"295517","owner":"Ramesh"}'
+    second_bytes = b'{"propertyDetailId":"295517","owner":"Suresh"}'
+    first_checksum = sha256_hex(first_bytes)
+    second_checksum = sha256_hex(second_bytes)
+    assert first_checksum != second_checksum
+
+    first_filename = f"source-snapshot.{first_checksum}.json"
+    second_filename = f"source-snapshot.{second_checksum}.json"
+    first_key = (
+        f"ingestion/baanknet/BAANKNET__295517/snapshots/{first_filename}"
+    )
+    second_key = (
+        f"ingestion/baanknet/BAANKNET__295517/snapshots/{second_filename}"
+    )
+
+    service = MagicMock()
+    service.mint_asset_upload_url.side_effect = [
+        pending_mint_result(
+            asset_id="00000000-0000-4000-8000-000000000011",
+            storage_bucket="auctra-ingestion",
+            storage_key=first_key,
+            content_type="application/json",
+        ),
+        pending_mint_result(
+            asset_id="00000000-0000-4000-8000-000000000012",
+            storage_bucket="auctra-ingestion",
+            storage_key=second_key,
+            content_type="application/json",
+        ),
+    ]
+    service.complete_asset_upload.side_effect = [
+        AssetCompleteResult(
+            asset_id="00000000-0000-4000-8000-000000000011",
+            storage_bucket="auctra-ingestion",
+            storage_key=first_key,
+            status="COMPLETED",
+            byte_size=len(first_bytes),
+            checksum_sha256=first_checksum,
+            completed_at="2026-08-15T08:31:00Z",
+        ),
+        AssetCompleteResult(
+            asset_id="00000000-0000-4000-8000-000000000012",
+            storage_bucket="auctra-ingestion",
+            storage_key=second_key,
+            status="COMPLETED",
+            byte_size=len(second_bytes),
+            checksum_sha256=second_checksum,
+            completed_at="2026-08-15T09:31:00Z",
+        ),
+    ]
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+    auction_with_document.documents = []
+    record_key = "BAANKNET:295517"
+    put_bodies: list[bytes] = []
+
+    def capture_put(url, body, **_kwargs):
+        put_bodies.append(body)
+        return 200
+
+    with patch("ingestion.assets.uploader.put_bytes", side_effect=capture_put):
+        first_run = uploader.upload_record_assets(
+            auction_with_document,
+            record_key=record_key,
+            snapshot_body=first_bytes,
+        )
+        assert first_run.source_snapshot is not None
+        first_snapshot = first_run.source_snapshot
+
+        second_run = uploader.upload_record_assets(
+            auction_with_document,
+            record_key=record_key,
+            snapshot_body=second_bytes,
+        )
+        assert second_run.source_snapshot is not None
+        second_snapshot = second_run.source_snapshot
+
+    assert first_snapshot.storage_key == first_key
+    assert second_snapshot.storage_key == second_key
+    assert first_snapshot.storage_key != second_snapshot.storage_key
+    assert first_snapshot.checksum_sha256 == first_checksum
+    assert second_snapshot.checksum_sha256 == second_checksum
+
+    mint_bodies = [
+        call.args[0] for call in service.mint_asset_upload_url.call_args_list
+    ]
+    assert mint_bodies[0]["originalFilename"] == first_filename
+    assert mint_bodies[1]["originalFilename"] == second_filename
+    assert mint_bodies[0]["originalFilename"] != mint_bodies[1]["originalFilename"]
+
+    assert put_bodies == [first_bytes, second_bytes]
+    # First crawl's object identity remains distinct; its PUT body is unchanged.
+    assert put_bodies[0] == first_bytes
+    assert put_bodies[0] != put_bodies[1]
 
 
 def test_upload_record_assets_reuses_lookup_without_download(auction_with_document):

@@ -416,11 +416,12 @@ class RecordAssetUploader:
         *,
         record_key: str,
     ) -> StoredAssetRef:
+        checksum = sha256_hex(body)
         return self._upload_bytes(
             body,
             asset_kind="SOURCE_SNAPSHOT",
             record_key=record_key,
-            original_filename="source-snapshot.json",
+            original_filename=f"source-snapshot.{checksum}.json",
             mime_type=SOURCE_SNAPSHOT_MIME,
         )
 
