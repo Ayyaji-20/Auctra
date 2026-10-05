@@ -12,13 +12,15 @@ from scrapers.workers.processor import (
     dead_letter_received_message,
 )
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.workqueue.backoff import release_delay_seconds
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import ReceivedWorkItem
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.loop import PropertyWorkerLoop
-from utils.logger import get_logger
+from services.auctra_api.errors import AuctraApiError, RETRYABLE_STATUS_CODES
+from utils.logger import get_logger, redact_secrets
 
 LOGGER_NAME = "baank_net.worker"
 
@@ -85,6 +87,7 @@ def _run_worker_loop(
             heartbeat=heartbeat,
             logger=logger,
             poison_metrics=poison_metrics,
+            settings=settings,
         )
 
     def on_idle() -> None:
@@ -114,6 +117,72 @@ def _run_worker_loop(
         heartbeat.stop()
 
 
+def _is_missing_checkpoint_error(exc: BaseException) -> bool:
+    message = str(exc).lower()
+    return (
+        "no checkpoint" in message
+        or "cannot attach worker" in message
+        or "cannot resume crawl run" in message
+    )
+
+
+def _iter_exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        chain.append(current)
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return chain
+
+#Keep retryable API/session-open failures on the queue; DLQ true checkpoint misses.
+def _is_retryable_session_start_error(exc: BaseException) -> bool:
+    if _is_missing_checkpoint_error(exc):
+        return False
+
+    for err in _iter_exception_chain(exc):
+        if _is_missing_checkpoint_error(err):
+            return False
+        if isinstance(err, AuctraApiError):
+            if getattr(err, "retryable", False):
+                return True
+            status = getattr(err, "status_code", None)
+            if status in RETRYABLE_STATUS_CODES:
+                return True
+
+    message = str(exc).lower()
+    if "cannot open ingestion batch sink" in message:
+        return True
+    return False
+
+
+def _retry_session_start(
+    queue: PropertyWorkQueue,
+    received: ReceivedWorkItem,
+    *,
+    settings: Settings,
+    heartbeat: VisibilityHeartbeat,
+    logger,
+    exc: BaseException,
+) -> None:
+    delay = release_delay_seconds(
+        received.receive_count,
+        base_seconds=settings.sqs_base_backoff_seconds,
+        max_seconds=settings.sqs_max_backoff_seconds,
+    )
+    heartbeat.deregister(received.receipt_handle)
+    client_run_id = received.item.client_run_id if received.item is not None else None
+    logger.warning(
+        "Retrying session start clientRunId=%s receiveCount=%s delay=%ss error=%s",
+        client_run_id,
+        received.receive_count,
+        delay,
+        redact_secrets(str(exc)),
+    )
+    queue.release(received.receipt_handle, delay_seconds=delay)
+
+
 def _dispatch_batch(
     received: list[ReceivedWorkItem],
     *,
@@ -122,6 +191,7 @@ def _dispatch_batch(
     heartbeat: VisibilityHeartbeat,
     logger,
     poison_metrics: RunMetrics,
+    settings: Settings,
 ) -> None:
     for item in received:
         if item.item is None:
@@ -136,6 +206,16 @@ def _dispatch_batch(
         try:
             session = registry.session_for(item.item.client_run_id)
         except ScrapeError as exc:
+            if _is_retryable_session_start_error(exc):
+                _retry_session_start(
+                    queue,
+                    item,
+                    settings=settings,
+                    heartbeat=heartbeat,
+                    logger=logger,
+                    exc=exc,
+                )
+                continue
             dead_letter_received_message(
                 queue,
                 item,

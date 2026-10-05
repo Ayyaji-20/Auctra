@@ -15,6 +15,14 @@ from scrapers.workers.session import WorkerRunSession
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
+from services.auctra_api.errors import ApiTransportError
+
+
+def _dispatch_settings() -> MagicMock:
+    return MagicMock(
+        sqs_base_backoff_seconds=30,
+        sqs_max_backoff_seconds=300,
+    )
 
 
 def _session_with_complete_inventory(**kwargs) -> WorkerRunSession:
@@ -74,6 +82,7 @@ def test_dispatch_batch_dead_letters_poison_messages():
         heartbeat=heartbeat,
         logger=MagicMock(),
         poison_metrics=RunMetrics(),
+        settings=_dispatch_settings(),
     )
 
     registry.session_for.assert_not_called()
@@ -109,10 +118,61 @@ def test_dispatch_batch_dead_letters_messages_without_checkpoint():
         heartbeat=heartbeat,
         logger=MagicMock(),
         poison_metrics=RunMetrics(),
+        settings=_dispatch_settings(),
     )
 
     assert len(queue.dead_letters) == 1
     assert queue.dead_letters[0]["reason"] == "NO_CHECKPOINT"
+
+
+def test_dispatch_batch_retries_temporary_session_start_then_processes():
+    from scrapers.workqueue.models import PropertyWorkItem
+
+    queue = InMemoryPropertyWorkQueue()
+    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    registry = MagicMock()
+    session = MagicMock()
+
+    api_error = ApiTransportError("service unavailable", status_code=503)
+    first = ScrapeError("Cannot open ingestion batch sink: service unavailable")
+    first.__cause__ = api_error
+    registry.session_for.side_effect = [first, session]
+
+    work = ReceivedWorkItem(
+        item=PropertyWorkItem(
+            client_run_id="run-1",
+            property_detail_id="1001",
+            discovered_on_page=1,
+            listing={"propertyDetailId": 1001},
+        ),
+        receipt_handle="h-1",
+        receive_count=1,
+        raw_body="{}",
+    )
+
+    _dispatch_batch(
+        [work],
+        queue=queue,
+        registry=registry,
+        heartbeat=heartbeat,
+        logger=MagicMock(),
+        poison_metrics=RunMetrics(),
+        settings=_dispatch_settings(),
+    )
+    assert queue.dead_letters == []
+    session.process_received.assert_not_called()
+
+    _dispatch_batch(
+        [work],
+        queue=queue,
+        registry=registry,
+        heartbeat=heartbeat,
+        logger=MagicMock(),
+        poison_metrics=RunMetrics(),
+        settings=_dispatch_settings(),
+    )
+    assert queue.dead_letters == []
+    session.process_received.assert_called_once_with(work, heartbeat=heartbeat)
 
 
 def test_session_notes_enumeration_complete_before_ack():
