@@ -1,7 +1,7 @@
 # Change hashes v1
 
 - **Issue:** #14
-- **Hash version:** `1` (see `ingestion/v1/constants.py`)
+- **Hash version:** `1` (see `ingestion/v1/constants.py`; recipe expanded pre-prod to include enrichment and documents)
 - **Implementation:** [`ingestion/v1/hashes.py`](../ingestion/v1/hashes.py)
 - **Wiki:** [Identity, Deduplication and Change Detection](https://gitlab.com/auctra/auctra-scrapers/-/wikis/Identity-Deduplication-and-Change-Detection)
 - **Source contract:** [BAANKNET_SOURCE_CONTRACT.md](BAANKNET_SOURCE_CONTRACT.md) §8
@@ -37,8 +37,17 @@ Both digests are SHA-256 over a canonical JSON object (`sort_keys=True`, compact
 | `possessionStatus` | `property.occupancy_status` |
 | `externalPropertyId` | `external_property_id` |
 | `imageIds` | Stable image ids, sorted (e.g. `{propertyDetailId}:{fileId}`) |
+| `ownershipType`, `titleDeedType` | `property.ownership_type`, `property.title_deed_type` |
+| `ownerName`, `borrowerName`, `borrowerAddress`, `guarantorName`, `guarantorAddress` | party fields on `property` |
+| `latitude`, `longitude`, `nearestLandmark` | geo / landmark on `property` |
+| `isCorner`, `facing`, `furnishing`, `floor`, `totalFloors`, `unitsOnFloor`, `rooms`, `bathrooms`, `carParking` | unit detail on `property` |
+| `amenities` | sorted normalized `property.amenities` |
+| `projectName`, `developerName`, `ageOfConstruction`, `waterAvailability`, `electricityStatus`, `highlights` | enrichment on `property` |
+| `symbolicPossessionOn`, `physicalPossessionOn` | possession dates on `property` |
+| `assetClass` | `auction.asset_class` |
+| `documents` | sorted fingerprints `{documentType}:{checksumSha256}` or `{documentType}:id:{sourceDocumentId}` or `{documentType}:url:{sourceUrl}` |
 
-**Excluded:** reserve price, EMD, auction dates, `auctionId`, search metadata, cookies, signed URLs, page number.
+**Excluded:** reserve price, EMD, auction dates, `auctionId`, search metadata, cookies, signed URLs, page number, `observedAt`, contact fields (hashed on `auctionHash`).
 
 ## auctionHash — auction event data
 
@@ -60,8 +69,9 @@ Both digests are SHA-256 over a canonical JSON object (`sort_keys=True`, compact
 | `bankAddress` | `bank_address` |
 | `branchIfsc` | `branch_ifsc` |
 | `legalAction` | `legal_action` |
+| `contactName`, `contactPhone` | `contact_name`, `contact_phone` |
 
-**Excluded:** listing/property fields, transient request metadata.
+**Excluded:** listing/property fields, transient request metadata, `contactEmail`.
 
 Raw source auction codes are hashed as-is. Wire `auction.status` enum mapping is a separate product decision (BAANKNET contract §13 Q2).
 
@@ -81,9 +91,9 @@ Hashes must use the same money rounding as the wire serializer or a digest would
 
 ## Version bumps
 
-Keep `hashVersion` at `"1"`. The API does not use it for change detection. It compares `listingHash` to stored `identityHash` and `auctionHash` to stored `contentHash`.
+The API compares `listingHash` to stored `identityHash` and `auctionHash` to stored `contentHash`; it does not recompute the projection. `hashVersion` is informational; the API does not branch on it.
 
-Adding or changing hashed fields still changes the digest. The first ingest after a recipe change looks like every existing listing changed. That is expected. Do not bump `hashVersion` to avoid it, and do not start with a full production inventory — run a small targeted crawl first, then inventory once review volume looks right.
+Adding or changing hashed fields changes the digest. The first ingest after a recipe change looks like every existing listing changed. That is expected — run a small targeted crawl first, then inventory once review volume looks right.
 
 ## Outcomes
 

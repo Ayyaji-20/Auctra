@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import date, datetime
 
-from models.auction import AuctionSubmission
+from models.auction import AuctionSubmission, DocumentRef
 
 from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.formats import decimal_string, to_utc_z_seconds
@@ -33,6 +33,23 @@ def _norm_text(value: str | None) -> str:
 def _sha256_canonical(payload: JsonObject) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _document_fingerprint(document: DocumentRef) -> str:
+    doc_type = _norm(document.document_type).upper()
+    if document.storage is not None and document.storage.checksum_sha256:
+        return f"{doc_type}:{document.storage.checksum_sha256}"
+    if document.source_document_id:
+        return f"{doc_type}:id:{_norm(document.source_document_id)}"
+    return f"{doc_type}:url:{_norm_text(document.source_url)}"
+
+
+def _document_fingerprints(documents: list[DocumentRef]) -> list[str]:
+    return sorted(_document_fingerprint(document) for document in documents)
+
+
+def _sorted_amenities(amenities: list[str]) -> list[str]:
+    return sorted(_norm_text(item) for item in amenities)
 
 
 def listing_hash(
@@ -69,6 +86,36 @@ def listing_hash(
         "possessionStatus": _norm_text(prop.occupancy_status),
         "externalPropertyId": _norm_text(auction.external_property_id),
         "imageIds": sorted(image_ids or []),
+        "ownershipType": _norm_text(prop.ownership_type),
+        "titleDeedType": _norm_text(prop.title_deed_type),
+        "ownerName": _norm_text(prop.owner_name),
+        "borrowerName": _norm_text(prop.borrower_name),
+        "borrowerAddress": _norm_text(prop.borrower_address),
+        "guarantorName": _norm_text(prop.guarantor_name),
+        "guarantorAddress": _norm_text(prop.guarantor_address),
+        "latitude": _norm_text(prop.latitude),
+        "longitude": _norm_text(prop.longitude),
+        "nearestLandmark": _norm_text(prop.nearest_landmark),
+        "isCorner": _norm(prop.is_corner),
+        "facing": _norm_text(prop.facing),
+        "furnishing": _norm_text(prop.furnishing),
+        "floor": _norm_text(prop.floor),
+        "totalFloors": _norm_text(prop.total_floors),
+        "unitsOnFloor": _norm(prop.units_on_floor),
+        "rooms": _norm(prop.rooms),
+        "bathrooms": _norm(prop.bathrooms),
+        "carParking": _norm(prop.car_parking),
+        "amenities": _sorted_amenities(prop.amenities),
+        "projectName": _norm_text(prop.project_name),
+        "developerName": _norm_text(prop.developer_name),
+        "ageOfConstruction": _norm(prop.age_of_construction),
+        "waterAvailability": _norm_text(prop.water_availability),
+        "electricityStatus": _norm_text(prop.electricity_status),
+        "highlights": _norm_text(prop.highlights),
+        "symbolicPossessionOn": _norm(prop.symbolic_possession_on),
+        "physicalPossessionOn": _norm(prop.physical_possession_on),
+        "assetClass": _norm(auction.asset_class),
+        "documents": _document_fingerprints(auction.documents),
     }
     return _sha256_canonical(payload)
 
@@ -91,6 +138,8 @@ def auction_hash(auction: AuctionSubmission) -> str:
         "bankAddress": _norm_text(auction.bank_address),
         "branchIfsc": _norm_text(auction.branch_ifsc),
         "legalAction": _norm_text(auction.legal_action),
+        "contactName": _norm_text(auction.contact_name),
+        "contactPhone": _norm_text(auction.contact_phone),
     }
     return _sha256_canonical(payload)
 

@@ -7,14 +7,21 @@ from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.hashes import auction_hash, listing_hash, record_hashes
 from ingestion.v1.identity import resolve_listing_identity
 from ingestion.v1.serializer import serialize_record
-from models.auction import Address, AreaMeasure, AuctionSubmission, PropertySubmission
+from models.auction import (
+    Address,
+    AreaMeasure,
+    AuctionSubmission,
+    DocumentRef,
+    PropertySubmission,
+    StoredAssetRef,
+)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 # Pinned so a normalization change fails the test.
-EXPECTED_LISTING_HASH = "7a8a2c3de91895499ac4fe621519654aa5b8685a1ff6b4d5864cb8b54114db56"
-EXPECTED_AUCTION_HASH = "0f5a50b116a15aacde253220fd955f56ac2663102cbe52ff1a39e3ddca476977"
+EXPECTED_LISTING_HASH = "22aaac462c4b7db9f8da1ef1f1106d60a2a92760b90e02812fbcf454031543da"
+EXPECTED_AUCTION_HASH = "5408e31ac3b36e911feed9b9e899fc2ddadb5bf8171066cfd3cee355d87eb684"
 
 
 def build_auction(tz: timezone = timezone.utc) -> AuctionSubmission:
@@ -245,3 +252,89 @@ def test_inspection_ends_at_changes_auction_hash(auction):
 
     assert auction_hash(changed) != auction_hash(auction)
     assert listing_hash(changed) == listing_hash(auction)
+
+
+def test_owner_name_change_changes_only_listing_hash(auction):
+    changed = replace(
+        auction,
+        property=replace(auction.property, owner_name="Rajesh Kumar"),
+    )
+
+    assert listing_hash(changed) != listing_hash(auction)
+    assert auction_hash(changed) == auction_hash(auction)
+
+
+def test_coordinates_change_changes_only_listing_hash(auction):
+    changed = replace(
+        auction,
+        property=replace(
+            auction.property,
+            latitude="12.9716",
+            longitude="77.5946",
+        ),
+    )
+
+    assert listing_hash(changed) != listing_hash(auction)
+    assert auction_hash(changed) == auction_hash(auction)
+
+
+def test_contact_change_changes_only_auction_hash(auction):
+    changed = replace(auction, contact_name="Branch Manager", contact_phone="9876543210")
+
+    assert auction_hash(changed) != auction_hash(auction)
+    assert listing_hash(changed) == listing_hash(auction)
+
+
+def test_notice_document_change_changes_only_listing_hash(auction):
+    notice = DocumentRef(
+        document_type="NOTICE",
+        source_url="https://baanknet.com/files/notice.pdf",
+        source_document_id="293156:notice",
+    )
+    with_notice = replace(auction, documents=[notice])
+
+    assert listing_hash(with_notice) != listing_hash(auction)
+    assert auction_hash(with_notice) == auction_hash(auction)
+
+
+def test_stored_document_checksum_change_changes_listing_hash(auction):
+    storage_a = StoredAssetRef(
+        storage_bucket="auctra-storage",
+        storage_key="ingestion/notice-a.pdf",
+        checksum_sha256="a" * 64,
+        byte_size=100,
+        mime_type="application/pdf",
+        original_filename="notice.pdf",
+    )
+    storage_b = replace(storage_a, checksum_sha256="b" * 64)
+    doc_a = DocumentRef(document_type="NOTICE", source_url="", storage=storage_a)
+    doc_b = DocumentRef(document_type="NOTICE", source_url="", storage=storage_b)
+    first = replace(auction, documents=[doc_a])
+    second = replace(auction, documents=[doc_b])
+
+    assert listing_hash(first) != listing_hash(second)
+    assert auction_hash(first) == auction_hash(second)
+
+
+def test_amenities_and_asset_class_change_listing_hash(auction):
+    enriched = replace(
+        auction,
+        asset_class="PROPERTY",
+        property=replace(auction.property, amenities=["Lift", "Parking"]),
+    )
+
+    assert listing_hash(enriched) != listing_hash(auction)
+    assert auction_hash(enriched) == auction_hash(auction)
+
+
+def test_serialized_record_hash_detects_enrichment_only_change(auction):
+    baseline = serialize_record(auction, observed_at=OBSERVED_AT)
+    enriched = replace(
+        auction,
+        property=replace(auction.property, owner_name="Updated Owner"),
+    )
+    updated = serialize_record(enriched, observed_at=OBSERVED_AT)
+
+    assert baseline["hashes"]["listingHash"] != updated["hashes"]["listingHash"]
+    assert baseline["hashes"]["auctionHash"] == updated["hashes"]["auctionHash"]
+    assert baseline["recordKey"] == updated["recordKey"]
