@@ -194,10 +194,14 @@ def resolve_starting_batch_sequence(
                 server_last,
                 checkpoint.client_run_id,
             )
-            updated = checkpoint.with_last_accepted_batch_sequence(server_last)
-            checkpoint_store.save(updated)
-            scraper.last_checkpoint = updated
-            last_accepted = server_last
+
+            def mutate(current):
+                return current.with_last_accepted_batch_sequence(server_last)
+
+            updated = checkpoint_store.update(checkpoint.client_run_id, mutate)
+            if updated is not None:
+                scraper.last_checkpoint = updated
+                last_accepted = updated.last_accepted_batch_sequence
 
     return last_accepted + 1
 
@@ -216,18 +220,23 @@ def bind_server_crawl_run(
     if checkpoint is None:
         return
 
+    latest = checkpoint_store.load(checkpoint.client_run_id) or checkpoint
     server_sequence = batch_sink.server_last_accepted_sequence
-    if server_sequence != checkpoint.last_accepted_batch_sequence:
+    if server_sequence != latest.last_accepted_batch_sequence:
         scraper.logger.warning(
             "Server last accepted sequence %d differs from checkpoint %d for run %s",
             server_sequence,
-            checkpoint.last_accepted_batch_sequence,
-            checkpoint.client_run_id,
+            latest.last_accepted_batch_sequence,
+            latest.client_run_id,
         )
 
-    if checkpoint.crawl_run_id == crawl_run_id:
+    if latest.crawl_run_id == crawl_run_id:
+        scraper.last_checkpoint = latest
         return
 
-    updated = checkpoint.with_crawl_run_id(crawl_run_id)
-    checkpoint_store.save(updated)
-    scraper.last_checkpoint = updated
+    def mutate(current):
+        return current.with_crawl_run_id(crawl_run_id)
+
+    updated = checkpoint_store.update(checkpoint.client_run_id, mutate)
+    if updated is not None:
+        scraper.last_checkpoint = updated

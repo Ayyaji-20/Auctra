@@ -89,13 +89,13 @@ class WorkerRunSession:
     def _on_batch_committed(self, meta: BatchMeta) -> None:
         if self.checkpoint_store is None:
             return
-        checkpoint = self.checkpoint_store.load(self.client_run_id)
-        if checkpoint is None:
-            return
-        if meta.sequence <= checkpoint.last_accepted_batch_sequence:
-            return
-        updated = checkpoint.with_last_accepted_batch_sequence(meta.sequence)
-        self.checkpoint_store.save(updated)
+
+        def mutate(current):
+            if meta.sequence <= current.last_accepted_batch_sequence:
+                return current
+            return current.with_last_accepted_batch_sequence(meta.sequence)
+
+        self.checkpoint_store.update(self.client_run_id, mutate)
 
     def flush_pending_batches(self) -> None:
         trailing = self.batch_buffer.flush()

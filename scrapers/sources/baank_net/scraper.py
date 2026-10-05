@@ -386,16 +386,17 @@ class BaankNetScraper(BaseScraper):
         completed_page: int,
         discovered_count: int | None = None,
     ) -> None:
-        current = self.last_checkpoint
-        if current is None or current.client_run_id != client_run_id:
+        def mutate(current: CrawlCheckpoint) -> CrawlCheckpoint:
+            return current.after_page_enumerated(
+                completed_page=completed_page,
+                discovered_count=discovered_count,
+            )
+
+        updated = checkpoint_store.update(client_run_id, mutate)
+        if updated is None:
             raise ScrapeError(
                 f"Missing checkpoint state while advancing crawl run {client_run_id!r}"
             )
-        updated = current.after_page_enumerated(
-            completed_page=completed_page,
-            discovered_count=discovered_count,
-        )
-        checkpoint_store.save(updated)
         self.last_checkpoint = updated
         self.logger.info(
             "Checkpoint advanced after enumeration for run %s: completed page %s, "
@@ -494,20 +495,19 @@ class BaankNetScraper(BaseScraper):
         client_run_id: str,
         sequence: int,
     ) -> None:
-        checkpoint = self.last_checkpoint
-        if checkpoint is None or checkpoint.client_run_id != client_run_id:
-            checkpoint = checkpoint_store.load(client_run_id)
-            if checkpoint is None:
-                return
-        if sequence <= checkpoint.last_accepted_batch_sequence:
+        def mutate(current: CrawlCheckpoint) -> CrawlCheckpoint:
+            if sequence <= current.last_accepted_batch_sequence:
+                return current
+            return current.with_last_accepted_batch_sequence(sequence)
+
+        updated = checkpoint_store.update(client_run_id, mutate)
+        if updated is None:
             return
-        updated = checkpoint.with_last_accepted_batch_sequence(sequence)
-        checkpoint_store.save(updated)
         self.last_checkpoint = updated
         self.logger.info(
             "Checkpoint batch sequence updated for run %s: lastAcceptedBatchSequence=%s",
             client_run_id,
-            sequence,
+            updated.last_accepted_batch_sequence,
         )
 
     def _sync_checkpoint_batch_sequence(

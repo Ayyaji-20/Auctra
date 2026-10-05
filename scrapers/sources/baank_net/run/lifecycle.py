@@ -305,13 +305,14 @@ def finish_enumeration(
     discovery = scraper.last_discovery
     discovered_count = discovery.discovered_count if discovery is not None else 0
     is_complete = bool(discovery is not None and discovery.is_complete)
-    current = scraper.last_checkpoint
+    current = ctx.checkpoint_store.load(ctx.client_run_id)
     if current is not None and current.enumeration_complete:
         scraper.logger.info(
             "Enumeration already complete for clientRunId=%s; "
             "not enqueueing another marker",
             ctx.client_run_id,
         )
+        scraper.last_checkpoint = current
         return
     ctx.work_queue.enqueue_many(
         [
@@ -322,13 +323,16 @@ def finish_enumeration(
             )
         ]
     )
-    if current is None:
+
+    def mutate(checkpoint):
+        return checkpoint.mark_enumeration_complete(
+            discovered_count=discovered_count,
+            is_complete=is_complete,
+        )
+
+    updated = ctx.checkpoint_store.update(ctx.client_run_id, mutate)
+    if updated is None:
         return
-    updated = current.mark_enumeration_complete(
-        discovered_count=discovered_count,
-        is_complete=is_complete,
-    )
-    ctx.checkpoint_store.save(updated)
     scraper.last_checkpoint = updated
     scraper.logger.info(
         "Enumeration finished for clientRunId=%s discovered=%s isComplete=%s "

@@ -316,7 +316,7 @@ def test_complete_payload_true_when_queue_clean_and_inventory_complete():
 
 
 def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
-    """After marker ACK + empty SQS, cold worker recovers checkpoint and closes run."""
+    # Empty queue + enumerated checkpoint → worker closes run on idle.
     from ingestion.v1.constants import CONTRACT_VERSION
     from scrapers.crawl.checkpoint import CrawlCheckpoint
     from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
@@ -342,7 +342,6 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
         .mark_enumeration_complete(discovered_count=4, is_complete=True)
     )
 
-    # Daemon still waits on this checkpoint; worker must close it.
     plan = plan_run_resume(tmp_path / "checkpoints", crawl_scope=scope, max_age_hours=24)
     assert plan.awaits_worker is True
 
@@ -356,7 +355,6 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
         source_name="BAANKNET",
         scope=scope,
     )
-    # Cold restart: session has no in-memory enumeration flag; hydrate from checkpoint.
     session = WorkerRunSession(
         client_run_id="run-1",
         batch_sink=sink,
@@ -409,7 +407,6 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
     assert session.run_complete_reported is True
     assert registry.all_sessions() == []
 
-    # After API acceptance, daemon no longer treats the run as awaiting worker.
     plan_after = plan_run_resume(
         tmp_path / "checkpoints",
         crawl_scope=scope,

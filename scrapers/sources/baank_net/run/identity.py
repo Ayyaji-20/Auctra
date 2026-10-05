@@ -76,7 +76,7 @@ def new_run_identity(
         start_page=scraper.start_page,
         contract_version=CONTRACT_VERSION,
     )
-    checkpoint_store.save(initial)
+    checkpoint_store.create(initial)
     scraper.last_checkpoint = initial
     scraper.last_crawl_run_id = None
     scraper.logger.info(

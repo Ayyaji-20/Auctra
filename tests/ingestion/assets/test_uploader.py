@@ -277,7 +277,7 @@ def test_upload_source_snapshot_reuses_mint_without_put(auction_with_document):
 def test_source_snapshot_filename_is_content_addressed_across_crawls(
     auction_with_document,
 ):
-    """Same recordKey, different JSON → distinct immutable snapshot identities."""
+    # Same recordKey, different JSON → different snapshot keys.
     first_bytes = b'{"propertyDetailId":"295517","owner":"Ramesh"}'
     second_bytes = b'{"propertyDetailId":"295517","owner":"Suresh"}'
     first_checksum = sha256_hex(first_bytes)
@@ -368,7 +368,6 @@ def test_source_snapshot_filename_is_content_addressed_across_crawls(
     assert mint_bodies[0]["originalFilename"] != mint_bodies[1]["originalFilename"]
 
     assert put_bodies == [first_bytes, second_bytes]
-    # First crawl's object identity remains distinct; its PUT body is unchanged.
     assert put_bodies[0] == first_bytes
     assert put_bodies[0] != put_bodies[1]
 

@@ -160,7 +160,6 @@ def test_flush_pending_batches_rolls_back_and_replays_same_sequence():
     assert buffer.pending_count == 1
     assert buffer.pending_record_keys() == {"BAANKNET:1"}
 
-    # Same process recovers without restart: clear failure flag and replay seq 1.
     session.handoff_failed = False
     session.flush_pending_batches()
 
