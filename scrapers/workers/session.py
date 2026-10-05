@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -298,13 +298,39 @@ class WorkerSessionRegistry:
 
     def discard(self, client_run_id: str) -> None:
         self._sessions.pop(client_run_id, None)
+    
+    #Recover enumerated sessions from the checkpoint.
+    def recover_enumerated_sessions(
+        self,
+        client_run_ids: Iterable[str],
+    ) -> None:
+        for client_run_id in client_run_ids:
+            existing = self._sessions.get(client_run_id)
+            if existing is not None and not existing.handoff_failed:
+                continue
+            try:
+                self.session_for(client_run_id)
+            except Exception:
+                self._logger.exception(
+                    "Failed to recover enumerated session clientRunId=%s; "
+                    "will retry on next idle",
+                    client_run_id,
+                )
 
     def on_idle(
         self,
         *,
         queue_pending: int,
         queue_in_flight: int,
+        recoverable_client_run_ids: Callable[[], Iterable[str]] | None = None,
     ) -> None:
+        if (
+            queue_pending == 0
+            and queue_in_flight == 0
+            and recoverable_client_run_ids is not None
+        ):
+            self.recover_enumerated_sessions(recoverable_client_run_ids())
+
         finalized: list[str] = []
         failed: list[str] = []
         for client_run_id, session in list(self._sessions.items()):

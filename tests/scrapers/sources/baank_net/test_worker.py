@@ -313,3 +313,107 @@ def test_complete_payload_true_when_queue_clean_and_inventory_complete():
     payload = _wire_complete_payload(session)
     assert payload["isComplete"] is True
     assert payload["discoveredCount"] == 2
+
+
+def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
+    """After marker ACK + empty SQS, cold worker recovers checkpoint and closes run."""
+    from ingestion.v1.constants import CONTRACT_VERSION
+    from scrapers.crawl.checkpoint import CrawlCheckpoint
+    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+    from scrapers.sinks.http_batch import HttpBatchSink
+    from scrapers.workers.session import WorkerSessionRegistry
+    from scrapers.workers.shutdown import ShutdownSignal
+    from scrapers.sources.baank_net.checkpoint_policy import (
+        list_awaiting_worker_checkpoints,
+        plan_run_resume,
+    )
+
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    scope = {"pageSize": 2, "startPage": 1}
+    store.save(
+        CrawlCheckpoint.new_run(
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            crawl_scope=scope,
+            start_page=1,
+            contract_version=CONTRACT_VERSION,
+        )
+        .after_page_enumerated(completed_page=2, discovered_count=4)
+        .mark_enumeration_complete(discovered_count=4, is_complete=True)
+    )
+
+    # Daemon still waits on this checkpoint; worker must close it.
+    plan = plan_run_resume(tmp_path / "checkpoints", crawl_scope=scope, max_age_hours=24)
+    assert plan.awaits_worker is True
+
+    sink = MagicMock(spec=HttpBatchSink)
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    processor._logger = MagicMock()
+    buffer = BatchBuffer(
+        batch_size=10,
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope=scope,
+    )
+    # Cold restart: session has no in-memory enumeration flag; hydrate from checkpoint.
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=sink,
+        batch_buffer=buffer,
+        handoff=MagicMock(),
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        checkpoint_store=store,
+        metrics=RunMetrics(),
+    )
+    registry = WorkerSessionRegistry(
+        open_session=lambda _client_run_id: session,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+    assert registry.all_sessions() == []
+
+    def recoverable_client_run_ids():
+        return [
+            checkpoint.client_run_id
+            for checkpoint in list_awaiting_worker_checkpoints(
+                tmp_path / "checkpoints",
+                crawl_scope=scope,
+                max_age_hours=24,
+            )
+        ]
+
+    with patch(
+        "scrapers.workers.session.report_run_complete_with_retry",
+        return_value=True,
+    ) as report:
+        registry.on_idle(
+            queue_pending=0,
+            queue_in_flight=0,
+            recoverable_client_run_ids=recoverable_client_run_ids,
+        )
+
+    report.assert_called_once()
+    assert report.call_args.kwargs["idempotency_key"] == "run-1:complete"
+    request = report.call_args.args[1]
+    assert request["isComplete"] is True
+    assert request["discoveredCount"] == 4
+
+    finalized = store.load("run-1")
+    assert finalized is not None
+    assert finalized.status == "completed"
+    assert session.run_complete_reported is True
+    assert registry.all_sessions() == []
+
+    # After API acceptance, daemon no longer treats the run as awaiting worker.
+    plan_after = plan_run_resume(
+        tmp_path / "checkpoints",
+        crawl_scope=scope,
+        max_age_hours=24,
+    )
+    assert plan_after.awaits_worker is False
+    assert plan_after.starts_new_run is True

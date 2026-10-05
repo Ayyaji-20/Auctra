@@ -5,7 +5,9 @@ from __future__ import annotations
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics, record_queue_heartbeat_failure
+from scrapers.base.daemon_config import DaemonConfig
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from scrapers.sources.baank_net.checkpoint_policy import list_awaiting_worker_checkpoints
 from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
 from scrapers.workers.processor import (
     dead_letter_poison_message,
@@ -90,10 +92,24 @@ def _run_worker_loop(
             settings=settings,
         )
 
+    crawl_scope = scraper.crawl_scope()
+    max_age_hours = DaemonConfig.from_settings(settings).checkpoint_max_age_hours
+
+    def recoverable_client_run_ids():
+        return [
+            checkpoint.client_run_id
+            for checkpoint in list_awaiting_worker_checkpoints(
+                scraper.checkpoint_dir,
+                crawl_scope=crawl_scope,
+                max_age_hours=max_age_hours,
+            )
+        ]
+
     def on_idle() -> None:
         registry.on_idle(
             queue_pending=queue.pending_count(),
             queue_in_flight=queue.not_visible_count(),
+            recoverable_client_run_ids=recoverable_client_run_ids,
         )
 
     def on_stop() -> None:

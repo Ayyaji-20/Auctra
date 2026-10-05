@@ -115,6 +115,30 @@ def load_checkpoints(
             checkpoints.append(checkpoint)
     return checkpoints
 
+#Active, in-scope, enumerated checkpoints waiting for run close.
+def list_awaiting_worker_checkpoints(
+    checkpoint_dir: Path,
+    *,
+    crawl_scope: JsonObject,
+    max_age_hours: int,
+) -> list[CrawlCheckpoint]:
+    if not checkpoint_dir.is_dir():
+        return []
+
+    store = LocalFileCheckpointStore(checkpoint_dir)
+    awaiting: list[CrawlCheckpoint] = []
+    for checkpoint in load_checkpoints(store, checkpoint_dir):
+        if checkpoint.status != ACTIVE_STATUS:
+            continue
+        if not checkpoint.enumeration_complete:
+            continue
+        if not is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope):
+            continue
+        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+            continue
+        awaiting.append(checkpoint)
+    return sorted(awaiting, key=lambda item: item.updated_at)
+
 
 # Resume the newest fresh active checkpoint; count expired ones as discarded.
 def resolve_auto_resume(

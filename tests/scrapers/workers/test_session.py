@@ -172,3 +172,47 @@ def test_flush_pending_batches_rolls_back_and_replays_same_sequence():
     assert first_meta.idempotency_key == second_meta.idempotency_key
     assert buffer.pending_count == 0
     processor.complete_batch.assert_called_once_with(["BAANKNET:1"])
+
+
+def test_on_idle_recovers_enumerated_session_when_queue_empty():
+    session = MagicMock()
+    session.handoff_failed = False
+    session.try_report_run_complete.return_value = True
+    opener = MagicMock(return_value=session)
+    registry = WorkerSessionRegistry(
+        open_session=opener,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    assert registry.all_sessions() == []
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=lambda: ["run-1"],
+    )
+
+    opener.assert_called_once_with("run-1")
+    session.try_report_run_complete.assert_called_once_with(
+        queue_pending=0,
+        queue_in_flight=0,
+    )
+    assert registry.all_sessions() == []
+
+
+def test_on_idle_skips_recovery_when_queue_not_empty():
+    opener = MagicMock()
+    registry = WorkerSessionRegistry(
+        open_session=opener,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    registry.on_idle(
+        queue_pending=1,
+        queue_in_flight=0,
+        recoverable_client_run_ids=lambda: ["run-1"],
+    )
+
+    opener.assert_not_called()
+    assert registry.all_sessions() == []

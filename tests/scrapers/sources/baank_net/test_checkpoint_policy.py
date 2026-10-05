@@ -8,6 +8,7 @@ from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.sources.baank_net.checkpoint_policy import (
     find_resumable_checkpoint,
     is_checkpoint_expired,
+    list_awaiting_worker_checkpoints,
     plan_run_resume,
     resolve_auto_resume,
 )
@@ -128,3 +129,31 @@ def test_plan_run_resume_prefers_explicit_id(tmp_path):
     assert plan.client_run_id == "explicit-run"
     assert plan.explicit_resume is True
     assert plan.auto_resumed is False
+
+
+def test_list_awaiting_worker_checkpoints_only_enumerated_active(tmp_path):
+    import json
+
+    fresh = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    scope = {"cityId": 3974, "bankId": 11}
+    enumerated = _checkpoint(
+        client_run_id="enumerated",
+        updated_at=fresh,
+    ).mark_enumeration_complete(discovered_count=4, is_complete=True)
+    incomplete = _checkpoint(client_run_id="incomplete", updated_at=fresh)
+    completed = _checkpoint(
+        client_run_id="done",
+        updated_at=fresh,
+        status="completed",
+    )
+
+    for checkpoint in (enumerated, incomplete, completed):
+        path = tmp_path / f"{checkpoint.client_run_id}.json"
+        path.write_text(json.dumps(checkpoint.to_wire()), encoding="utf-8")
+
+    awaiting = list_awaiting_worker_checkpoints(
+        tmp_path,
+        crawl_scope=scope,
+        max_age_hours=24,
+    )
+    assert [item.client_run_id for item in awaiting] == ["enumerated"]
