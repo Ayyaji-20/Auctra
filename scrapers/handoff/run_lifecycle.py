@@ -186,4 +186,23 @@ def _align_complete_request(
         )
     aligned["lastSequence"] = status.last_accepted_sequence
     aligned["submittedRecordCount"] = status.received_count
+    discovered = aligned.get("discoveredCount")
+    submitted = aligned.get("submittedRecordCount")
+    rejected = aligned.get("locallyRejectedCount")
+    if not isinstance(rejected, int):
+        rejected = 0
+    if (
+        aligned.get("isComplete") is True
+        and isinstance(discovered, int)
+        and isinstance(submitted, int)
+        and discovered != submitted + rejected
+    ):
+        logger.info(
+            "Downgrading run-complete isComplete: discovered=%s submitted=%s "
+            "locallyRejected=%s",
+            discovered,
+            submitted,
+            rejected,
+        )
+        aligned["isComplete"] = False
     return aligned

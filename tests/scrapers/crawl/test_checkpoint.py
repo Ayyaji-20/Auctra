@@ -212,6 +212,37 @@ def test_from_wire_accepts_checkpoints_written_before_run_start_tracking():
     assert restored.crawl_run_id is None
     assert restored.run_started_at == legacy["updatedAt"]
     assert restored.enumeration_complete is False
+    assert restored.dead_lettered_count == 0
+
+
+def test_dead_lettered_count_round_trips_and_defaults_missing():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    ).with_dead_lettered_count(2)
+
+    restored = CrawlCheckpoint.from_wire(checkpoint.to_wire())
+    assert restored.dead_lettered_count == 2
+    assert restored.to_wire()["deadLetteredCount"] == 2
+
+    wire = checkpoint.to_wire()
+    del wire["deadLetteredCount"]
+    assert CrawlCheckpoint.from_wire(wire).dead_lettered_count == 0
+
+
+def test_with_dead_lettered_count_is_monotonic():
+    checkpoint = CrawlCheckpoint.new_run(
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        crawl_scope=SCOPE,
+        start_page=1,
+        contract_version=CONTRACT_VERSION,
+    ).with_dead_lettered_count(3)
+    assert checkpoint.with_dead_lettered_count(1) is checkpoint
+    assert checkpoint.with_dead_lettered_count(4).dead_lettered_count == 4
 
 
 def test_checkpoint_tracks_enumeration_complete():

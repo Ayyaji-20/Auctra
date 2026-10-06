@@ -259,6 +259,22 @@ def test_rollback_unaccepted_restores_records_and_sequence():
     assert summary.batch_count == 1
 
 
+def test_park_unconfirmed_keeps_exact_request_until_commit():
+    buffer = _buffer(10)
+    wire = _wire_record_variant(1)
+    assert buffer.add(wire) == []
+    batch, meta = buffer.flush()[0]
+    assert buffer.pending_count == 0
+
+    buffer.park_unconfirmed(meta, batch)
+
+    assert buffer.unconfirmed_handoff == (batch, meta)
+    assert buffer.pending_count == 0
+    buffer.commit_accepted(meta)
+    assert buffer.unconfirmed_handoff is None
+    assert buffer.last_sequence == 1
+
+
 def test_rollback_then_next_batch_gets_sequence_two_only_after_commit():
     buffer = _buffer(10)
     first = _wire_record_variant(1)

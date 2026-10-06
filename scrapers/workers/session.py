@@ -27,6 +27,7 @@ from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from scrapers.workers.processor import PropertyWorkQueueProcessor
 from scrapers.workers.shutdown import ShutdownSignal
+from utils.json_types import JsonObject
 
 #Everything needed to process queued properties for one clientRunId.
 @dataclass
@@ -57,6 +58,7 @@ class WorkerRunSession:
         *,
         heartbeat: VisibilityHeartbeat,
     ) -> None:
+        self.reconcile_unconfirmed_handoff()
         item = received.item
         if item is not None and item.is_enumeration_complete():
             self.note_enumeration_complete(item)
@@ -97,7 +99,37 @@ class WorkerRunSession:
 
         self.checkpoint_store.update(self.client_run_id, mutate)
 
+    def _accept_batch(self, batch: JsonObject, meta: BatchMeta) -> None:
+        self._on_batch_committed(meta)
+        self.batch_buffer.commit_accepted(meta)
+        record_keys = [
+            record["recordKey"]
+            for record in batch.get("records", [])
+            if isinstance(record.get("recordKey"), str)
+        ]
+        self.processor.complete_batch(record_keys)
+        self.handoff_failed = False
+
+    def reconcile_unconfirmed_handoff(self) -> None:
+        parked = self.batch_buffer.unconfirmed_handoff
+        if parked is None:
+            return
+        batch, meta = parked
+        try:
+            self.handoff.submit_batch(
+                self.batch_sink,
+                batch,
+                meta,
+                page=None,
+                crawl_run_id=self.crawl_run_id,
+            )
+        except HandoffError:
+            self.handoff_failed = True
+            raise
+        self._accept_batch(batch, meta)
+
     def flush_pending_batches(self) -> None:
+        self.reconcile_unconfirmed_handoff()
         trailing = self.batch_buffer.flush()
         for batch, meta in trailing:
             try:
@@ -109,17 +141,10 @@ class WorkerRunSession:
                     crawl_run_id=self.crawl_run_id,
                 )
             except HandoffError:
-                self.batch_buffer.rollback_unaccepted(meta, batch)
+                self.batch_buffer.park_unconfirmed(meta, batch)
                 self.handoff_failed = True
                 raise
-            self._on_batch_committed(meta)
-            self.batch_buffer.commit_accepted(meta)
-            record_keys = [
-                record["recordKey"]
-                for record in batch.get("records", [])
-                if isinstance(record.get("recordKey"), str)
-            ]
-            self.processor.complete_batch(record_keys)
+            self._accept_batch(batch, meta)
     def try_report_run_complete(self, *, queue_pending: int, queue_in_flight: int) -> bool:
         if self.run_complete_reported:
             return False
@@ -130,6 +155,8 @@ class WorkerRunSession:
         if queue_pending > 0 or queue_in_flight > 0:
             return False
         if self.processor.state.pending_leases:
+            return False
+        if self.batch_buffer.unconfirmed_handoff is not None:
             return False
         if self.batch_buffer.pending_record_keys():
             return False
@@ -185,6 +212,8 @@ class WorkerRunSession:
             self.discovered_count = checkpoint.discovered_count
         if checkpoint.is_complete is not None:
             self.inventory_is_complete = checkpoint.is_complete
+        if checkpoint.dead_lettered_count > self.metrics.queue_dead_lettered_count:
+            self.metrics.queue_dead_lettered_count = checkpoint.dead_lettered_count
         return True
 
     def _resolve_inventory(self) -> DiscoveryInventory | None:
@@ -198,7 +227,17 @@ class WorkerRunSession:
             discovered_count=self.discovered_count,
         )
 
+    def _restore_durable_outcomes(self) -> None:
+        if self.checkpoint_store is None:
+            return
+        checkpoint = self.checkpoint_store.load(self.client_run_id)
+        if checkpoint is None:
+            return
+        if checkpoint.dead_lettered_count > self.metrics.queue_dead_lettered_count:
+            self.metrics.queue_dead_lettered_count = checkpoint.dead_lettered_count
+
     def _build_run_summary(self, inventory: DiscoveryInventory) -> BatchRunSummary:
+        self._restore_durable_outcomes()
         processor_state = self.processor.state
         is_complete = resolve_is_complete(inventory)
         if (
@@ -280,6 +319,8 @@ class WorkerSessionRegistry:
 
     def session_for(self, client_run_id: str) -> WorkerRunSession:
         existing = self._sessions.get(client_run_id)
+        if existing is not None and existing.batch_buffer.unconfirmed_handoff is not None:
+            return existing
         if existing is not None and not existing.handoff_failed:
             return existing
         if existing is not None and existing.handoff_failed:
@@ -307,6 +348,11 @@ class WorkerSessionRegistry:
         for client_run_id in client_run_ids:
             existing = self._sessions.get(client_run_id)
             if existing is not None and not existing.handoff_failed:
+                continue
+            if (
+                existing is not None
+                and existing.batch_buffer.unconfirmed_handoff is not None
+            ):
                 continue
             try:
                 self.session_for(client_run_id)
@@ -343,13 +389,11 @@ class WorkerSessionRegistry:
                     finalized.append(client_run_id)
             except HandoffError as exc:
                 self._logger.error(
-                    "Handoff failed for clientRunId=%s code=%s; "
-                    "discarding session so sequence can be replayed",
+                    "Handoff unconfirmed for clientRunId=%s code=%s; "
+                    "retaining session and leases for exact replay",
                     client_run_id,
                     exc.failure.error_code,
                 )
-                session.processor.abandon_pending_leases()
-                failed.append(client_run_id)
             except Exception:
                 self._logger.exception(
                     "Idle flush/run-complete failed clientRunId=%s; "
@@ -366,7 +410,7 @@ class WorkerSessionRegistry:
         for client_run_id in failed:
             self.discard(client_run_id)
             self._logger.info(
-                "Discarded worker session for clientRunId=%s after handoff failure",
+                "Discarded worker session for clientRunId=%s after idle failure",
                 client_run_id,
             )
 

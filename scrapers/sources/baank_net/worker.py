@@ -152,13 +152,16 @@ def _iter_exception_chain(exc: BaseException) -> list[BaseException]:
         current = current.__cause__ or current.__context__
     return chain
 
-#Keep retryable API/session-open failures on the queue; DLQ true checkpoint misses.
+
 def _is_retryable_session_start_error(exc: BaseException) -> bool:
+    # Typed permanent causes win over the generic sink-open message.
     if _is_missing_checkpoint_error(exc):
         return False
 
     for err in _iter_exception_chain(exc):
         if _is_missing_checkpoint_error(err):
+            return False
+        if isinstance(err, ValueError):
             return False
         if isinstance(err, AuctraApiError):
             if getattr(err, "retryable", False):
@@ -166,11 +169,19 @@ def _is_retryable_session_start_error(exc: BaseException) -> bool:
             status = getattr(err, "status_code", None)
             if status in RETRYABLE_STATUS_CODES:
                 return True
+            return False
 
     message = str(exc).lower()
-    if "cannot open ingestion batch sink" in message:
-        return True
-    return False
+    return "cannot open ingestion batch sink" in message
+
+
+def _session_start_failure_reason(exc: BaseException) -> str:
+    if _is_missing_checkpoint_error(exc):
+        return "NO_CHECKPOINT"
+    for err in _iter_exception_chain(exc):
+        if _is_missing_checkpoint_error(err):
+            return "NO_CHECKPOINT"
+    return "SESSION_START_PERMANENT"
 
 
 def _retry_session_start(
@@ -238,7 +249,7 @@ def _dispatch_batch(
                 heartbeat=heartbeat,
                 logger=logger,
                 metrics=poison_metrics,
-                reason="NO_CHECKPOINT",
+                reason=_session_start_failure_reason(exc),
                 error_code="PERMANENT",
                 error_message=str(exc),
             )

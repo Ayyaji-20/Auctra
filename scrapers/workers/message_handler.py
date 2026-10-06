@@ -129,6 +129,8 @@ def handle_message(
             received.receive_count,
             error,
         )
+        if processor._on_dead_lettered is not None:
+            processor._on_dead_lettered()
         record_queue_dead_letter(processor._metrics, poison=True)
         lease.resolve(LeaseResolution.DEAD_LETTER)
         processor._queue.dead_letter(
@@ -258,20 +260,15 @@ def handle_message(
     processor._state.consecutive_mapping_failures = 0
 
     if pending_batches:
-        try:
-            submit_pending(
-                processor,
-                pending_batches,
-                batch_buffer=batch_buffer,
-                batch_sink=batch_sink,
-                handoff=handoff,
-                page=page,
-                crawl_run_id=crawl_run_id,
-            )
-        except HandoffError:
-            abandon_pending_leases(processor)
-            raise
-
+        submit_pending(
+            processor,
+            pending_batches,
+            batch_buffer=batch_buffer,
+            batch_sink=batch_sink,
+            handoff=handoff,
+            page=page,
+            crawl_run_id=crawl_run_id,
+        )
 
 def flush_due_batches(
     processor: PropertyWorkQueueProcessor,
@@ -325,7 +322,7 @@ def submit_pending(
                 crawl_run_id=crawl_run_id,
             )
         except HandoffError:
-            batch_buffer.rollback_unaccepted(meta, batch)
+            batch_buffer.park_unconfirmed(meta, batch)
             raise
         if processor._on_batch_committed is not None:
             processor._on_batch_committed(meta)
@@ -446,6 +443,8 @@ def resolve_permanent(
         reason,
         redact_secrets(message),
     )
+    if processor._on_dead_lettered is not None:
+        processor._on_dead_lettered()
     record_queue_dead_letter(processor._metrics)
     lease.resolve(LeaseResolution.DEAD_LETTER)
     processor._queue.dead_letter(

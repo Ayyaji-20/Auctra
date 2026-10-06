@@ -65,6 +65,10 @@ def open_crawl_run_context(
                 batch_sink,
                 client_run_id=identity.client_run_id,
             ),
+            on_dead_lettered=lambda: scraper._record_checkpoint_dead_letter(
+                checkpoint_store,
+                identity.client_run_id,
+            ),
         )
 
     return CrawlRunContext(

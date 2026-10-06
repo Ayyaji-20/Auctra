@@ -510,6 +510,24 @@ class BaankNetScraper(BaseScraper):
             updated.last_accepted_batch_sequence,
         )
 
+    def _record_checkpoint_dead_letter(
+        self,
+        checkpoint_store: CheckpointStore,
+        client_run_id: str,
+    ) -> None:
+        def mutate(current: CrawlCheckpoint) -> CrawlCheckpoint:
+            return current.with_dead_lettered_count(current.dead_lettered_count + 1)
+
+        updated = checkpoint_store.update(client_run_id, mutate)
+        if updated is None:
+            return
+        self.last_checkpoint = updated
+        self.logger.info(
+            "Checkpoint dead-letter recorded for run %s: deadLetteredCount=%s",
+            client_run_id,
+            updated.dead_lettered_count,
+        )
+
     def _sync_checkpoint_batch_sequence(
         self,
         checkpoint_store: CheckpointStore,
@@ -590,6 +608,9 @@ class BaankNetScraper(BaseScraper):
         skip_baseline = self.local_skip_count
         processed_store = self._processed_marker_store(client_run_id)
         metrics = RunMetrics()
+        checkpoint = checkpoint_store.load(client_run_id)
+        if checkpoint is not None and checkpoint.dead_lettered_count > 0:
+            metrics.queue_dead_lettered_count = checkpoint.dead_lettered_count
         processor = PropertyWorkQueueProcessor(
             settings=self.settings,
             queue=queue,
@@ -612,6 +633,10 @@ class BaankNetScraper(BaseScraper):
                 checkpoint_store,
                 client_run_id,
                 meta.sequence,
+            ),
+            on_dead_lettered=lambda: self._record_checkpoint_dead_letter(
+                checkpoint_store,
+                client_run_id,
             ),
         )
         handoff = self._create_handoff_coordinator(metrics)

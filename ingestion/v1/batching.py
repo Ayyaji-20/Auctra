@@ -80,6 +80,7 @@ class BatchBuffer:
         self._submitted_record_count = 0
         self._batch_count = 0
         self._batch_sequences: list[int] = []
+        self._unconfirmed: tuple[JsonObject, BatchMeta] | None = None
 
     @property
     def submitted_record_count(self) -> int:
@@ -140,6 +141,28 @@ class BatchBuffer:
             return []
         return self.flush()
 
+    @property
+    def unconfirmed_handoff(self) -> tuple[JsonObject, BatchMeta] | None:
+        return self._unconfirmed
+
+    def park_unconfirmed(self, meta: BatchMeta, batch: JsonObject) -> None:
+        if self._unconfirmed is not None:
+            raise ValueError("unconfirmed handoff already parked")
+        if meta.sequence != self._next_commit_sequence:
+            raise ValueError(
+                f"Cannot park batch sequence {meta.sequence}; "
+                f"next expected sequence is {self._next_commit_sequence}"
+            )
+        if self._next_assign_sequence != meta.sequence + 1:
+            raise ValueError(
+                f"Cannot park batch sequence {meta.sequence}; "
+                f"assign cursor is {self._next_assign_sequence}"
+            )
+        self._unconfirmed = (batch, meta)
+
+    def clear_unconfirmed(self) -> None:
+        self._unconfirmed = None
+
     def commit_accepted(self, meta: BatchMeta) -> None:
         """Record durable acceptance; sequence counters advance only after this."""
         if meta.sequence != self._next_commit_sequence:
@@ -151,7 +174,9 @@ class BatchBuffer:
         self._batch_count += 1
         self._submitted_record_count += meta.record_count
         self._batch_sequences.append(meta.sequence)
-    #Rollback unaccepted batch to the previous sequence.
+        if self._unconfirmed is not None and self._unconfirmed[1].sequence == meta.sequence:
+            self._unconfirmed = None
+
     def rollback_unaccepted(
         self,
         meta: BatchMeta,
@@ -174,6 +199,8 @@ class BatchBuffer:
         self._next_assign_sequence = meta.sequence
         self._records = restored
         self._opened_at = self._monotonic() if restored else None
+        if self._unconfirmed is not None and self._unconfirmed[1].sequence == meta.sequence:
+            self._unconfirmed = None
 
     def run_summary(
         self,

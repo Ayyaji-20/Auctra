@@ -112,3 +112,35 @@ def test_report_run_complete_uses_server_totals():
     sent = sink.complete_run.call_args.args[0]
     assert sent["lastSequence"] == 6
     assert sent["submittedRecordCount"] == 30
+
+
+def test_report_run_complete_downgrades_is_complete_on_coverage_gap():
+    sink = MagicMock()
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=1,
+        received_count=1,
+    )
+    logger = logging.getLogger("test.run_lifecycle")
+
+    accepted = report_run_complete_with_retry(
+        sink,
+        {
+            "lastSequence": 1,
+            "submittedRecordCount": 0,
+            "discoveredCount": 2,
+            "locallyRejectedCount": 0,
+            "isComplete": True,
+        },
+        idempotency_key="run-1:complete",
+        client_run_id="run-1",
+        logger=logger,
+        max_attempts=1,
+        sleep=lambda _seconds: None,
+    )
+
+    assert accepted is True
+    sent = sink.complete_run.call_args.args[0]
+    assert sent["submittedRecordCount"] == 1
+    assert sent["discoveredCount"] == 2
+    assert sent["isComplete"] is False

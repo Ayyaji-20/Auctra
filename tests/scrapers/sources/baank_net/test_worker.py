@@ -4,18 +4,26 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+import time
 
 from ingestion.v1.batching import BatchBuffer
 from ingestion.v1.inventory import build_run_complete_request
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics
-from scrapers.sources.baank_net.worker import _dispatch_batch
+from scrapers.sources.baank_net.worker import (
+    _dispatch_batch,
+    _is_retryable_session_start_error,
+)
 from scrapers.workers.processor import WorkQueueDrainState
 from scrapers.workers.session import WorkerRunSession
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import ReceivedWorkItem
-from services.auctra_api.errors import ApiTransportError
+from services.auctra_api.errors import (
+    ApiContractError,
+    ApiEnvelopeError,
+    ApiTransportError,
+)
 
 
 def _dispatch_settings() -> MagicMock:
@@ -138,17 +146,18 @@ def test_dispatch_batch_retries_temporary_session_start_then_processes():
     first.__cause__ = api_error
     registry.session_for.side_effect = [first, session]
 
-    work = ReceivedWorkItem(
-        item=PropertyWorkItem(
-            client_run_id="run-1",
-            property_detail_id="1001",
-            discovered_on_page=1,
-            listing={"propertyDetailId": 1001},
-        ),
-        receipt_handle="h-1",
-        receive_count=1,
-        raw_body="{}",
+    item = PropertyWorkItem(
+        client_run_id="run-1",
+        property_detail_id="1001",
+        discovered_on_page=1,
+        listing={"propertyDetailId": 1001},
     )
+    queue.enqueue_many([item])
+    received = queue.receive(max_messages=1)
+    assert len(received) == 1
+    work = received[0]
+    assert queue.pending_count() == 0
+    assert queue.not_visible_count() == 1
 
     _dispatch_batch(
         [work],
@@ -161,6 +170,64 @@ def test_dispatch_batch_retries_temporary_session_start_then_processes():
     )
     assert queue.dead_letters == []
     session.process_received.assert_not_called()
+    assert queue.pending_count() == 0
+    assert queue.not_visible_count() == 1
+
+    # Advance past the 30s release delay so the same message is redelivered.
+    for message in queue._messages:
+        if message.receipt_handle == work.receipt_handle:
+            message.visible_at = time.monotonic() - 1
+            break
+
+    redelivered = queue.receive(max_messages=1)
+    assert len(redelivered) == 1
+    assert redelivered[0].receipt_handle == work.receipt_handle
+    assert redelivered[0].receive_count == 2
+
+    _dispatch_batch(
+        redelivered,
+        queue=queue,
+        registry=registry,
+        heartbeat=heartbeat,
+        logger=MagicMock(),
+        poison_metrics=RunMetrics(),
+        settings=_dispatch_settings(),
+    )
+    assert queue.dead_letters == []
+    session.process_received.assert_called_once_with(
+        redelivered[0],
+        heartbeat=heartbeat,
+    )
+
+
+def _sink_open_error(cause: BaseException) -> ScrapeError:
+    wrapped = ScrapeError(f"Cannot open ingestion batch sink: {cause}")
+    wrapped.__cause__ = cause
+    return wrapped
+
+
+def test_dispatch_batch_does_not_retry_auth_session_start_failures():
+    from scrapers.workqueue.models import PropertyWorkItem
+
+    queue = InMemoryPropertyWorkQueue()
+    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    registry = MagicMock()
+    registry.session_for.side_effect = _sink_open_error(
+        ApiEnvelopeError(
+            "unauthorized",
+            code="UNAUTHORIZED",
+            retryable=False,
+            status_code=401,
+        )
+    )
+    item = PropertyWorkItem(
+        client_run_id="run-1",
+        property_detail_id="1001",
+        discovered_on_page=1,
+        listing={"propertyDetailId": 1001},
+    )
+    queue.enqueue_many([item])
+    work = queue.receive(max_messages=1)[0]
 
     _dispatch_batch(
         [work],
@@ -171,16 +238,99 @@ def test_dispatch_batch_retries_temporary_session_start_then_processes():
         poison_metrics=RunMetrics(),
         settings=_dispatch_settings(),
     )
-    assert queue.dead_letters == []
-    session.process_received.assert_called_once_with(work, heartbeat=heartbeat)
+
+    assert len(queue.dead_letters) == 1
+    assert queue.dead_letters[0]["reason"] == "SESSION_START_PERMANENT"
+    assert queue.pending_count() == 0
+    assert queue.not_visible_count() == 0
+
+
+def test_dispatch_batch_does_not_retry_contract_or_config_session_start_failures():
+    from scrapers.workqueue.models import PropertyWorkItem
+
+    cases = [
+        ApiContractError("schema mismatch"),
+        ValueError("BAANK_NET_SCRAPER_CREDENTIAL is required"),
+        ApiEnvelopeError(
+            "forbidden",
+            code="FORBIDDEN",
+            retryable=False,
+            status_code=403,
+        ),
+    ]
+    for cause in cases:
+        queue = InMemoryPropertyWorkQueue()
+        heartbeat = VisibilityHeartbeat(
+            queue, interval_seconds=30, visibility_seconds=120
+        )
+        registry = MagicMock()
+        registry.session_for.side_effect = _sink_open_error(cause)
+        item = PropertyWorkItem(
+            client_run_id="run-1",
+            property_detail_id="1001",
+            discovered_on_page=1,
+            listing={"propertyDetailId": 1001},
+        )
+        queue.enqueue_many([item])
+        work = queue.receive(max_messages=1)[0]
+
+        _dispatch_batch(
+            [work],
+            queue=queue,
+            registry=registry,
+            heartbeat=heartbeat,
+            logger=MagicMock(),
+            poison_metrics=RunMetrics(),
+            settings=_dispatch_settings(),
+        )
+
+        assert len(queue.dead_letters) == 1, cause
+        assert queue.dead_letters[0]["reason"] == "SESSION_START_PERMANENT", cause
+        assert queue._messages == []
+
+
+def test_session_start_error_classifier_distinguishes_permanent_typed_causes():
+    assert (
+        _is_retryable_session_start_error(
+            _sink_open_error(ApiTransportError("down", status_code=503))
+        )
+        is True
+    )
+    assert (
+        _is_retryable_session_start_error(
+            _sink_open_error(
+                ApiEnvelopeError(
+                    "unauthorized",
+                    code="UNAUTHORIZED",
+                    retryable=False,
+                    status_code=401,
+                )
+            )
+        )
+        is False
+    )
+    assert (
+        _is_retryable_session_start_error(
+            _sink_open_error(ApiContractError("bad schema"))
+        )
+        is False
+    )
+    assert (
+        _is_retryable_session_start_error(
+            _sink_open_error(ValueError("BAANK_NET_SCRAPER_CREDENTIAL is required"))
+        )
+        is False
+    )
 
 
 def test_session_notes_enumeration_complete_before_ack():
     processor = MagicMock()
+    batch_buffer = MagicMock()
+    batch_buffer.unconfirmed_handoff = None
     session = WorkerRunSession(
         client_run_id="run-1",
         batch_sink=MagicMock(),
-        batch_buffer=MagicMock(),
+        batch_buffer=batch_buffer,
         handoff=MagicMock(),
         processor=processor,
         observed_at=MagicMock(),
@@ -342,10 +492,17 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
         .mark_enumeration_complete(discovered_count=4, is_complete=True)
     )
 
-    plan = plan_run_resume(tmp_path / "checkpoints", crawl_scope=scope, max_age_hours=24)
+    plan = plan_run_resume(
+        tmp_path / "checkpoints", crawl_scope=scope, max_age_hours=24
+    )
     assert plan.awaits_worker is True
 
     sink = MagicMock(spec=HttpBatchSink)
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=4,
+        received_count=4,
+    )
     processor = MagicMock()
     processor.state = WorkQueueDrainState()
     processor._logger = MagicMock()
@@ -385,21 +542,17 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
             )
         ]
 
-    with patch(
-        "scrapers.workers.session.report_run_complete_with_retry",
-        return_value=True,
-    ) as report:
-        registry.on_idle(
-            queue_pending=0,
-            queue_in_flight=0,
-            recoverable_client_run_ids=recoverable_client_run_ids,
-        )
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=recoverable_client_run_ids,
+    )
 
-    report.assert_called_once()
-    assert report.call_args.kwargs["idempotency_key"] == "run-1:complete"
-    request = report.call_args.args[1]
+    sink.complete_run.assert_called_once()
+    request = sink.complete_run.call_args.args[0]
     assert request["isComplete"] is True
     assert request["discoveredCount"] == 4
+    assert request["submittedRecordCount"] == 4
 
     finalized = store.load("run-1")
     assert finalized is not None
@@ -414,3 +567,276 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
     )
     assert plan_after.awaits_worker is False
     assert plan_after.starts_new_run is True
+
+
+def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
+    import logging
+
+    from config.settings import Settings
+    from ingestion.v1.constants import CONTRACT_VERSION
+    from scrapers.crawl.checkpoint import CrawlCheckpoint
+    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+    from scrapers.sinks.http_batch import HttpBatchSink
+    from scrapers.workers.processor import PropertyWorkQueueProcessor
+    from scrapers.workers.stores import ProcessedMarkerStore
+    from scrapers.workers.session import WorkerSessionRegistry
+    from scrapers.workers.shutdown import ShutdownSignal
+    from scrapers.workqueue.models import PropertyWorkItem
+    from scrapers.sources.baank_net.checkpoint_policy import (
+        list_awaiting_worker_checkpoints,
+        plan_run_resume,
+    )
+
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    scope = {"pageSize": 2, "startPage": 1}
+    store.save(
+        CrawlCheckpoint.new_run(
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            crawl_scope=scope,
+            start_page=1,
+            contract_version=CONTRACT_VERSION,
+        )
+        .after_page_enumerated(completed_page=1, discovered_count=2)
+        .mark_enumeration_complete(discovered_count=2, is_complete=True)
+        .with_last_accepted_batch_sequence(1)
+    )
+
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many(
+        [
+            PropertyWorkItem(
+                client_run_id="run-1",
+                property_detail_id="1001",
+                discovered_on_page=1,
+                listing=None,
+            )
+        ]
+    )
+    received = queue.receive(max_messages=1)[0]
+    heartbeat = VisibilityHeartbeat(
+        queue,
+        interval_seconds=30,
+        visibility_seconds=120,
+    )
+    processor = PropertyWorkQueueProcessor(
+        settings=Settings(_env_file=None),
+        queue=queue,
+        processed_store=ProcessedMarkerStore(),
+        metrics=RunMetrics(),
+        logger=logging.getLogger("test.workqueue"),
+        client_run_id="run-1",
+        process_listing=lambda *_args, **_kwargs: None,
+        on_dead_lettered=lambda: store.update(
+            "run-1",
+            lambda current: current.with_dead_lettered_count(
+                current.dead_lettered_count + 1
+            ),
+        ),
+    )
+    processor.process_one(
+        received,
+        heartbeat=heartbeat,
+        batch_buffer=BatchBuffer(
+            batch_size=10,
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            scope=scope,
+        ),
+        batch_sink=MagicMock(),
+        handoff=MagicMock(),
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+    )
+
+    persisted = store.load("run-1")
+    assert persisted is not None
+    assert persisted.dead_lettered_count == 1
+    assert queue.dead_letters[0]["reason"] == "LISTING_PAYLOAD_MISSING"
+
+    sink = MagicMock(spec=HttpBatchSink)
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=1,
+        received_count=1,
+    )
+
+    def complete_run(request, *, idempotency_key):
+        if request.get("isComplete") is True:
+            accounted = int(request["submittedRecordCount"]) + int(
+                request.get("locallyRejectedCount") or 0
+            )
+            if int(request["discoveredCount"]) != accounted:
+                raise ApiEnvelopeError(
+                    "Complete inventory counts must reconcile",
+                    code="RUN_COVERAGE_MISMATCH",
+                    retryable=False,
+                    status_code=409,
+                )
+        return None
+
+    sink.complete_run.side_effect = complete_run
+
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    processor._logger = MagicMock()
+    buffer = BatchBuffer(
+        batch_size=10,
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope=scope,
+        starting_sequence=2,
+    )
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=sink,
+        batch_buffer=buffer,
+        handoff=MagicMock(),
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        checkpoint_store=store,
+        metrics=RunMetrics(),
+    )
+    registry = WorkerSessionRegistry(
+        open_session=lambda _client_run_id: session,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    def recoverable_client_run_ids():
+        return [
+            checkpoint.client_run_id
+            for checkpoint in list_awaiting_worker_checkpoints(
+                tmp_path / "checkpoints",
+                crawl_scope=scope,
+                max_age_hours=24,
+            )
+        ]
+
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=recoverable_client_run_ids,
+    )
+
+    sink.complete_run.assert_called_once()
+    request = sink.complete_run.call_args.args[0]
+    assert request["discoveredCount"] == 2
+    assert request["submittedRecordCount"] == 1
+    assert request["locallyRejectedCount"] == 0
+    assert request["isComplete"] is False
+    assert session.metrics.queue_dead_lettered_count == 1
+
+    finalized = store.load("run-1")
+    assert finalized is not None
+    assert finalized.status == "completed"
+    assert finalized.dead_lettered_count == 1
+    assert session.run_complete_reported is True
+
+    plan_after = plan_run_resume(
+        tmp_path / "checkpoints",
+        crawl_scope=scope,
+        max_age_hours=24,
+    )
+    assert plan_after.awaits_worker is False
+    assert plan_after.starts_new_run is True
+
+
+def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path):
+    from ingestion.v1.constants import CONTRACT_VERSION
+    from scrapers.crawl.checkpoint import CrawlCheckpoint
+    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+    from scrapers.sinks.http_batch import HttpBatchSink
+    from scrapers.workers.session import WorkerSessionRegistry
+    from scrapers.workers.shutdown import ShutdownSignal
+
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    scope = {"pageSize": 2, "startPage": 1}
+    store.save(
+        CrawlCheckpoint.new_run(
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            crawl_scope=scope,
+            start_page=1,
+            contract_version=CONTRACT_VERSION,
+        )
+        .after_page_enumerated(completed_page=1, discovered_count=2)
+        .mark_enumeration_complete(discovered_count=2, is_complete=True)
+        .with_last_accepted_batch_sequence(1)
+        .with_dead_lettered_count(1)
+    )
+
+    sink = MagicMock(spec=HttpBatchSink)
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=1,
+        received_count=1,
+    )
+    sink.complete_run.side_effect = ApiTransportError(
+        "service unavailable",
+        status_code=503,
+    )
+
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    processor._logger = MagicMock()
+    buffer = BatchBuffer(
+        batch_size=10,
+        client_run_id="run-1",
+        source_name="BAANKNET",
+        scope=scope,
+        starting_sequence=2,
+    )
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=sink,
+        batch_buffer=buffer,
+        handoff=MagicMock(),
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        checkpoint_store=store,
+        metrics=RunMetrics(),
+        run_complete_max_attempts=1,
+    )
+    registry = WorkerSessionRegistry(
+        open_session=lambda _client_run_id: session,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    def recoverable_client_run_ids():
+        return ["run-1"]
+
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=recoverable_client_run_ids,
+    )
+
+    assert sink.complete_run.call_count == 1
+    assert session.run_complete_reported is False
+    assert registry.all_sessions() == [session]
+    assert store.load("run-1").status == "active"
+
+    sink.complete_run.side_effect = None
+    session.run_complete_retry_at = 0
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=recoverable_client_run_ids,
+    )
+
+    assert sink.complete_run.call_count == 2
+    request = sink.complete_run.call_args.args[0]
+    assert request["isComplete"] is False
+    assert request["submittedRecordCount"] == 1
+    assert session.run_complete_reported is True
+    assert registry.all_sessions() == []
+    assert store.load("run-1").status == "completed"

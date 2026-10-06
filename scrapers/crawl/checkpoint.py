@@ -32,6 +32,7 @@ class CrawlCheckpoint:
     discovered_count: int | None = None
     submitted_record_count: int | None = None
     locally_rejected_count: int | None = None
+    dead_lettered_count: int = 0
     is_complete: bool | None = None
 
 
@@ -174,8 +175,21 @@ class CrawlCheckpoint:
             last_accepted_batch_sequence=last_accepted_batch_sequence,
             updated_at=_utc_now_iso(),
         )
-    
-    #Mark the checkpoint as completed, optionally with run-complete totals.
+
+    def with_dead_lettered_count(self, dead_lettered_count: int) -> CrawlCheckpoint:
+        if dead_lettered_count < 0:
+            raise CheckpointError(
+                f"dead_lettered_count must be >= 0, got {dead_lettered_count}"
+            )
+        if dead_lettered_count <= self.dead_lettered_count:
+            return self
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            dead_lettered_count=dead_lettered_count,
+            updated_at=_utc_now_iso(),
+        )
+
     def mark_completed(
         self,
         *,
@@ -238,6 +252,7 @@ class CrawlCheckpoint:
             "discoveredCount": self.discovered_count,
             "submittedRecordCount": self.submitted_record_count,
             "locallyRejectedCount": self.locally_rejected_count,
+            "deadLetteredCount": self.dead_lettered_count,
             "isComplete": self.is_complete,
         }
     
@@ -307,6 +322,11 @@ class CrawlCheckpoint:
             payload.get("locallyRejectedCount"),
             field_name="locallyRejectedCount",
         )
+        dead_lettered_raw = payload.get("deadLetteredCount", 0)
+        dead_lettered_count = _optional_non_negative_int(
+            dead_lettered_raw,
+            field_name="deadLetteredCount",
+        )
         is_complete = payload.get("isComplete")
         if is_complete is not None and not isinstance(is_complete, bool):
             raise CheckpointError(f"Invalid checkpoint isComplete: {is_complete!r}")
@@ -329,6 +349,7 @@ class CrawlCheckpoint:
             discovered_count=discovered_count,
             submitted_record_count=submitted_record_count,
             locally_rejected_count=locally_rejected_count,
+            dead_lettered_count=dead_lettered_count or 0,
             is_complete=is_complete if isinstance(is_complete, bool) else None,
         )
 
@@ -418,12 +439,20 @@ def reconcile_checkpoint_transition(
 
     # Completed runs stay completed.
     if previous.status == "completed":
-        if last_accepted == previous.last_accepted_batch_sequence:
+        dead_lettered_count = max(
+            previous.dead_lettered_count,
+            proposed.dead_lettered_count,
+        )
+        if (
+            last_accepted == previous.last_accepted_batch_sequence
+            and dead_lettered_count == previous.dead_lettered_count
+        ):
             return previous
         return replace(
             previous,
             crawl_scope=dict(previous.crawl_scope),
             last_accepted_batch_sequence=last_accepted,
+            dead_lettered_count=dead_lettered_count,
             updated_at=_utc_now_iso(),
         )
 
@@ -444,6 +473,11 @@ def reconcile_checkpoint_transition(
     )
     is_complete = _or_optional_bool(previous.is_complete, proposed.is_complete)
     crawl_run_id = previous.crawl_run_id or proposed.crawl_run_id
+
+    dead_lettered_count = max(
+        previous.dead_lettered_count,
+        proposed.dead_lettered_count,
+    )
 
     if status == "completed":
         ended_at = proposed.ended_at or previous.ended_at
@@ -483,6 +517,7 @@ def reconcile_checkpoint_transition(
         discovered_count=discovered_count,
         submitted_record_count=submitted_record_count,
         locally_rejected_count=locally_rejected_count,
+        dead_lettered_count=dead_lettered_count,
         is_complete=is_complete,
     )
 

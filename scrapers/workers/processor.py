@@ -89,6 +89,7 @@ class PropertyWorkQueueProcessor:
         shutdown: ShutdownSignal | None = None,
         on_run_failure: RunFailureReporter | None = None,
         on_batch_committed: Callable[[BatchMeta], None] | None = None,
+        on_dead_lettered: Callable[[], None] | None = None,
     ) -> None:
         self._settings = settings
         self._queue = queue
@@ -100,6 +101,7 @@ class PropertyWorkQueueProcessor:
         self._shutdown = shutdown or ShutdownSignal()
         self._on_run_failure = on_run_failure
         self._on_batch_committed = on_batch_committed
+        self._on_dead_lettered = on_dead_lettered
         self._state = WorkQueueDrainState()
 
     @property
