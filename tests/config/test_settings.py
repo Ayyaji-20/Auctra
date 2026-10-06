@@ -78,8 +78,9 @@ def test_invalid_scraper_request_delay_seconds_raises():
 
 def test_resolve_batch_size_uses_default_then_source_override_and_caps():
     settings = Settings(_env_file=None)
-    assert settings.ingestion_batch_size == 10
-    assert settings.resolve_batch_size() == 10
+    assert settings.ingestion_batch_size == 5
+    assert settings.ingestion_batch_max_wait_seconds == 120.0
+    assert settings.resolve_batch_size() == 5
 
     # A source override wins over the app default, but never over the contract cap.
     assert settings.resolve_batch_size(50) == 50

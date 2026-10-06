@@ -15,10 +15,10 @@ class Settings(BaseSettings):
     http_timeout: float = 30.0
     http_retries: int = 4
 
-    # Default batch size for local/dev. Prefer 10–20 in production with a max wait.
-    ingestion_batch_size: int = 10
+    # Default batch size; source configuration can override it.
+    ingestion_batch_size: int = 5
     # Flush a partial batch after this many seconds (0 disables time-based flush).
-    ingestion_batch_max_wait_seconds: float = 10.0
+    ingestion_batch_max_wait_seconds: float = 120.0
     ingestion_batch_output_dir: str = "output/batches"
 
     # Local checkpoint settings.
