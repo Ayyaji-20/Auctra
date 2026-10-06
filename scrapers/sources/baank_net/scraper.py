@@ -48,13 +48,20 @@ from scrapers.sources.baank_net.discovery import walk as discovery_walk
 from scrapers.sources.baank_net.mapping import listing_pipeline
 from scrapers.sources.baank_net.mapping.json_guards import extract_properties
 from scrapers.sources.baank_net.mapping.record import MappingIssue
-from scrapers.sources.baank_net.models import BaankNetListingRef, CrawlRunIdentity, DiscoveryPageResult, DiscoveryRunResult, RunState
+from scrapers.sources.baank_net.models import (
+    BaankNetListingRef,
+    CrawlRunIdentity,
+    DiscoveryPageResult,
+    DiscoveryRunResult,
+    RunState,
+)
 from scrapers.sources.baank_net.run import finalization as run_finalization
 from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
 from utils.http_client import HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
 from utils.logger import redact_url
 from utils.rate_limiter import RequestPace, TieredRateLimiter
+
 
 class BaankNetScraper(BaseScraper):
     scraper_name: ClassVar[str] = "baank_net"
@@ -227,8 +234,7 @@ class BaankNetScraper(BaseScraper):
         self,
         *,
         start_page: int | None = None,
-        on_page_listings: Callable[[list[BaankNetListingRef], int], None]
-        | None = None,
+        on_page_listings: Callable[[list[BaankNetListingRef], int], None] | None = None,
         on_page_accepted: Callable[[int], None] | None = None,
     ) -> DiscoveryRunResult:
         """Walk listing pages one at a time and emit listing references."""
@@ -289,9 +295,7 @@ class BaankNetScraper(BaseScraper):
     def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
         from scrapers.sources.baank_net.run import lifecycle
 
-        lifecycle.settle_final_discovery(
-            self, run_aborted=run_aborted, started=started
-        )
+        lifecycle.settle_final_discovery(self, run_aborted=run_aborted, started=started)
 
     def _finish_enumeration(self, ctx: CrawlRunContext) -> None:
         from scrapers.sources.baank_net.run import lifecycle
@@ -790,7 +794,7 @@ class BaankNetScraper(BaseScraper):
         summary: BatchRunSummary,
         inventory: DiscoveryInventory | None,
     ) -> None:
-        run_finalization.report_run_complete(self, sink, summary, inventory)
+        return run_finalization.report_run_complete(self, sink, summary, inventory)
 
     def _batch_run_state(self) -> str:
         return run_finalization.batch_run_state(self)
@@ -898,9 +902,7 @@ class BaankNetScraper(BaseScraper):
             listing_refs=listing_refs,
             raw_properties=raw_properties,
             discovered_count=(
-                discovered_count
-                if discovered_count is not None
-                else len(listing_refs)
+                discovered_count if discovered_count is not None else len(listing_refs)
             ),
             run_state=run_state,
             is_complete=is_complete,

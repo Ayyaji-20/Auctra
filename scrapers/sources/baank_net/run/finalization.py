@@ -15,6 +15,7 @@ from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from scrapers.crawl.checkpoint import CheckpointStore
 from scrapers.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.handoff.run_lifecycle import (
+    apply_accepted_complete_request,
     report_run_complete_with_retry,
     report_run_failure,
 )
@@ -256,7 +257,7 @@ def report_run_complete(
         summary=summary,
         inventory=inventory,
     )
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         request,
         idempotency_key=f"{summary.client_run_id}:complete",
@@ -264,11 +265,12 @@ def report_run_complete(
         logger=scraper.logger,
         max_attempts=scraper.settings.ingestion_run_complete_max_attempts,
     )
-    if accepted:
+    if accepted_request is not None:
+        apply_accepted_complete_request(summary, accepted_request)
         scraper.logger.info(
             "Run-complete request sent for clientRunId=%s (reportIsComplete=%s)",
             summary.client_run_id,
-            request.get("isComplete", summary.is_complete),
+            accepted_request.get("isComplete", summary.is_complete),
         )
 
 

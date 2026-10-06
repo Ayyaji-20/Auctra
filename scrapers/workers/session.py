@@ -20,7 +20,10 @@ from ingestion.v1.inventory import (
 from scrapers.crawl.checkpoint import CheckpointStore
 from scrapers.crawl.run_metrics import RunMetrics, record_handoff_retry
 from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
-from scrapers.handoff.run_lifecycle import report_run_complete_with_retry
+from scrapers.handoff.run_lifecycle import (
+    apply_accepted_complete_request,
+    report_run_complete_with_retry,
+)
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
@@ -29,7 +32,8 @@ from scrapers.workers.processor import PropertyWorkQueueProcessor
 from scrapers.workers.shutdown import ShutdownSignal
 from utils.json_types import JsonObject
 
-#Everything needed to process queued properties for one clientRunId.
+
+# Everything needed to process queued properties for one clientRunId.
 @dataclass
 class WorkerRunSession:
 
@@ -145,7 +149,10 @@ class WorkerRunSession:
                 self.handoff_failed = True
                 raise
             self._accept_batch(batch, meta)
-    def try_report_run_complete(self, *, queue_pending: int, queue_in_flight: int) -> bool:
+
+    def try_report_run_complete(
+        self, *, queue_pending: int, queue_in_flight: int
+    ) -> bool:
         if self.run_complete_reported:
             return False
         if time.monotonic() < self.run_complete_retry_at:
@@ -171,7 +178,6 @@ class WorkerRunSession:
             return True
 
         summary = self._build_run_summary(inventory)
-        self.batch_sink.write_run_summary(summary)
         if may_report_run_complete(
             scrape_error=None,
             run_aborted=False,
@@ -184,13 +190,18 @@ class WorkerRunSession:
                 inventory.discovered_count,
                 inventory.is_complete,
             )
-            if not self._send_run_complete(summary, inventory):
-                self.run_complete_retry_at = time.monotonic() + _RUN_COMPLETE_RETRY_SECONDS
+            accepted_request = self._send_run_complete(summary, inventory)
+            if accepted_request is None:
+                self.run_complete_retry_at = (
+                    time.monotonic() + _RUN_COMPLETE_RETRY_SECONDS
+                )
                 self.processor._logger.error(
                     "Run-complete not accepted for clientRunId=%s; worker keeps polling",
                     self.client_run_id,
                 )
                 return False
+            apply_accepted_complete_request(summary, accepted_request)
+        self.batch_sink.write_run_summary(summary)
         self._finalize_local_run(summary)
         return True
 
@@ -260,14 +271,14 @@ class WorkerRunSession:
         self,
         summary: BatchRunSummary,
         inventory: DiscoveryInventory,
-    ) -> bool:
+    ) -> JsonObject | None:
         assert isinstance(self.batch_sink, HttpBatchSink)
         request = build_run_complete_request(
             ended_at=datetime.now(timezone.utc).replace(microsecond=0),
             summary=summary,
             inventory=inventory,
         )
-        accepted = report_run_complete_with_retry(
+        return report_run_complete_with_retry(
             self.batch_sink,
             request,
             idempotency_key=f"{summary.client_run_id}:complete",
@@ -275,13 +286,10 @@ class WorkerRunSession:
             logger=self.processor._logger,
             max_attempts=self.run_complete_max_attempts,
         )
-        return accepted
 
     def _finalize_local_run(self, summary: BatchRunSummary | None = None) -> None:
         if self.checkpoint_store is not None:
-            ended_at = (
-                datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-            )
+            ended_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
             self.checkpoint_store.finalize(
                 self.client_run_id,
                 ended_at=ended_at,
@@ -319,7 +327,10 @@ class WorkerSessionRegistry:
 
     def session_for(self, client_run_id: str) -> WorkerRunSession:
         existing = self._sessions.get(client_run_id)
-        if existing is not None and existing.batch_buffer.unconfirmed_handoff is not None:
+        if (
+            existing is not None
+            and existing.batch_buffer.unconfirmed_handoff is not None
+        ):
             return existing
         if existing is not None and not existing.handoff_failed:
             return existing
@@ -339,8 +350,8 @@ class WorkerSessionRegistry:
 
     def discard(self, client_run_id: str) -> None:
         self._sessions.pop(client_run_id, None)
-    
-    #Recover enumerated sessions from the checkpoint.
+
+    # Recover enumerated sessions from the checkpoint.
     def recover_enumerated_sessions(
         self,
         client_run_ids: Iterable[str],
@@ -404,9 +415,7 @@ class WorkerSessionRegistry:
                 failed.append(client_run_id)
         for client_run_id in finalized:
             del self._sessions[client_run_id]
-            self._logger.info(
-                "Closed worker session for clientRunId=%s", client_run_id
-            )
+            self._logger.info("Closed worker session for clientRunId=%s", client_run_id)
         for client_run_id in failed:
             self.discard(client_run_id)
             self._logger.info(
@@ -443,6 +452,7 @@ class WorkerSessionRegistry:
             finally:
                 session.processor.abandon_pending_leases()
                 self.discard(session.client_run_id)
+
     @staticmethod
     def build_handoff(
         logger: logging.Logger,

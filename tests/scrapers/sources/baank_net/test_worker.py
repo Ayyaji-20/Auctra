@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 import time
 
+import pytest
+
 from ingestion.v1.batching import BatchBuffer
 from ingestion.v1.inventory import build_run_complete_request
 from scrapers.base.exceptions import ScrapeError
@@ -446,11 +448,18 @@ def test_send_run_complete_posts_queue_aware_is_complete_false():
     assert inventory is not None
     summary = session._build_run_summary(inventory)
 
+    accepted_request = {
+        "lastSequence": summary.last_sequence,
+        "submittedRecordCount": summary.submitted_record_count,
+        "discoveredCount": summary.discovered_count,
+        "locallyRejectedCount": summary.locally_rejected_count,
+        "isComplete": False,
+    }
     with patch(
         "scrapers.workers.session.report_run_complete_with_retry",
-        return_value=True,
+        return_value=accepted_request,
     ) as report:
-        assert session._send_run_complete(summary, inventory) is True
+        assert session._send_run_complete(summary, inventory) == accepted_request
 
     request = report.call_args.args[1]
     assert request["isComplete"] is False
@@ -744,6 +753,103 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
     )
     assert plan_after.awaits_worker is False
     assert plan_after.starts_new_run is True
+
+
+@pytest.mark.parametrize(
+    ("discovered_count", "received_count", "expected_complete"),
+    [(1, 2, False), (3, 3, True)],
+)
+def test_cold_recovery_persists_accepted_completion_totals(
+    tmp_path,
+    discovered_count,
+    received_count,
+    expected_complete,
+):
+    from ingestion.v1.constants import CONTRACT_VERSION
+    from scrapers.crawl.checkpoint import CrawlCheckpoint
+    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+    from scrapers.sinks.http_batch import HttpBatchSink
+    from scrapers.workers.session import WorkerSessionRegistry
+    from scrapers.workers.shutdown import ShutdownSignal
+
+    checkpoint_dir = tmp_path / "checkpoints"
+    store = LocalFileCheckpointStore(checkpoint_dir)
+    scope = {"pageSize": 2, "startPage": 1}
+    store.create(
+        CrawlCheckpoint.new_run(
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            crawl_scope=scope,
+            start_page=1,
+            contract_version=CONTRACT_VERSION,
+            run_started_at="2026-09-27T12:00:00+00:00",
+        ).mark_enumeration_complete(
+            discovered_count=discovered_count,
+            is_complete=True,
+        )
+    )
+
+    sink = MagicMock(spec=HttpBatchSink)
+    sink.crawl_run_id = "crawl-1"
+    sink.ingestion_service.get_run.return_value = MagicMock(
+        last_accepted_sequence=received_count,
+        received_count=received_count,
+    )
+    processor = MagicMock()
+    processor.state = WorkQueueDrainState()
+    processor._logger = MagicMock()
+    session = WorkerRunSession(
+        client_run_id="run-1",
+        batch_sink=sink,
+        batch_buffer=BatchBuffer(
+            batch_size=10,
+            client_run_id="run-1",
+            source_name="BAANKNET",
+            scope=scope,
+        ),
+        handoff=MagicMock(),
+        processor=processor,
+        observed_at=datetime(2026, 8, 15, 9, 30, tzinfo=timezone.utc),
+        crawl_run_id="crawl-1",
+        submit_incomplete_records=True,
+        skip_count=lambda: 0,
+        checkpoint_store=LocalFileCheckpointStore(checkpoint_dir),
+        metrics=RunMetrics(),
+        run_complete_max_attempts=1,
+    )
+    registry = WorkerSessionRegistry(
+        open_session=lambda _client_run_id: session,
+        logger=MagicMock(),
+        shutdown=ShutdownSignal(),
+    )
+
+    registry.on_idle(
+        queue_pending=0,
+        queue_in_flight=0,
+        recoverable_client_run_ids=lambda: ["run-1"],
+    )
+
+    sink.complete_run.assert_called_once()
+    accepted_request = sink.complete_run.call_args.args[0]
+    written_summary = sink.write_run_summary.call_args.args[0]
+    persisted = LocalFileCheckpointStore(checkpoint_dir).load("run-1")
+    assert persisted is not None
+    assert accepted_request["discoveredCount"] == discovered_count
+    assert accepted_request["submittedRecordCount"] == received_count
+    assert accepted_request["isComplete"] is expected_complete
+    assert written_summary.discovered_count == accepted_request["discoveredCount"]
+    assert (
+        written_summary.submitted_record_count
+        == accepted_request["submittedRecordCount"]
+    )
+    assert written_summary.last_sequence == accepted_request["lastSequence"]
+    assert written_summary.is_complete is accepted_request["isComplete"]
+    assert persisted.status == "completed"
+    assert persisted.discovered_count == accepted_request["discoveredCount"]
+    assert persisted.submitted_record_count == accepted_request["submittedRecordCount"]
+    assert persisted.locally_rejected_count == accepted_request["locallyRejectedCount"]
+    assert persisted.last_accepted_batch_sequence == accepted_request["lastSequence"]
+    assert persisted.is_complete is accepted_request["isComplete"]
 
 
 def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path):

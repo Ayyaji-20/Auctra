@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 
+from ingestion.v1.batching import BatchRunSummary
 from ingestion.v1.envelope import build_fail_request
 from scrapers.handoff.policy import HandoffAction, classify_handoff_error
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -57,7 +58,7 @@ def report_run_failure(
         )
 
 
-# Submit run-complete to the API; return True when accepted
+# Submit run-complete; return the accepted aligned request, or None on failure.
 def report_run_complete_with_retry(
     sink: HttpBatchSink,
     request: JsonObject,
@@ -67,7 +68,7 @@ def report_run_complete_with_retry(
     logger: logging.Logger,
     max_attempts: int = 3,
     sleep: SleepFn = time.sleep,
-) -> bool:
+) -> JsonObject | None:
     if max_attempts <= 0:
         raise ValueError("max_attempts must be greater than 0")
 
@@ -82,7 +83,7 @@ def report_run_complete_with_retry(
                 attempt,
                 max_attempts,
             )
-            return True
+            return request
         except Exception as exc:
             last_error = exc
             decision = classify_handoff_error(exc)
@@ -96,7 +97,7 @@ def report_run_complete_with_retry(
                     decision.error_code,
                     redact_secrets(decision.message),
                 )
-                return False
+                return None
             if attempt == max_attempts:
                 break
             delay = min(2.0 ** (attempt - 1), 8.0) + random.uniform(0.1, 0.5)
@@ -118,7 +119,29 @@ def report_run_complete_with_retry(
         redact_secrets(str(last_error)),
         exc_info=last_error,
     )
-    return False
+    return None
+
+
+def apply_accepted_complete_request(
+    summary: BatchRunSummary,
+    request: JsonObject,
+) -> None:
+    """Keep local summary totals identical to the accepted completion request."""
+    integer_fields = (
+        ("lastSequence", "last_sequence"),
+        ("discoveredCount", "discovered_count"),
+        ("submittedRecordCount", "submitted_record_count"),
+        ("locallyRejectedCount", "locally_rejected_count"),
+    )
+    for wire_name, attribute in integer_fields:
+        value = request.get(wire_name)
+        if isinstance(value, int) and not isinstance(value, bool):
+            setattr(summary, attribute, value)
+
+    is_complete = request.get("isComplete")
+    if isinstance(is_complete, bool):
+        summary.is_complete = is_complete
+        summary.run_state = "complete" if is_complete else "limited"
 
 
 # Fetches run status from the server using the sink’s ingestion service.

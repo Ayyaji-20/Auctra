@@ -6,14 +6,15 @@ from typing import Callable, Literal, Protocol
 
 from utils.json_types import JsonObject
 
-#Status of the crawl checkpoint.
+# Status of the crawl checkpoint.
 CheckpointStatus = Literal["active", "completed"]
 
 
 class CheckpointError(Exception):
     """Raised when a checkpoint cannot be loaded or resumed safely."""
 
-#The current saved position of one crawl.
+
+# The current saved position of one crawl.
 @dataclass(frozen=True)
 class CrawlCheckpoint:
     client_run_id: str
@@ -26,7 +27,9 @@ class CrawlCheckpoint:
     status: CheckpointStatus
     updated_at: str
     run_started_at: str = field(default_factory=lambda: _utc_now_iso())
-    crawl_run_id: str | None = None  # Server run id, recorded once the API accepts the run start.
+    crawl_run_id: str | None = (
+        None  # Server run id, recorded once the API accepts the run start.
+    )
     enumeration_complete: bool = False
     ended_at: str | None = None
     discovered_count: int | None = None
@@ -35,8 +38,7 @@ class CrawlCheckpoint:
     dead_lettered_count: int = 0
     is_complete: bool | None = None
 
-
-    #Validate the checkpoint for resume.
+    # Validate the checkpoint for resume.
     def validate_for_resume(
         self,
         *,
@@ -67,8 +69,8 @@ class CrawlCheckpoint:
             raise CheckpointError(
                 f"Checkpoint next_page must be positive, got {self.next_page}"
             )
-    
-    #Create a new checkpoint for a new run.
+
+    # Create a new checkpoint for a new run.
     @classmethod
     def new_run(
         cls,
@@ -93,7 +95,7 @@ class CrawlCheckpoint:
             run_started_at=run_started_at or _utc_now_iso(),
         )
 
-    #Update the checkpoint after a page is enumerated.
+    # Update the checkpoint after a page is enumerated.
     def after_page_enumerated(
         self,
         *,
@@ -114,8 +116,8 @@ class CrawlCheckpoint:
             ),
             updated_at=_utc_now_iso(),
         )
-    
-    #Mark the checkpoint as enumeration complete.
+
+    # Mark the checkpoint as enumeration complete.
     def mark_enumeration_complete(
         self,
         *,
@@ -131,14 +133,12 @@ class CrawlCheckpoint:
                 if discovered_count is not None
                 else self.discovered_count
             ),
-            is_complete=(
-                is_complete if is_complete is not None else self.is_complete
-            ),
+            is_complete=(is_complete if is_complete is not None else self.is_complete),
             status="active",
             updated_at=_utc_now_iso(),
         )
-    
-    #Update the checkpoint after a page is accepted.
+
+    # Update the checkpoint after a page is accepted.
     def after_page_accepted(
         self,
         *,
@@ -154,8 +154,8 @@ class CrawlCheckpoint:
             status="active",
             updated_at=_utc_now_iso(),
         )
-    
-    #Update the checkpoint with the server run id.
+
+    # Update the checkpoint with the server run id.
     def with_crawl_run_id(self, crawl_run_id: str) -> CrawlCheckpoint:
         return replace(
             self,
@@ -163,8 +163,8 @@ class CrawlCheckpoint:
             crawl_run_id=crawl_run_id,
             updated_at=_utc_now_iso(),
         )
-    
-    #Update the checkpoint with the last accepted batch sequence.
+
+    # Update the checkpoint with the last accepted batch sequence.
     def with_last_accepted_batch_sequence(
         self,
         last_accepted_batch_sequence: int,
@@ -228,12 +228,12 @@ class CrawlCheckpoint:
                 else self.last_accepted_batch_sequence
             ),
         )
-    
-    #Get the run started at datetime.
+
+    # Get the run started at datetime.
     def run_started_at_datetime(self) -> datetime:
         return datetime.fromisoformat(self.run_started_at)
-    
-    #Converts the CrawlCheckpoint object into a dictionary that can be stored as JSON.
+
+    # Converts the CrawlCheckpoint object into a dictionary that can be stored as JSON.
     def to_wire(self) -> JsonObject:
         return {
             "clientRunId": self.client_run_id,
@@ -255,8 +255,8 @@ class CrawlCheckpoint:
             "deadLetteredCount": self.dead_lettered_count,
             "isComplete": self.is_complete,
         }
-    
-    #Loads a checkpoint from JSON and creates a CrawlCheckpoint object.
+
+    # Loads a checkpoint from JSON and creates a CrawlCheckpoint object.
     @classmethod
     def from_wire(cls, payload: JsonObject) -> CrawlCheckpoint:
         required = (
@@ -353,7 +353,8 @@ class CrawlCheckpoint:
             is_complete=is_complete if isinstance(is_complete, bool) else None,
         )
 
-#Defines what a checkpoint storage system must provide.
+
+# Defines what a checkpoint storage system must provide.
 class CheckpointStore(Protocol):
     def load(self, client_run_id: str) -> CrawlCheckpoint | None: ...
 
@@ -416,7 +417,9 @@ def reconcile_checkpoint_transition(
             f"proposed={proposed.contract_version!r})"
         )
     if previous.crawl_scope != proposed.crawl_scope:
-        raise CheckpointError("Checkpoint crawl scope does not match current configuration")
+        raise CheckpointError(
+            "Checkpoint crawl scope does not match current configuration"
+        )
     if previous.run_started_at != proposed.run_started_at:
         raise CheckpointError(
             "Checkpoint run_started_at is immutable "
@@ -492,12 +495,9 @@ def reconcile_checkpoint_transition(
             else previous.locally_rejected_count
         )
         if proposed.discovered_count is not None:
-            discovered_count = _max_optional_int(
-                previous.discovered_count,
-                proposed.discovered_count,
-            )
+            discovered_count = proposed.discovered_count
         if proposed.is_complete is not None:
-            is_complete = _or_optional_bool(previous.is_complete, proposed.is_complete)
+            is_complete = proposed.is_complete
     else:
         ended_at = previous.ended_at
         submitted_record_count = previous.submitted_record_count

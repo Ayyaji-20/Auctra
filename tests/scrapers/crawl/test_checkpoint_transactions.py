@@ -17,6 +17,7 @@ SCOPE = {
     "pageSize": 10,
     "startPage": 1,
 }
+RUN_STARTED_AT = "2026-09-27T12:00:00+00:00"
 
 
 def _new_run(client_run_id: str = "run-1") -> CrawlCheckpoint:
@@ -26,6 +27,7 @@ def _new_run(client_run_id: str = "run-1") -> CrawlCheckpoint:
         crawl_scope=SCOPE,
         start_page=1,
         contract_version=CONTRACT_VERSION,
+        run_started_at=RUN_STARTED_AT,
     )
 
 
@@ -88,6 +90,60 @@ def test_reconcile_completed_status_survives_delayed_daemon_write():
     assert merged.submitted_record_count == 70
     assert merged.is_complete is True
     assert merged.last_accepted_batch_sequence == 3
+
+
+def test_worker_completion_false_overrides_prior_enumeration_true(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    store.create(_new_run())
+    store.update(
+        "run-1",
+        lambda current: current.mark_enumeration_complete(
+            discovered_count=2,
+            is_complete=True,
+        ),
+    )
+
+    finalized = store.finalize(
+        "run-1",
+        discovered_count=1,
+        submitted_record_count=2,
+        locally_rejected_count=0,
+        is_complete=False,
+        last_accepted_batch_sequence=2,
+    )
+
+    assert finalized is not None
+    assert finalized.status == "completed"
+    assert finalized.is_complete is False
+    assert finalized.submitted_record_count == 2
+
+
+def test_final_false_survives_delayed_daemon_enumeration_write(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    store.create(_new_run())
+    finalized = store.finalize(
+        "run-1",
+        discovered_count=1,
+        submitted_record_count=2,
+        locally_rejected_count=0,
+        is_complete=False,
+        last_accepted_batch_sequence=2,
+    )
+    assert finalized is not None
+
+    delayed = store.update(
+        "run-1",
+        lambda current: current.mark_enumeration_complete(
+            discovered_count=2,
+            is_complete=True,
+        ),
+    )
+
+    assert delayed is not None
+    assert delayed.status == "completed"
+    assert delayed.discovered_count == 1
+    assert delayed.is_complete is False
+    assert delayed.submitted_record_count == 2
 
 
 def test_reconcile_rejects_conflicting_crawl_run_id():

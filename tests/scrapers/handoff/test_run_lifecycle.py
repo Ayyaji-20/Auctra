@@ -32,7 +32,7 @@ def test_report_run_complete_with_retry_succeeds_on_second_attempt():
     sink.complete_run.side_effect = [RuntimeError("503"), None]
     logger = logging.getLogger("test.run_lifecycle")
 
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         {"summary": {}},
         idempotency_key="run-1:complete",
@@ -42,7 +42,7 @@ def test_report_run_complete_with_retry_succeeds_on_second_attempt():
         sleep=lambda _seconds: None,
     )
 
-    assert accepted is True
+    assert accepted_request == {"summary": {}}
     assert sink.complete_run.call_count == 2
 
 
@@ -51,7 +51,7 @@ def test_report_run_complete_with_retry_returns_false_when_exhausted():
     sink.complete_run.side_effect = RuntimeError("503")
     logger = logging.getLogger("test.run_lifecycle")
 
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         {"summary": {}},
         idempotency_key="run-1:complete",
@@ -61,7 +61,7 @@ def test_report_run_complete_with_retry_returns_false_when_exhausted():
         sleep=lambda _seconds: None,
     )
 
-    assert accepted is False
+    assert accepted_request is None
     assert sink.complete_run.call_count == 2
 
 
@@ -75,7 +75,7 @@ def test_report_run_complete_does_not_retry_a_permanent_rejection():
     )
     logger = logging.getLogger("test.run_lifecycle")
 
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         {"lastSequence": 6, "submittedRecordCount": 11},
         idempotency_key="run-1:complete",
@@ -85,7 +85,7 @@ def test_report_run_complete_does_not_retry_a_permanent_rejection():
         sleep=lambda _seconds: None,
     )
 
-    assert accepted is False
+    assert accepted_request is None
     assert sink.complete_run.call_count == 1
 
 
@@ -98,7 +98,7 @@ def test_report_run_complete_uses_server_totals():
     )
     logger = logging.getLogger("test.run_lifecycle")
 
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         {"lastSequence": 6, "submittedRecordCount": 11},
         idempotency_key="run-1:complete",
@@ -108,7 +108,7 @@ def test_report_run_complete_uses_server_totals():
         sleep=lambda _seconds: None,
     )
 
-    assert accepted is True
+    assert accepted_request == sink.complete_run.call_args.args[0]
     sent = sink.complete_run.call_args.args[0]
     assert sent["lastSequence"] == 6
     assert sent["submittedRecordCount"] == 30
@@ -123,7 +123,7 @@ def test_report_run_complete_downgrades_is_complete_on_coverage_gap():
     )
     logger = logging.getLogger("test.run_lifecycle")
 
-    accepted = report_run_complete_with_retry(
+    accepted_request = report_run_complete_with_retry(
         sink,
         {
             "lastSequence": 1,
@@ -139,8 +139,9 @@ def test_report_run_complete_downgrades_is_complete_on_coverage_gap():
         sleep=lambda _seconds: None,
     )
 
-    assert accepted is True
+    assert accepted_request == sink.complete_run.call_args.args[0]
     sent = sink.complete_run.call_args.args[0]
     assert sent["submittedRecordCount"] == 1
     assert sent["discoveredCount"] == 2
     assert sent["isComplete"] is False
+    assert accepted_request == sent
