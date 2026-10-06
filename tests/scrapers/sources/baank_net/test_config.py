@@ -143,3 +143,16 @@ def test_load_baank_net_config_applies_sqs_queue_env_override(
     monkeypatch.setenv("BAANK_NET_SQS_QUEUE_NAME", "auctra-baanknet-staging")
     config = load_baank_net_config(Settings())
     assert config.sqs_queue_name == "auctra-baanknet-staging"
+
+
+def test_load_baank_net_config_applies_sqs_queue_env_file_override(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "AWS_REGION=ap-south-1\n"
+        "BAANK_NET_SQS_QUEUE_NAME=dev-auctra-baanknet-properties\n",
+        encoding="utf-8",
+    )
+
+    config = load_baank_net_config(Settings(_env_file=str(env_file)))
+
+    assert config.sqs_queue_name == "dev-auctra-baanknet-properties"

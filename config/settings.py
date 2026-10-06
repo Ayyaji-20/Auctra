@@ -242,12 +242,15 @@ class Settings(BaseSettings):
         return value
 
     def _lookup(self, key: str) -> str | None:
-        value = getattr(self, key, None)
+        normalized_key = key.lower()
+        value = getattr(self, normalized_key, None)
         if value is None and self.model_extra:
-            value = self.model_extra.get(key)
+            value = self.model_extra.get(normalized_key)
 
         if value is None:
-            value = os.environ.get(key.upper()) or os.environ.get(key)
+            value = os.environ.get(normalized_key.upper()) or os.environ.get(
+                normalized_key
+            )
 
         if value is None or value == "":
             return None
