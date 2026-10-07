@@ -17,6 +17,7 @@ from scrapers.sources.baank_net.mapping import (
     map_area_unit,
     map_indian_state,
     map_ownership_type,
+    map_property_facing,
     map_possession_status,
 )
 from tests.scrapers.sources.baank_net.helpers import (
@@ -107,6 +108,21 @@ def test_map_area_unit(raw: str, expected: str):
 )
 def test_map_ownership_type(raw: str, expected: str):
     assert map_ownership_type(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("North", "N"),
+        ("north facing", "N"),
+        ("North-East", "NE"),
+        ("NE", "NE"),
+        ("South West", "SW"),
+        ("Unknown", None),
+    ],
+)
+def test_map_property_facing(raw: str, expected: str | None):
+    assert map_property_facing(raw) == expected
 
 
 @pytest.mark.parametrize(

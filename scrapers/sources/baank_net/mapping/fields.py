@@ -209,6 +209,39 @@ def map_ownership_type(value: str | None) -> str | None:
     return _lookup_label(value, _OWNERSHIP_TYPE_MAP)
 
 
+_PROPERTY_FACING_MAP = {
+    "N": "N",
+    "NORTH": "N",
+    "NE": "NE",
+    "NORTH EAST": "NE",
+    "NORTH EASTERN": "NE",
+    "E": "E",
+    "EAST": "E",
+    "SE": "SE",
+    "SOUTH EAST": "SE",
+    "SOUTH EASTERN": "SE",
+    "S": "S",
+    "SOUTH": "S",
+    "SW": "SW",
+    "SOUTH WEST": "SW",
+    "SOUTH WESTERN": "SW",
+    "W": "W",
+    "WEST": "W",
+    "NW": "NW",
+    "NORTH WEST": "NW",
+    "NORTH WESTERN": "NW",
+}
+
+
+def map_property_facing(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = " ".join(value.upper().replace("-", " ").split())
+    if normalized.endswith(" FACING"):
+        normalized = normalized[:-7]
+    return _PROPERTY_FACING_MAP.get(normalized)
+
+
 def map_possession_status(value: str | None) -> str | None:
     return _lookup_label(value, _POSSESSION_STATUS_MAP)
 

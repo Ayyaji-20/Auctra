@@ -15,7 +15,7 @@ INGESTION_ASSET_LIMITS = {
 }
 
 PINNED_MANIFEST_CHECKSUM = (
-    "9d8521543c6e2f6a15d6d91e80b2e0a05385d865709e1407fa85cb2314dd4125"
+    "77834cf826089527bd5aee879e650339ca8e160eafe3500a0431cb2ec9fa9d08"
 )
 
 # API v1 wire enums are coarse; LAND_PLOT has no dedicated value → OTHER.
