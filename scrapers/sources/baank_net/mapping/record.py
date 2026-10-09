@@ -95,7 +95,12 @@ def _sources(
     detail: dict[str, JsonValue] | None,
     property_detail: dict[str, JsonValue] | None,
 ) -> SourceMaps:
-    return (property_detail, detail, listing)
+    property_type_details = (
+        property_detail.get("propertyTypeDetails") if property_detail else None
+    )
+    if not isinstance(property_type_details, dict):
+        property_type_details = None
+    return (property_type_details, property_detail, detail, listing)
 
 
 def resolve_required_fields(item: dict[str, JsonValue]) -> RequiredListingFields:
@@ -224,8 +229,8 @@ def _property_from_sources(
         developer_name=pick_str(sources, "developerName"),
         age_of_construction=_age_of_construction(sources),
         water_availability=pick_str(sources, "waterAvailability"),
-        electricity_status=pick_str(sources, "electricityStatus"),
-        highlights=pick_str(sources, "highlights"),
+        electricity_status=pick_str(sources, "electricityStatus", "statusOfElectricity"),
+        highlights=pick_str(sources, "highlights", "otherDetail"),
         symbolic_possession_on=pick_date(sources, "symbolicPossessionOn"),
         physical_possession_on=pick_date(sources, "physicalPossessionOn"),
         images=map_images(listing, property_detail_id),
