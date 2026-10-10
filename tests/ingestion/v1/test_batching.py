@@ -291,3 +291,58 @@ def test_rollback_then_next_batch_gets_sequence_two_only_after_commit():
     next_batch = buffer.flush()
     assert next_batch[0][1].sequence == 2
     _commit(buffer, next_batch)
+
+def test_oversized_individual_record_rejected():
+    buffer = _buffer(10)
+    huge_wire = _wire_record()
+    huge_wire['property']['description'] = 'x' * V1_LIMITS['maxBodyBytes']
+    with pytest.raises(ValueError, match='Single record exceeds maxBodyBytes'):
+        buffer.add(huge_wire)
+    assert buffer.pending_count == 0
+
+def test_oversized_combined_batch_flushes_early():
+    buffer = _buffer(10)
+    big_wire1 = _wire_record_variant(1)
+    big_wire1['property']['description'] = 'x' * (V1_LIMITS['maxBodyBytes'] // 2)
+    assert buffer.add(big_wire1) == []
+    
+    big_wire2 = _wire_record_variant(2)
+    big_wire2['property']['description'] = 'x' * (V1_LIMITS['maxBodyBytes'] // 2)
+    flushed = buffer.add(big_wire2)
+    
+    assert len(flushed) == 1
+    batch, meta = flushed[0]
+    assert meta.record_count == 1
+    assert meta.sequence == 1
+    assert buffer.pending_count == 1
+    assert buffer.pending_record_keys() == {big_wire2['recordKey']}
+
+def test_exact_limit_boundary_accepted():
+    buffer = _buffer(10)
+    wire = _wire_record_variant(1)
+    
+    # We find the exact padding needed
+    test_batch_id = f"{CLIENT_RUN_ID}:0001"
+    base_batch = {"batchId": test_batch_id, "sequence": 1, "records": [wire]}
+    current_size = estimate_body_bytes(base_batch)
+    
+    padding_needed = V1_LIMITS['maxBodyBytes'] - current_size
+    wire['property']['description'] = 'x' * padding_needed
+    
+    assert buffer.add(wire) == []
+    assert buffer.pending_count == 1
+
+def test_unchanged_state_after_preparation_failure(monkeypatch):
+    buffer = _buffer(10)
+    buffer.add(_wire_record_variant(1))
+    
+    # Force maxBodyBytes to be 1 artificially for the flush
+    monkeypatch.setitem(V1_LIMITS, 'maxBodyBytes', 1)
+    
+    with pytest.raises(ValueError, match='body size .* exceeds contract maxBodyBytes'):
+        buffer.flush()
+        
+    assert buffer.pending_count == 1
+    assert buffer.last_sequence == 0
+    assert buffer._next_assign_sequence == 1
+

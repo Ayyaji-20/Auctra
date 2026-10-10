@@ -38,23 +38,21 @@ def detail_headers(property_detail_id: str) -> dict[str, str]:
 
 
 def launch_filters_active(config: BaankNetConfig) -> bool:
-    return config.city_id is not None and config.bank_id is not None
+    return config.city_id is not None or config.bank_id is not None
 
 
 def launch_scope_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
-    if not launch_filters_active(config):
-        return {}
-    return {"cityId": config.city_id, "bankId": config.bank_id}
+    filters: dict[str, JsonValue] = {}
+    if config.city_id is not None:
+        filters["cityId"] = config.city_id
+    if config.bank_id is not None:
+        filters["bankId"] = config.bank_id
+    return filters
 
 
 def persistent_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
     """City/bank filters that identify a crawl."""
-    if not launch_filters_active(config):
-        return {}
-    filters: dict[str, JsonValue] = {
-        "cityId": config.city_id,
-        "bankId": config.bank_id,
-    }
+    filters = launch_scope_filters(config)
     if config.city_name is not None:
         filters["cityName"] = config.city_name
     if config.bank_name is not None:
@@ -63,13 +61,7 @@ def persistent_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
 
 
 def discovery_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
-    filters = launch_scope_filters(config)
-    persistent = persistent_filters(config)
-    if "cityName" in persistent:
-        filters["cityName"] = persistent["cityName"]
-    if "bankName" in persistent:
-        filters["bankName"] = persistent["bankName"]
-    return filters
+    return persistent_filters(config)
 
 
 def listing_payload(config: BaankNetConfig, page: int | None = None) -> JsonValue:
@@ -98,11 +90,14 @@ def crawl_scope(config: BaankNetConfig) -> dict[str, JsonValue]:
 
 def run_start_scope(config: BaankNetConfig) -> dict[str, JsonValue]:
     scope: dict[str, JsonValue] = {}
-    if launch_filters_active(config):
-        if config.city_name is not None:
-            scope["city"] = config.city_name
-        if config.bank_name is not None:
-            scope["bank"] = config.bank_name
+    if config.city_id is not None:
+        scope["cityId"] = config.city_id
+    if config.city_name is not None:
+        scope["city"] = config.city_name
+    if config.bank_id is not None:
+        scope["bankId"] = config.bank_id
+    if config.bank_name is not None:
+        scope["bank"] = config.bank_name
     if config.max_pages is not None:
         scope["pageLimit"] = config.max_pages
     if config.end_page is not None:

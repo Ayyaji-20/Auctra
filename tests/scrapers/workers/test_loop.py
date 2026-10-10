@@ -140,3 +140,34 @@ def test_loop_runs_stop_hook_on_shutdown():
     )
     loop.run_forever()
     stop.assert_called_once()
+
+
+def test_loop_calls_on_receipt_hook_before_processing():
+    received = [
+        ReceivedWorkItem(
+            item=None,
+            receipt_handle="h1",
+            receive_count=1,
+            raw_body="{}",
+        )
+    ]
+    shutdown = ShutdownSignal()
+    order = []
+
+    def handle_batch(_items: list[ReceivedWorkItem]) -> None:
+        order.append("handle")
+        shutdown.request()
+        
+    def on_receipt(item: ReceivedWorkItem) -> None:
+        order.append(f"receipt:{item.receipt_handle}")
+
+    loop = PropertyWorkerLoop(
+        queue=_queue_with(received),
+        handle_batch=handle_batch,
+        shutdown=shutdown,
+        logger=logging.getLogger("test.worker.loop"),
+        max_messages=1,
+        on_receipt_hook=on_receipt,
+    )
+    loop.run_forever()
+    assert order == ["receipt:h1", "handle"]

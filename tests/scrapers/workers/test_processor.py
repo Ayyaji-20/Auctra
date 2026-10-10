@@ -213,3 +213,94 @@ def test_circuit_breaker_reports_run_failure():
 
     assert reports == ["TRANSIENT_CIRCUIT_BREAKER"]
     assert processor.state.circuit_breaker_tripped is True
+
+
+def test_process_one_identity_resolution_failure_cleans_up():
+    from unittest.mock import patch
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many(
+        [
+            PropertyWorkItem(
+                client_run_id="run-mine",
+                property_detail_id="1001",
+                discovered_on_page=1,
+                listing={"propertyDetailId": "1001"},
+            )
+        ]
+    )
+    processor = _processor(queue)
+    processor._process_listing = MagicMock(return_value=MagicMock())
+    heartbeat = VisibilityHeartbeat(
+        queue,
+        interval_seconds=30,
+        visibility_seconds=120,
+    )
+    received = queue.receive(max_messages=1)[0]
+    heartbeat.register(received.receipt_handle)
+    
+    with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
+        mock_identity.side_effect = RuntimeError("identity failed")
+        processor.process_one(
+            received,
+            heartbeat=heartbeat,
+            batch_buffer=BatchBuffer(
+                10,
+                client_run_id="run-mine",
+                source_name="BAANKNET",
+                scope={},
+            ),
+            batch_sink=MagicMock(),
+            handoff=MagicMock(),
+            observed_at=datetime.now(timezone.utc),
+            crawl_run_id=None,
+            submit_incomplete_records=True,
+        )
+    assert "1001" not in processor._state.in_flight_ids
+    assert received.receipt_handle not in heartbeat._handles
+
+
+def test_process_one_serialization_failure_cleans_up():
+    from unittest.mock import patch
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many(
+        [
+            PropertyWorkItem(
+                client_run_id="run-mine",
+                property_detail_id="1001",
+                discovered_on_page=1,
+                listing={"propertyDetailId": "1001"},
+            )
+        ]
+    )
+    processor = _processor(queue)
+    processor._process_listing = MagicMock(return_value=MagicMock())
+    
+    heartbeat = VisibilityHeartbeat(
+        queue,
+        interval_seconds=30,
+        visibility_seconds=120,
+    )
+    received = queue.receive(max_messages=1)[0]
+    heartbeat.register(received.receipt_handle)
+    
+    with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
+        mock_identity.return_value = MagicMock(record_key="key-1")
+        with patch("scrapers.workers.message_handler.serialize_record") as mock_serialize:
+            mock_serialize.side_effect = RuntimeError("serialize failed")
+            processor.process_one(
+                received,
+                heartbeat=heartbeat,
+                batch_buffer=BatchBuffer(
+                    10,
+                    client_run_id="run-mine",
+                    source_name="BAANKNET",
+                    scope={},
+                ),
+                batch_sink=MagicMock(),
+                handoff=MagicMock(),
+                observed_at=datetime.now(timezone.utc),
+                crawl_run_id=None,
+                submit_incomplete_records=True,
+            )
+    assert "1001" not in processor._state.in_flight_ids
+    assert received.receipt_handle not in heartbeat._handles

@@ -68,3 +68,35 @@ def test_parse_poison_body_rejects_missing_fields():
     item, error = parse_poison_body('{"schemaVersion":1}')
     assert item is None
     assert error is not None
+
+def test_classify_no_status_as_retryable_transport():
+    decision = classify_work_failure(HttpError("connection reset", status_code=None))
+    assert decision.action is WorkFailureAction.RETRY
+    assert decision.error_code == "HTTP_TRANSPORT_ERROR"
+
+def test_classify_auth_errors_as_abort():
+    decision_401 = classify_work_failure(HttpError("unauthorized", status_code=401))
+    assert decision_401.action is WorkFailureAction.ABORT_RUN
+    assert decision_401.error_code == "HTTP_401"
+    
+    decision_403 = classify_work_failure(HttpError("forbidden", status_code=403))
+    assert decision_403.action is WorkFailureAction.ABORT_RUN
+    assert decision_403.error_code == "HTTP_403"
+
+def test_classify_wrapped_http_error():
+    base_error = HttpError("timeout", status_code=None)
+    scrape_error = ScrapeError("failed")
+    scrape_error.__cause__ = base_error
+    
+    decision = classify_work_failure(scrape_error)
+    assert decision.action is WorkFailureAction.RETRY
+    assert decision.error_code == "HTTP_TRANSPORT_ERROR"
+    
+    base_error_404 = HttpError("not found", status_code=404)
+    scrape_error_404 = ScrapeError("missing")
+    scrape_error_404.__cause__ = base_error_404
+    
+    decision_404 = classify_work_failure(scrape_error_404)
+    assert decision_404.action is WorkFailureAction.DEAD_LETTER
+    assert decision_404.error_code == "HTTP_404"
+

@@ -21,6 +21,7 @@ class PropertyWorkerLoop:
         max_messages: int,
         idle_hook: Callable[[], None] | None = None,
         stop_hook: Callable[[], None] | None = None,
+        on_receipt_hook: Callable[[ReceivedWorkItem], None] | None = None,
     ) -> None:
         self._queue = queue
         self._handle_batch = handle_batch
@@ -29,12 +30,13 @@ class PropertyWorkerLoop:
         self._max_messages = max_messages
         self._idle_hook = idle_hook
         self._stop_hook = stop_hook
+        self._on_receipt_hook = on_receipt_hook
 
     def run_forever(self) -> None:
         self._logger.info("Property worker loop started")
         try:
             while not self._shutdown.requested:
-                received = self._queue.receive(max_messages=self._max_messages)
+                received = self._queue.receive(max_messages=1)
                 if not received:
                     if self._idle_hook is not None:
                         try:
@@ -44,6 +46,9 @@ class PropertyWorkerLoop:
                                 "Idle hook failed; worker keeps polling"
                             )
                     continue
+                if self._on_receipt_hook is not None:
+                    for r in received:
+                        self._on_receipt_hook(r)
                 self._logger.info(
                     "Received %s SQS message(s) queuePending=%s inFlight=%s",
                     len(received),

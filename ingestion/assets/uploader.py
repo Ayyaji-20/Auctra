@@ -12,7 +12,7 @@ from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetLookupResult, AssetUploadUrlResult, IngestionService
 from services.auctra_api.models import AssetLookupFileResult
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME, DEFAULT_PHOTO_MIME, SOURCE_SNAPSHOT_MIME
-from utils.binary_http import HeadEtagResult, download_bytes, head_etag, put_bytes
+from utils.binary_http import HeadEtagResult, OversizedAssetError, download_bytes, head_etag, put_bytes
 from utils.checksum import sha256_hex
 from utils.logger import redact_url
 
@@ -167,8 +167,9 @@ class RecordAssetUploader:
 
         prepared = self._prepare_documents(auction.documents, record_key=record_key)
         reused = self._lookup_reused_assets(prepared, record_key=record_key)
-        uploaded_documents = [
-            self._finish_prepared_document(
+        uploaded_documents = []
+        for item in prepared:
+            doc = self._finish_prepared_document(
                 item,
                 record_key=record_key,
                 lookup_hit=_lookup_hit(
@@ -178,8 +179,8 @@ class RecordAssetUploader:
                     etag=item.etag,
                 ),
             )
-            for item in prepared
-        ]
+            if doc is not None:
+                uploaded_documents.append(doc)
         auction.documents = uploaded_documents
 
         if snapshot_body is not None:
@@ -320,12 +321,23 @@ class RecordAssetUploader:
         *,
         record_key: str,
         lookup_hit: AssetLookupFileResult | None,
-    ) -> DocumentRef:
-        storage = (
-            self._storage_from_lookup(item, lookup_hit, record_key=record_key)
-            if lookup_hit is not None
-            else self._download_and_mint(item, record_key=record_key)
-        )
+    ) -> DocumentRef | None:
+        try:
+            storage = (
+                self._storage_from_lookup(item, lookup_hit, record_key=record_key)
+                if lookup_hit is not None
+                else self._download_and_mint(item, record_key=record_key)
+            )
+        except OversizedAssetError as exc:
+            self._logger.warning(
+                "Skipping oversized asset recordKey=%s file=%s url=%s error=%s",
+                record_key,
+                item.filename,
+                redact_url(item.document.source_url),
+                exc,
+            )
+            return None
+
         return DocumentRef(
             document_type=item.document.document_type,
             source_url=item.document.source_url,
@@ -383,7 +395,12 @@ class RecordAssetUploader:
             item.filename,
             item.etag,
         )
-        body = self._download_asset_bytes(item.document.source_url, label=item.filename)
+        limit = _BYTE_LIMIT_BY_KIND[item.asset_kind]
+        body = self._download_asset_bytes(
+            item.document.source_url,
+            label=item.filename,
+            max_bytes=limit,
+        )
         return self._upload_bytes(
             body,
             asset_kind=item.asset_kind,
@@ -570,7 +587,7 @@ class RecordAssetUploader:
             original_filename=original_filename,
         )
 
-    def _download_asset_bytes(self, url: str, *, label: str) -> bytes:
+    def _download_asset_bytes(self, url: str, *, label: str, max_bytes: int | None = None) -> bytes:
         safe_url = redact_url(url)
         self._logger.info("Asset download start file=%s url=%s", label, safe_url)
         try:
@@ -578,7 +595,10 @@ class RecordAssetUploader:
                 url,
                 headers=self._source_headers,
                 timeout=self._download_timeout,
+                max_bytes=max_bytes,
             )
+        except OversizedAssetError:
+            raise
         except Exception as exc:
             self._logger.error(
                 "Asset download failed file=%s url=%s error=%s",

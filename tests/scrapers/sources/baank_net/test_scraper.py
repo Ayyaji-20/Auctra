@@ -222,14 +222,14 @@ def test_build_payload_omits_launch_filters_when_unconfigured():
     assert payload["search"] == {}
 
 
-def test_build_payload_omits_launch_filters_when_only_city_is_set():
+def test_build_payload_includes_launch_filters_when_only_city_is_set():
     scraper = make_scraper(
         source_config=make_source_config(city_id=3974, city_name="Bengaluru"),
     )
 
     payload = scraper.build_payload()
 
-    assert payload["search"] == {}
+    assert payload["search"] == {"cityId": 3974}
 
 
 @patch("utils.http_client.urlopen")

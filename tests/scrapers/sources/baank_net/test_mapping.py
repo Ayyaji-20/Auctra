@@ -178,7 +178,7 @@ def test_builtup_area_fallback_and_image_ids(
 
     assert len(auctions) == 1
     auction = auctions[0]
-    assert auction.property.area_value == 1245.0
+    assert auction.property.area_value is None
     assert auction.property.area_unit == "SQFT"
     assert auction.property.built_up_area is not None
     assert auction.property.built_up_area.value == 1245.0
@@ -274,7 +274,7 @@ def test_detail_failure_keeps_listing_record(mock_urlopen, tmp_path):
 
 
 @patch("utils.http_client.urlopen")
-def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
+def test_detail_malformed_raises_scrape_error(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, http_retries=0, _env_file=None)
     mock_urlopen.side_effect = [
         mock_urlopen_response(
@@ -287,11 +287,9 @@ def test_detail_malformed_keeps_listing_record(mock_urlopen, tmp_path):
 
     scraper = BaankNetScraper(settings, source_config=make_source_config())
     page = scraper._parse_discovery_page(load_fixture("listing_missing_branch.json"), 1)
-    auctions = scraper._map_listing_refs(page.listing_refs)
-
-    assert len(auctions) == 1
-    assert auctions[0].bank_branch is None
-    assert len(auctions[0].documents) == 3
+    
+    with pytest.raises(ScrapeError, match="BaankNet response missing data object"):
+        scraper._map_listing_refs(page.listing_refs)
 
 
 def test_listing_used_when_detail_apis_return_nothing(tmp_path):
@@ -347,11 +345,10 @@ def test_property_detail_wins_over_listing_and_detail(tmp_path):
     assert auction.bank_branch == "PD BRANCH"
     assert auction.external_property_id == "PD-UNIQUE"
     assert auction.property.address.line1 == "PD address line"
-    assert auction.property.area_value == 1089.0
+    assert auction.property.area_value == 5.0
     assert auction.property.built_up_area is not None
     assert auction.property.built_up_area.value == 1089.0
-    assert auction.property.carpet_area is not None
-    assert auction.property.carpet_area.value == 5.0
+    assert auction.property.carpet_area is None
     mock_property.assert_called_once_with("293156")
     mock_detail.assert_called_once_with("293156")
 

@@ -24,10 +24,16 @@ class MessageLease:
         self._on_resolve = on_resolve
         self._resolution: LeaseResolution | None = None
 
+    @property
+    def is_resolved(self) -> bool:
+        return self._resolution is not None
+
     def resolve(self, resolution: LeaseResolution) -> None:
         if self._resolution is not None:
-            raise WorkQueueError(
-                f"lease for {self.receipt_handle!r} already resolved as {self._resolution}"
-            )
+            if self._resolution != resolution:
+                raise WorkQueueError(
+                    f"lease for {self.receipt_handle!r} already resolved as {self._resolution}"
+                )
+            return
         self._resolution = resolution
         self._on_resolve(self.receipt_handle, resolution)

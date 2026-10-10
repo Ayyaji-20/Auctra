@@ -9,13 +9,10 @@ from utils.json_types import JsonValue
 
 
 # Parse BaankNet detail envelopes and map property documents/photos.
-def detail_record(body: JsonValue) -> dict[str, JsonValue] | None:
+def detail_record(body: JsonValue) -> dict[str, JsonValue]:
     if not isinstance(body, dict):
-        return None
-    try:
-        return require_detail_data(body)
-    except ScrapeError:
-        return None
+        raise ScrapeError("Response body is not a JSON object")
+    return require_detail_data(body)
 
 
 def merge_property_assets(

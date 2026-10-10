@@ -465,13 +465,7 @@ def classify_areas(
     carpet: float | None,
     unit: AreaUnit | None,
 ) -> tuple[float | None, float | None, float | None, AreaUnit | None]:
-    """Prefer built-up as publishable area when listing `area` is the smaller carpet."""
-    if plot is not None and built is not None and plot < built:
-        if carpet is None:
-            carpet = plot
-        plot = built
-    elif plot is None and built is not None:
-        plot = built
+    """Preserve the source meaning of each field without numeric size inference."""
     return plot, built, carpet, unit
 
 

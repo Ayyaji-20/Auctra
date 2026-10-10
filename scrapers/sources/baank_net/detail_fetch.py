@@ -9,8 +9,9 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import request_builder
 from scrapers.sources.baank_net.constants import DETAIL_PATH, PROPERTY_DETAIL_PATH
 from scrapers.sources.baank_net.detail_enrichment import detail_record
-from utils.http_client import HttpResponse
+from utils.http_client import HttpError, HttpResponse
 from utils.json_types import JsonValue
+from utils.http_client import HttpError
 
 FetchFn = Callable[..., HttpResponse]
 
@@ -53,7 +54,7 @@ def _fetch_json_record(
     *,
     property_detail_id: str,
     label: str,
-    parse: Callable[[JsonValue], dict[str, JsonValue] | None],
+    parse: Callable[[JsonValue], dict[str, JsonValue]],
     logger: logging.Logger,
 ) -> dict[str, JsonValue] | None:
     try:
@@ -64,19 +65,14 @@ def _fetch_json_record(
             headers=request_builder.detail_headers(property_detail_id),
         )
     except ScrapeError as exc:
-        logger.warning(
-            "Optional BaankNet %s fetch failed for %s: %s",
-            label,
-            property_detail_id,
-            exc,
-        )
-        return None
+        cause = getattr(exc, "__cause__", None)
+        if isinstance(cause, HttpError) and cause.status_code == 404:
+            logger.warning(
+                "Optional BaankNet %s not found (HTTP 404) for %s",
+                label,
+                property_detail_id,
+            )
+            return None
+        raise
 
-    record = parse(response.body)
-    if record is None:
-        logger.warning(
-            "Optional BaankNet %s for %s missing data object",
-            label,
-            property_detail_id,
-        )
-    return record
+    return parse(response.body)

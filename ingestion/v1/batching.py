@@ -118,12 +118,32 @@ class BatchBuffer:
         if record_key in pending_keys:
             raise ValueError(f"Duplicate recordKey in batch buffer: {record_key}")
 
+        test_batch_id = _batch_id(self._client_run_id, self._next_assign_sequence)
+        single_batch = build_batch_request(
+            batch_id=test_batch_id, sequence=self._next_assign_sequence, records=[wire_record]
+        )
+        if estimate_body_bytes(single_batch) > V1_LIMITS["maxBodyBytes"]:
+            raise ValueError(f"Single record exceeds maxBodyBytes limit of {V1_LIMITS['maxBodyBytes']}")
+
+        flushed = []
+        if self._records:
+            candidate_batch = build_batch_request(
+                batch_id=test_batch_id,
+                sequence=self._next_assign_sequence,
+                records=self._records + [wire_record],
+            )
+            if estimate_body_bytes(candidate_batch) > V1_LIMITS["maxBodyBytes"]:
+                flushed.append(self._prepare_batch())
+
         if not self._records:
             self._opened_at = self._monotonic()
+            
         self._records.append(wire_record)
+        
         if len(self._records) >= self._batch_size:
-            return [self._prepare_batch()]
-        return []
+            flushed.append(self._prepare_batch())
+            
+        return flushed
 
     def flush(self) -> list[tuple[JsonObject, BatchMeta]]:
         if not self._records:
@@ -228,7 +248,6 @@ class BatchBuffer:
 
     def _prepare_batch(self) -> tuple[JsonObject, BatchMeta]:
         sequence = self._next_assign_sequence
-        self._next_assign_sequence += 1
         batch_id = _batch_id(self._client_run_id, sequence)
         records = list(self._records)
         batch = build_batch_request(
@@ -251,6 +270,7 @@ class BatchBuffer:
             idempotency_key=batch_id,
             batch_id=batch_id,
         )
+        self._next_assign_sequence += 1
         self._records = []
         self._opened_at = None
         return batch, meta

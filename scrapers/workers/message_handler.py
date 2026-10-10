@@ -202,60 +202,63 @@ def handle_message(
         received.receive_count,
     )
     processor._state.in_flight_ids.add(property_id)
+    ownership_transferred = False
+
     try:
         auction = processor._process_listing(
             raw_source,
             property_id,
             item.discovered_on_page,
         )
-    except Exception as exc:
-        resolve_failure(processor, received, lease, exc)
-        return
+        if auction is None:
+            ownership_transferred = True
+            resolve_permanent(
+                processor,
+                received,
+                lease,
+                reason="UNMAPPABLE_RECORD",
+                error_code="PERMANENT",
+                message=f"propertyDetailId={property_id} could not be mapped",
+                mapping_failure=True,
+            )
+            return
 
-    if auction is None:
-        resolve_permanent(
-            processor,
-            received,
-            lease,
-            reason="UNMAPPABLE_RECORD",
-            error_code="PERMANENT",
-            message=f"propertyDetailId={property_id} could not be mapped",
-            mapping_failure=True,
+        record_key = resolve_listing_identity(auction).record_key
+        pending_keys = batch_buffer.pending_record_keys()
+        if record_key in pending_keys:
+            record_queue_duplicate_skipped(processor._metrics)
+            processor._logger.info(
+                "Skipping duplicate recordKey=%s propertyDetailId=%s clientRunId=%s",
+                record_key,
+                property_id,
+                processor._client_run_id,
+            )
+            ownership_transferred = True
+            lease.resolve(LeaseResolution.COMPLETE)
+            in_flight_remove(processor, property_id)
+            return
+
+        wire = serialize_record(
+            auction,
+            observed_at=observed_at,
+            image_ids=auction.image_document_ids(),
+            lenient=submit_incomplete_records,
         )
-        return
-
-    record_key = resolve_listing_identity(auction).record_key
-    pending_keys = batch_buffer.pending_record_keys()
-    if record_key in pending_keys:
-        record_queue_duplicate_skipped(processor._metrics)
-        processor._logger.info(
-            "Skipping duplicate recordKey=%s propertyDetailId=%s clientRunId=%s",
-            record_key,
-            property_id,
-            processor._client_run_id,
-        )
-        lease.resolve(LeaseResolution.COMPLETE)
-        in_flight_remove(processor, property_id)
-        return
-
-    wire = serialize_record(
-        auction,
-        observed_at=observed_at,
-        image_ids=auction.image_document_ids(),
-        lenient=submit_incomplete_records,
-    )
-    try:
         pending_batches = batch_buffer.add(wire)
-    except ValueError as exc:
-        resolve_failure(processor, received, lease, exc)
-        return
 
-    from scrapers.workers.processor import PendingLease
+        from scrapers.workers.processor import PendingLease
 
-    processor._state.pending_leases[record_key] = PendingLease(
-        lease=lease,
-        property_detail_id=property_id,
-    )
+        processor._state.pending_leases[record_key] = PendingLease(
+            lease=lease,
+            property_detail_id=property_id,
+        )
+        ownership_transferred = True
+
+    except Exception as exc:
+        if not ownership_transferred:
+            resolve_failure(processor, received, lease, exc)
+            return
+        raise
     processor._state.consecutive_transient_failures = 0
     processor._state.consecutive_mapping_failures = 0
 

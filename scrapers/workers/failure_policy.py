@@ -65,27 +65,32 @@ def classify_work_failure(exc: Exception) -> WorkFailureDecision:
         )
 
     if isinstance(exc, ScrapeError):
-        message = str(exc)
-        if _is_asset_limit_error(message):
-            return WorkFailureDecision(
-                action=WorkFailureAction.DEAD_LETTER,
-                error_code="ASSET_LIMIT",
-                message=message,
-            )
-        if _is_listing_payload_missing(message):
-            return WorkFailureDecision(
-                action=WorkFailureAction.DEAD_LETTER,
-                error_code="LISTING_PAYLOAD_MISSING",
-                message=message,
-                is_mapping_failure=False,
-            )
-        if _is_unmappable(message):
-            return WorkFailureDecision(
-                action=WorkFailureAction.DEAD_LETTER,
-                error_code="UNMAPPABLE_RECORD",
-                message=message,
-                is_mapping_failure=True,
-            )
+        
+        cause = getattr(exc, "__cause__", None)
+        if isinstance(cause, HttpError):
+            exc = cause
+        else:
+            message = str(exc)
+            if _is_asset_limit_error(message):
+                return WorkFailureDecision(
+                    action=WorkFailureAction.DEAD_LETTER,
+                    error_code="ASSET_LIMIT",
+                    message=message,
+                )
+            if _is_listing_payload_missing(message):
+                return WorkFailureDecision(
+                    action=WorkFailureAction.DEAD_LETTER,
+                    error_code="LISTING_PAYLOAD_MISSING",
+                    message=message,
+                    is_mapping_failure=False,
+                )
+            if _is_unmappable(message):
+                return WorkFailureDecision(
+                    action=WorkFailureAction.DEAD_LETTER,
+                    error_code="UNMAPPABLE_RECORD",
+                    message=message,
+                    is_mapping_failure=True,
+                )
 
     handoff = classify_handoff_error(exc)
     if handoff.error_code in _RUN_LEVEL_CODES:
@@ -110,6 +115,18 @@ def classify_work_failure(exc: Exception) -> WorkFailureDecision:
         )
 
     if isinstance(exc, HttpError):
+        if exc.status_code is None:
+            return WorkFailureDecision(
+                action=WorkFailureAction.RETRY,
+                error_code="HTTP_TRANSPORT_ERROR",
+                message=str(exc),
+            )
+        if exc.status_code in {401, 403}:
+            return WorkFailureDecision(
+                action=WorkFailureAction.ABORT_RUN,
+                error_code=f"HTTP_{exc.status_code}",
+                message=str(exc),
+            )
         if exc.status_code == 404:
             return WorkFailureDecision(
                 action=WorkFailureAction.DEAD_LETTER,
@@ -124,7 +141,7 @@ def classify_work_failure(exc: Exception) -> WorkFailureDecision:
             )
         return WorkFailureDecision(
             action=WorkFailureAction.DEAD_LETTER,
-            error_code=f"HTTP_{exc.status_code or 'UNKNOWN'}",
+            error_code=f"HTTP_{exc.status_code}",
             message=str(exc),
         )
 

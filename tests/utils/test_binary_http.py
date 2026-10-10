@@ -104,3 +104,32 @@ def test_head_etag_skips_forbidden_file():
     assert result.skipped is True
     assert result.status_code == 403
     assert result.etag is None
+
+
+def test_download_bytes_rejects_oversized_content_length():
+    from utils.binary_http import OversizedAssetError
+    with patch("utils.binary_http.urlopen") as urlopen:
+        response = MagicMock()
+        response.status = 200
+        response.headers = {"Content-Length": "15"}
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        urlopen.return_value = response
+
+        with pytest.raises(OversizedAssetError, match="Content-Length 15 exceeds limit 10"):
+            download_bytes("https://example.test/file.jpg", max_bytes=10)
+
+
+def test_download_bytes_rejects_oversized_body_without_content_length():
+    from utils.binary_http import OversizedAssetError
+    with patch("utils.binary_http.urlopen") as urlopen:
+        response = MagicMock()
+        response.status = 200
+        response.headers = {}
+        response.read.side_effect = [b"0123456789", b"1", b""]
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        urlopen.return_value = response
+
+        with pytest.raises(OversizedAssetError, match="Downloaded bytes exceeded limit 10"):
+            download_bytes("https://example.test/file.jpg", max_bytes=10)

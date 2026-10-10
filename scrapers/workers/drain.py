@@ -45,7 +45,7 @@ def drain_until_idle(
             ):
                 break
             received = processor._queue.receive(
-                max_messages=processor._settings.sqs_max_messages_per_receive,
+                max_messages=1,
             )
             if not received:
                 empty_streak += 1
@@ -59,12 +59,15 @@ def drain_until_idle(
                 )
                 continue
             empty_streak = 0
+            for item in received:
+                heartbeat.register(item.receipt_handle)
             for index, item in enumerate(received):
                 if processor._shutdown.requested:
                     release_remaining_in_receive_batch(
                         processor,
                         received,
                         start_index=index - 1,
+                        heartbeat=heartbeat,
                     )
                     break
                 try:
@@ -86,6 +89,7 @@ def drain_until_idle(
                         processor,
                         received,
                         start_index=index,
+                        heartbeat=heartbeat,
                     )
                     raise
     finally:
@@ -120,6 +124,9 @@ def release_remaining_in_receive_batch(
     received: list[ReceivedWorkItem],
     *,
     start_index: int,
+    heartbeat: VisibilityHeartbeat | None = None,
 ) -> None:
     for message in received[start_index + 1 :]:
+        if heartbeat:
+            heartbeat.deregister(message.receipt_handle)
         processor._queue.release(message.receipt_handle, delay_seconds=0)

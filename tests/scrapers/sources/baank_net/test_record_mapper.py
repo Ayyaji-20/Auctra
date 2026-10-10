@@ -108,17 +108,17 @@ def test_auction_availability_warnings(item, expected_count):
     assert len(auction_availability_warnings(item, "295100")) == expected_count
 
 
-def test_classify_areas_prefers_built_up_when_listing_area_is_carpet():
+def test_classify_areas_preserves_source_fields():
     plot, built, carpet, unit = classify_areas(5.0, 1089.0, None, "SQFT")
-    assert plot == 1089.0
+    assert plot == 5.0
     assert built == 1089.0
-    assert carpet == 5.0
+    assert carpet is None
     assert unit == "SQFT"
 
 
 def test_classify_areas_treats_zero_as_missing():
     plot, built, carpet, unit = classify_areas(None, 1245.0, None, "SQFT")
-    assert plot == 1245.0
+    assert plot is None
     assert built == 1245.0
     assert carpet is None
     assert unit == "SQFT"
@@ -207,11 +207,11 @@ def test_map_baanknet_item_property_detail_wins_over_listing():
     assert auction.bank_branch == "PD BRANCH"
     assert auction.property.address.line1 == "PD line1"
     assert auction.property.address.locality == "Indiranagar"
-    assert auction.property.area_value == 1089.0
+    assert auction.property.area_value == 5.0
+    assert auction.property.built_up_area.value == 1089.0
     assert auction.property.built_up_area is not None
     assert auction.property.built_up_area.value == 1089.0
-    assert auction.property.carpet_area is not None
-    assert auction.property.carpet_area.value == 5.0
+    assert auction.property.carpet_area is None
     assert auction.property.latitude == "12.805252"
     assert auction.property.longitude == "77.677005"
     assert auction.property.rooms == 2

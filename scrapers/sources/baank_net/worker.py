@@ -118,6 +118,9 @@ def _run_worker_loop(
             queue_in_flight=queue.not_visible_count(),
         )
 
+    def on_receipt(received_item: ReceivedWorkItem) -> None:
+        heartbeat.register(received_item.receipt_handle)
+
     loop = PropertyWorkerLoop(
         queue=queue,
         handle_batch=handle_batch,
@@ -126,6 +129,7 @@ def _run_worker_loop(
         max_messages=settings.sqs_max_messages_per_receive,
         idle_hook=on_idle,
         stop_hook=on_stop,
+        on_receipt_hook=on_receipt,
     )
     try:
         loop.run_forever()
@@ -220,7 +224,7 @@ def _dispatch_batch(
     poison_metrics: RunMetrics,
     settings: Settings,
 ) -> None:
-    for item in received:
+    for index, item in enumerate(received):
         if item.item is None:
             dead_letter_poison_message(
                 queue,
@@ -254,4 +258,11 @@ def _dispatch_batch(
                 error_message=str(exc),
             )
             continue
-        session.process_received(item, heartbeat=heartbeat)
+        
+        try:
+            session.process_received(item, heartbeat=heartbeat)
+        except BaseException:
+            for remaining in received[index + 1 :]:
+                heartbeat.deregister(remaining.receipt_handle)
+                queue.release(remaining.receipt_handle, delay_seconds=0)
+            raise
