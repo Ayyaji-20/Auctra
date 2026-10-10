@@ -107,6 +107,12 @@ def _put_optional_auction_fields(
     _put(block, "sourceAuctionId", auction.source_auction_id)
     _put(block, "contactName", auction.contact_name)
     _put(block, "contactPhone", auction.contact_phone)
+    _put(block, "isCanceled", auction.is_canceled)
+    _put(block, "url", auction.source_url)
+    if auction.indicative_market_value is not None:
+        block["indicativeMarketValue"] = _money(
+            auction.indicative_market_value, auction.currency
+        )
 
 
 def _wire_auction_block(
@@ -233,6 +239,9 @@ def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> JsonOb
     _put(block, "waterAvailability", prop.water_availability)
     _put(block, "electricityStatus", prop.electricity_status)
     _put(block, "highlights", prop.highlights)
+    if prop.price_per_sq_feet is not None:
+        block["pricePerSqFeet"] = _money(prop.price_per_sq_feet, auction.currency)
+    _put(block, "ownershipOfProperty", prop.ownership_of_property)
     _put(block, "symbolicPossessionOn", _calendar_date(prop.symbolic_possession_on))
     _put(block, "physicalPossessionOn", _calendar_date(prop.physical_possession_on))
     return block

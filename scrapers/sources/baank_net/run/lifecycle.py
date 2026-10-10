@@ -161,12 +161,13 @@ def on_page_listings(
         if not work_items:
             return
 
+        ctx.work_queue.enqueue_many(work_items)
+        
         def mutate(checkpoint):
             return checkpoint.with_enqueued_ids(new_ids)
 
         ctx.checkpoint_store.update(ctx.client_run_id, mutate)
         
-        ctx.work_queue.enqueue_many(work_items)
         record_queue_enqueued(scraper.run_metrics, len(work_items))
         scraper.logger.info(
             "Enqueued %s properties to SQS clientRunId=%s page=%s",

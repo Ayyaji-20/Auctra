@@ -72,6 +72,7 @@ def create_batch_buffer(
             if starting_sequence is None
             else starting_sequence
         ),
+        max_body_bytes=getattr(batch_sink, "max_body_bytes", None),
     )
 
 

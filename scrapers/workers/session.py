@@ -252,17 +252,18 @@ class WorkerRunSession:
         if checkpoint is None or checkpoint.discovered_count is None:
             return False
         
-        expected_unique_count = checkpoint.discovered_count
-        accounted_unique_count = len(checkpoint.outcomes)
+        expected_ids = checkpoint.enqueued_ids
+        accounted_ids = set(self.processor._processed_store.outcomes.keys())
         
-        if accounted_unique_count > expected_unique_count:
-            self.processor._logger.error(
-                "Accounting error clientRunId=%s: accounted (%s) > expected (%s)",
-                self.client_run_id, accounted_unique_count, expected_unique_count
+        if not expected_ids.issubset(accounted_ids):
+            unaccounted = expected_ids - accounted_ids
+            self.processor._logger.debug(
+                "Accounting incomplete clientRunId=%s: %s enqueued IDs lack outcomes",
+                self.client_run_id, len(unaccounted)
             )
             return False
             
-        return accounted_unique_count == expected_unique_count
+        return True
 
     def _restore_durable_outcomes(self) -> None:
         if self.checkpoint_store is None:

@@ -83,12 +83,7 @@ class PropertyWorkerLoop:
                 try:
                     self._handle_batch(received)
                 except Exception as exc:
-                    self._logger.exception("Unexpected batch handler failure; releasing untouched messages")
-                    for r in received:
-                        try:
-                            self._queue.release(r.receipt_handle, delay_seconds=0)
-                        except Exception as release_exc:
-                            self._logger.warning("Failed to release message %s: %s", r.receipt_handle, release_exc)
+                    self._logger.exception("Unexpected batch handler failure")
                     continue
         except KeyboardInterrupt:
             self._shutdown.request()

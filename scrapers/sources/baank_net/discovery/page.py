@@ -22,22 +22,25 @@ from utils.json_types import JsonValue
 # Parses a discovery response from the BAANKNET listing endpoint.
 def parse_listing_envelope(
     body: JsonValue,
-) -> tuple[list[dict[str, JsonValue]], int, int, int]:
+) -> tuple[list[JsonValue], int, int, int]:
     data = require_listing_data(body)
     return (
         extract_properties(body),
         require_positive_int(data.get("currentPage"), "currentPage"),
-        require_positive_int(data.get("totalPages"), "totalPages"),
+        require_non_negative_int(data.get("totalPages"), "totalPages"),
         require_non_negative_int(data.get("total"), "total"),
     )
 
 
 def listing_ref_from_hit(
-    item: dict[str, JsonValue],
+    item: JsonValue,
     page: int,
     *,
     logger: logging.Logger,
 ) -> BaankNetListingRef | None:
+    if not isinstance(item, dict):
+        logger.warning("Skipping BaankNet discovery hit that is not a dictionary")
+        return None
     external_id = item.get("propertyDetailId")
     if external_id is None:
         logger.warning("Skipping BaankNet discovery hit missing propertyDetailId")

@@ -128,11 +128,12 @@ def absorb_discovery_page(
     progress.pages_visited += 1
     progress.discovered_count += len(admitted)
     scraper.logger.info(
-        "Page %s: hits=%d admitted=%d duplicates=%d locallyRejected=%d",
+        "Page %s: hits=%d validIds=%d admitted=%d duplicates=%d locallyRejected=%d",
         page,
-        len(page_result.listing_refs),
+        page_result.hit_count,
+        page_result.valid_id_count,
         len(admitted),
-        len(page_result.listing_refs) - len(admitted),
+        page_result.valid_id_count - len(admitted),
         rejected,
     )
 

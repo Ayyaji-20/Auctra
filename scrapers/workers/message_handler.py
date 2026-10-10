@@ -49,12 +49,14 @@ def process_one(
     page: int | None = None,
 ) -> None:
     if processor._shutdown.requested:
+        heartbeat.deregister(received.receipt_handle)
         processor._queue.release(received.receipt_handle, delay_seconds=0)
         return
     if (
         processor._state.circuit_breaker_tripped
         or processor._state.mapping_breaker_tripped
     ):
+        heartbeat.deregister(received.receipt_handle)
         processor._queue.release(received.receipt_handle, delay_seconds=0)
         return
     handle_message(

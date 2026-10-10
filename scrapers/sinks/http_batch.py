@@ -103,6 +103,10 @@ class HttpBatchSink:
         return self._run_start.limits.max_batch_records
 
     @property
+    def max_body_bytes(self) -> int:
+        return self._run_start.limits.max_body_bytes
+
+    @property
     def server_last_accepted_sequence(self) -> int:
         return self._run_start.last_accepted_sequence
 

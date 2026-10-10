@@ -57,6 +57,7 @@ class BatchBuffer:
         scope: JsonObject,
         starting_sequence: int = 1,
         monotonic: Callable[[], float] | None = None,
+        max_body_bytes: int | None = None,
     ) -> None:
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than 0")
@@ -71,6 +72,7 @@ class BatchBuffer:
         self._source_name = source_name
         self._scope = scope
         self._monotonic = monotonic or time.monotonic
+        self._max_body_bytes = max_body_bytes or V1_LIMITS["maxBodyBytes"]
         if starting_sequence <= 0:
             raise ValueError("starting_sequence must be greater than 0")
         self._records: list[JsonObject] = []
@@ -122,8 +124,8 @@ class BatchBuffer:
         single_batch = build_batch_request(
             batch_id=test_batch_id, sequence=self._next_assign_sequence, records=[wire_record]
         )
-        if estimate_body_bytes(single_batch) > V1_LIMITS["maxBodyBytes"]:
-            raise ValueError(f"Single record exceeds maxBodyBytes limit of {V1_LIMITS['maxBodyBytes']}")
+        if estimate_body_bytes(single_batch) > self._max_body_bytes:
+            raise ValueError(f"Single record exceeds maxBodyBytes limit of {self._max_body_bytes}")
 
         flushed = []
         if self._records:
@@ -132,7 +134,7 @@ class BatchBuffer:
                 sequence=self._next_assign_sequence,
                 records=self._records + [wire_record],
             )
-            if estimate_body_bytes(candidate_batch) > V1_LIMITS["maxBodyBytes"]:
+            if estimate_body_bytes(candidate_batch) > self._max_body_bytes:
                 flushed.append(self._prepare_batch())
 
         if not self._records:
@@ -254,7 +256,7 @@ class BatchBuffer:
             batch_id=batch_id, sequence=sequence, records=records
         )
         body_bytes = estimate_body_bytes(batch)
-        max_body = V1_LIMITS["maxBodyBytes"]
+        max_body = self._max_body_bytes
         if body_bytes > max_body:
             raise ValueError(
                 f"Batch sequence {sequence} body size {body_bytes} bytes exceeds "

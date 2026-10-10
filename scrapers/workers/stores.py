@@ -60,13 +60,16 @@ class RunOutcomeStore:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return
-        outcomes = payload.get("outcomes") if isinstance(payload, dict) else None
-        if not isinstance(outcomes, dict):
-            return
-        self._outcomes = {
-            k: v for k, v in outcomes.items()
-            if v in ("accepted", "skipped", "failed")
-        }
+        outcomes = payload.get("outcomes")
+        if isinstance(outcomes, dict):
+            self._outcomes = {
+                k: v for k, v in outcomes.items()
+                if v in ("accepted", "skipped", "failed")
+            }
+        else:
+            old_ids = payload.get("propertyDetailIds")
+            if isinstance(old_ids, list):
+                self._outcomes = {str(k): "accepted" for k in old_ids}
 
     def _persist(self) -> None:
         if self._path is None:

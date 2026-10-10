@@ -160,6 +160,7 @@ class AuctionSubmission:
     documents: list[DocumentRef] = field(default_factory=list)
     source_snapshot: StoredAssetRef | None = None
     asset_class: AssetClassWire | None = None
+    is_canceled: bool | None = None
 
     def image_document_ids(self) -> list[str]:
         """Sorted unique image ids used in the listing hash."""

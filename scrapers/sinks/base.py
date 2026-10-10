@@ -25,3 +25,6 @@ class ServerBoundSink(Protocol):
 
     @property
     def server_last_accepted_sequence(self) -> int: ...
+
+    @property
+    def max_body_bytes(self) -> int: ...

@@ -55,11 +55,12 @@ def require_non_negative_int(value: JsonValue, field_name: str) -> int:
     return value
 
 
-def unwrap_hits(hits: list[JsonValue]) -> list[dict[str, JsonValue]]:
+def unwrap_hits(hits: list[JsonValue]) -> list[JsonValue]:
     """Prefer each hit's `_source`, falling back to the hit itself."""
-    properties: list[dict[str, JsonValue]] = []
+    properties: list[JsonValue] = []
     for hit in hits:
         if not isinstance(hit, dict):
+            properties.append(hit)
             continue
         source = hit.get("_source")
         properties.append(source if isinstance(source, dict) else hit)
@@ -80,7 +81,7 @@ def require_detail_data(body: JsonValue) -> dict[str, JsonValue]:
     return require_listing_data(body)
 
 
-def extract_properties(body: JsonValue) -> list[dict[str, JsonValue]]:
+def extract_properties(body: JsonValue) -> list[JsonValue]:
     """Pull the property list out of a listing envelope, ignoring pagination."""
     if not isinstance(body, dict):
         raise ScrapeError("BaankNet response must be a JSON object")

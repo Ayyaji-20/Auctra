@@ -40,6 +40,8 @@ def create_sqs_client(settings: Settings):
 
 
 def _map_sqs_error(exc: Exception) -> WorkQueueError:
+    if isinstance(exc, botocore.exceptions.NoCredentialsError):
+        return PersistentWorkQueueError(f"Persistent queue error: missing credentials - {exc}")
     if not isinstance(exc, botocore.exceptions.ClientError):
         return TransientWorkQueueError(f"Transient queue error: {exc}")
     error_code = exc.response.get("Error", {}).get("Code", "")
