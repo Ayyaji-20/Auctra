@@ -8,14 +8,33 @@ def source_continuation_exhausted(
     *,
     current_page: int,
     total_pages: int,
+    total: int,
     hit_count: int,
-    page_size: int,
 ) -> bool:
-    if current_page >= total_pages:
+    if total == 0 and total_pages == 0:
+        return True
+    if current_page >= total_pages and total_pages > 0:
         return True
     if hit_count == 0:
         return True
-    if hit_count < page_size:
+    return False
+
+def is_page_anomalous(
+    *,
+    current_page: int,
+    total_pages: int,
+    total: int,
+    hit_count: int,
+    page_size: int,
+    malformed_count: int,
+) -> bool:
+    if malformed_count > 0:
+        return True
+    if hit_count < page_size and current_page < total_pages:
+        return True
+    if total_pages == 0 and total > 0:
+        return True
+    if hit_count == 0 and total > 0 and current_page <= total_pages:
         return True
     return False
 

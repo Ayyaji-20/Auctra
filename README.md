@@ -61,7 +61,7 @@ python run.py scrapers
 
 | Tool | Why |
 | --- | --- |
-| Python 3.9+ | Scraper runtime |
+| Python 3.10+ | Scraper runtime |
 | Docker Desktop | LocalStack runs in Docker |
 | AWS CLI v2 | Create local SQS queues |
 | LocalStack Desktop | Optional — UI to browse queue messages (Path A) |
@@ -138,6 +138,9 @@ AWS_ENDPOINT_URL=http://localhost:4566
 AWS_ACCESS_KEY_ID=test
 AWS_SECRET_ACCESS_KEY=test
 AWS_REGION=ap-south-1
+
+# Optional: Disable schema validation for local development without auctra-api contracts
+# INGESTION_SKIP_SCHEMA_VALIDATION=true
 ```
 
 BaankNet filters (`city_id`, `max_pages`, etc.) and the SQS queue name (`auctra-baanknet-properties`) live in [`scrapers/sources/baank_net/config.py`](scrapers/sources/baank_net/config.py), not in `.env`.

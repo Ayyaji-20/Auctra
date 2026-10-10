@@ -8,7 +8,12 @@ from datetime import datetime, timezone
 import boto3
 
 from config.settings import Settings
-from scrapers.workqueue.errors import WorkQueueError
+import botocore.exceptions
+from scrapers.workqueue.errors import (
+    WorkQueueError,
+    PersistentWorkQueueError,
+    TransientWorkQueueError,
+)
 from scrapers.workqueue.models import (
     PropertyWorkItem,
     ReceivedWorkItem,
@@ -32,6 +37,15 @@ _INVALID_HANDLE_CODES = frozenset(
 
 def create_sqs_client(settings: Settings):
     return boto3.client("sqs", **settings.aws_sqs_client_kwargs())
+
+
+def _map_sqs_error(exc: Exception) -> WorkQueueError:
+    if not isinstance(exc, botocore.exceptions.ClientError):
+        return TransientWorkQueueError(f"Transient queue error: {exc}")
+    error_code = exc.response.get("Error", {}).get("Code", "")
+    if error_code in ("AWS.SimpleQueueService.NonExistentQueue", "AccessDenied", "InvalidClientTokenId", "SignatureDoesNotMatch", "UnrecognizedClientException", "AccessDeniedException"):
+        return PersistentWorkQueueError(f"Persistent queue error: {error_code} - {exc}")
+    return TransientWorkQueueError(f"Transient queue error: {error_code} - {exc}")
 
 
 class SqsPropertyWorkQueue:
@@ -60,14 +74,14 @@ class SqsPropertyWorkQueue:
             try:
                 response = self._client.get_queue_url(QueueName=self._queue_name)
             except self._client.exceptions.QueueDoesNotExist as exc:
-                raise WorkQueueError(
+                raise PersistentWorkQueueError(
                     f"SQS queue {self._queue_name!r} does not exist. "
                     "LocalStack: create queues with AWS CLI against "
                     "http://localhost:4566 (see README Step 3). "
                     "Production AWS: create the queue in your account or use IaC."
                 ) from exc
             except Exception as exc:
-                raise WorkQueueError(f"Cannot resolve SQS queue URL: {exc}") from exc
+                raise _map_sqs_error(exc) from exc
             self._queue_url = str(response["QueueUrl"])
         return self._queue_url
 
@@ -78,9 +92,11 @@ class SqsPropertyWorkQueue:
             try:
                 response = self._client.get_queue_url(QueueName=dlq_name)
             except self._client.exceptions.QueueDoesNotExist as exc:
-                raise WorkQueueError(
+                raise PersistentWorkQueueError(
                     f"SQS dead-letter queue {dlq_name!r} does not exist."
                 ) from exc
+            except Exception as exc:
+                raise _map_sqs_error(exc) from exc
             self._dlq_url = str(response["QueueUrl"])
         return self._dlq_url
 
@@ -163,13 +179,16 @@ class SqsPropertyWorkQueue:
         time.sleep(delay)
 
     def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]:
-        response = self._client.receive_message(
-            QueueUrl=self.queue_url,
-            MaxNumberOfMessages=min(max_messages, 10),
-            WaitTimeSeconds=self._wait_time_seconds,
-            VisibilityTimeout=self._visibility_timeout_seconds,
-            AttributeNames=["ApproximateReceiveCount"],
-        )
+        try:
+            response = self._client.receive_message(
+                QueueUrl=self.queue_url,
+                MaxNumberOfMessages=min(max_messages, 10),
+                WaitTimeSeconds=self._wait_time_seconds,
+                VisibilityTimeout=self._visibility_timeout_seconds,
+                AttributeNames=["ApproximateReceiveCount"],
+            )
+        except Exception as exc:
+            raise _map_sqs_error(exc) from exc
         messages = response.get("Messages") or []
         received: list[ReceivedWorkItem] = []
         for message in messages:
@@ -291,10 +310,13 @@ class SqsPropertyWorkQueue:
         return self._approximate_count("ApproximateNumberOfMessagesNotVisible")
 
     def _approximate_count(self, attribute: str) -> int:
-        response = self._client.get_queue_attributes(
-            QueueUrl=self.queue_url,
-            AttributeNames=[attribute],
-        )
+        try:
+            response = self._client.get_queue_attributes(
+                QueueUrl=self.queue_url,
+                AttributeNames=[attribute],
+            )
+        except Exception as exc:
+            raise _map_sqs_error(exc) from exc
         attrs = response.get("Attributes") or {}
         raw = attrs.get(attribute, "0")
         try:

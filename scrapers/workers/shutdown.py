@@ -29,3 +29,7 @@ class ShutdownSignal:
 
     def request(self) -> None:
         self._event.set()
+
+    def wait(self, timeout: float) -> bool:
+        """Wait until shutdown is requested or timeout expires. Returns True if shutdown was requested."""
+        return self._event.wait(timeout)

@@ -37,6 +37,8 @@ class CrawlCheckpoint:
     locally_rejected_count: int | None = None
     dead_lettered_count: int = 0
     is_complete: bool | None = None
+    outcomes: dict[str, str] = field(default_factory=dict)
+    enqueued_ids: set[str] = field(default_factory=set)
 
     # Validate the checkpoint for resume.
     def validate_for_resume(
@@ -190,6 +192,30 @@ class CrawlCheckpoint:
             updated_at=_utc_now_iso(),
         )
 
+    def with_outcomes(self, new_outcomes: dict[str, str]) -> CrawlCheckpoint:
+        if not new_outcomes:
+            return self
+        outcomes = dict(self.outcomes)
+        outcomes.update(new_outcomes)
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            outcomes=outcomes,
+            updated_at=_utc_now_iso(),
+        )
+
+    def with_enqueued_ids(self, ids: list[str]) -> CrawlCheckpoint:
+        if not ids:
+            return self
+        enqueued_ids = set(self.enqueued_ids)
+        enqueued_ids.update(ids)
+        return replace(
+            self,
+            crawl_scope=dict(self.crawl_scope),
+            enqueued_ids=enqueued_ids,
+            updated_at=_utc_now_iso(),
+        )
+
     def mark_completed(
         self,
         *,
@@ -254,6 +280,8 @@ class CrawlCheckpoint:
             "locallyRejectedCount": self.locally_rejected_count,
             "deadLetteredCount": self.dead_lettered_count,
             "isComplete": self.is_complete,
+            "outcomes": self.outcomes,
+            "enqueuedIds": sorted(list(self.enqueued_ids)),
         }
 
     # Loads a checkpoint from JSON and creates a CrawlCheckpoint object.
@@ -351,6 +379,8 @@ class CrawlCheckpoint:
             locally_rejected_count=locally_rejected_count,
             dead_lettered_count=dead_lettered_count or 0,
             is_complete=is_complete if isinstance(is_complete, bool) else None,
+            outcomes=payload.get("outcomes", {}),
+            enqueued_ids=set(payload.get("enqueuedIds", [])),
         )
 
 
@@ -519,6 +549,8 @@ def reconcile_checkpoint_transition(
         locally_rejected_count=locally_rejected_count,
         dead_lettered_count=dead_lettered_count,
         is_complete=is_complete,
+        outcomes={**previous.outcomes, **proposed.outcomes},
+        enqueued_ids=previous.enqueued_ids | proposed.enqueued_ids,
     )
 
 

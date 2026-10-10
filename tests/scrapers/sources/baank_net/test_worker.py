@@ -587,7 +587,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
     from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
     from scrapers.sinks.http_batch import HttpBatchSink
     from scrapers.workers.processor import PropertyWorkQueueProcessor
-    from scrapers.workers.stores import ProcessedMarkerStore
+    from scrapers.workers.stores import RunOutcomeStore
     from scrapers.workers.session import WorkerSessionRegistry
     from scrapers.workers.shutdown import ShutdownSignal
     from scrapers.workqueue.models import PropertyWorkItem
@@ -631,7 +631,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
     processor = PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
-        processed_store=ProcessedMarkerStore(),
+        processed_store=RunOutcomeStore(),
         metrics=RunMetrics(),
         logger=logging.getLogger("test.workqueue"),
         client_run_id="run-1",

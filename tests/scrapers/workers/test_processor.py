@@ -17,7 +17,7 @@ from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
-from scrapers.workers.stores import ProcessedMarkerStore
+from scrapers.workers.stores import RunOutcomeStore
 
 
 def _processor(
@@ -28,7 +28,7 @@ def _processor(
     return PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
-        processed_store=ProcessedMarkerStore(),
+        processed_store=RunOutcomeStore(),
         metrics=RunMetrics(),
         logger=logging.getLogger("test.workqueue"),
         client_run_id=client_run_id,
@@ -124,7 +124,7 @@ def test_process_one_stops_after_mapping_breaker():
     processor = PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
-        processed_store=ProcessedMarkerStore(),
+        processed_store=RunOutcomeStore(),
         metrics=RunMetrics(),
         logger=logging.getLogger("test.workqueue"),
         client_run_id="run-mine",
@@ -178,7 +178,7 @@ def test_circuit_breaker_reports_run_failure():
     processor = PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
-        processed_store=ProcessedMarkerStore(),
+        processed_store=RunOutcomeStore(),
         metrics=RunMetrics(),
         logger=logging.getLogger("test.workqueue"),
         client_run_id="run-mine",

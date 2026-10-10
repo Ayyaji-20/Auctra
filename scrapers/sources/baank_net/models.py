@@ -38,8 +38,12 @@ class DiscoveryPageResult:
     total_pages: int
     total: int
     hit_count: int
+    malformed_count: int
+    valid_id_count: int
     listing_refs: list[BaankNetListingRef]
     continuation_exhausted: bool
+    is_anomalous: bool = False
+    id_fingerprint: frozenset[str] = field(default_factory=frozenset)
 
 
 # Outcome of a full discovery walk across listing pages.

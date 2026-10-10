@@ -27,7 +27,7 @@ from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinato
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workers.stores import ProcessedMarkerStore
+from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     RunFailureReporter,
@@ -343,7 +343,7 @@ class BaankNetScraper(BaseScraper):
 
         return wiring.create_checkpoint_store(self)
 
-    def _processed_marker_store(self, client_run_id: str) -> ProcessedMarkerStore:
+    def _processed_marker_store(self, client_run_id: str) -> RunOutcomeStore:
         from scrapers.sources.baank_net.run import wiring
 
         return wiring.processed_marker_store(self, client_run_id)

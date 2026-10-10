@@ -160,12 +160,19 @@ class WorkerRunSession:
         if not self._enumeration_is_finished():
             return False
         if queue_pending > 0 or queue_in_flight > 0:
-            return False
+            # We log this, but don't block completion if accounting matches
+            self.processor._logger.debug(
+                "Queue not fully empty (pending=%s, in_flight=%s) but checking accounting",
+                queue_pending, queue_in_flight
+            )
         if self.processor.state.pending_leases:
             return False
         if self.batch_buffer.unconfirmed_handoff is not None:
             return False
         if self.batch_buffer.pending_record_keys():
+            return False
+
+        if not self._outcomes_are_fully_accounted():
             return False
 
         inventory = self._resolve_inventory()
@@ -237,6 +244,25 @@ class WorkerRunSession:
             is_complete=self.inventory_is_complete,
             discovered_count=self.discovered_count,
         )
+
+    def _outcomes_are_fully_accounted(self) -> bool:
+        if self.checkpoint_store is None:
+            return False
+        checkpoint = self.checkpoint_store.load(self.client_run_id)
+        if checkpoint is None or checkpoint.discovered_count is None:
+            return False
+        
+        expected_unique_count = checkpoint.discovered_count
+        accounted_unique_count = len(checkpoint.outcomes)
+        
+        if accounted_unique_count > expected_unique_count:
+            self.processor._logger.error(
+                "Accounting error clientRunId=%s: accounted (%s) > expected (%s)",
+                self.client_run_id, accounted_unique_count, expected_unique_count
+            )
+            return False
+            
+        return accounted_unique_count == expected_unique_count
 
     def _restore_durable_outcomes(self) -> None:
         if self.checkpoint_store is None:

@@ -81,7 +81,7 @@ def complete_batch(
         pending = processor._state.pending_leases.pop(record_key, None)
         if pending is None:
             continue
-        processor._processed_store.mark(pending.property_detail_id)
+        processor._processed_store.mark(pending.property_detail_id, "accepted")
         pending_complete.append(pending)
     if not pending_complete:
         return
@@ -90,6 +90,8 @@ def complete_batch(
         pending.lease.resolve(LeaseResolution.COMPLETE)
         in_flight_remove(processor, pending.property_detail_id)
         record_queue_processed(processor._metrics)
+        if processor._on_outcome:
+            processor._on_outcome(pending.property_detail_id, "accepted")
 
 
 def handle_message(
@@ -446,6 +448,8 @@ def resolve_permanent(
         reason,
         redact_secrets(message),
     )
+    if processor._on_outcome and property_id != "?":
+        processor._on_outcome(property_id, "failed")
     if processor._on_dead_lettered is not None:
         processor._on_dead_lettered()
     record_queue_dead_letter(processor._metrics)

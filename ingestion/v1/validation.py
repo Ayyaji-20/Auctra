@@ -6,10 +6,53 @@ from functools import lru_cache
 
 import jsonschema
 
+from config.settings import Settings
 from ingestion.v1.paths import api_contracts_root
 from utils.json_types import JsonObject, as_json_object
 
 logger = logging.getLogger(__name__)
+
+def is_schema_validation_skipped(settings: Settings | None = None) -> bool:
+    if settings is None:
+        settings = Settings()
+    return settings.ingestion_sink == "local" and settings.ingestion_skip_schema_validation
+
+    
+#Verify that all required JSON schemas exist and are valid JSON
+def verify_schemas_exist(settings: Settings | None = None) -> None:
+    if is_schema_validation_skipped(settings):
+        logger.warning(
+            "Schema validation is explicitly disabled in settings "
+            "(INGESTION_SKIP_SCHEMA_VALIDATION=true in local mode)"
+        )
+        return
+
+    required = [
+        "run-start.request.json",
+        "batch.request.json",
+        "complete.request.json",
+        "fail.request.json",
+        "run-start.response.json",
+        "batch.response.json",
+        "asset-upload-url.request.json",
+        "asset-upload-url.response.json",
+        "asset-complete.request.json",
+        "asset-complete.response.json",
+        "asset-lookup.request.json",
+        "asset-lookup.response.json",
+    ]
+    
+    missing = []
+    for schema_name in required:
+        if _load_schema(schema_name) is None:
+            missing.append(schema_name)
+            
+    if missing:
+        raise FileNotFoundError(
+            f"Missing required API contract schemas: {', '.join(missing)}. "
+            "Ensure the auctra-api repository is cloned alongside auctra-scrapers, "
+            "or AUCTRA_API_CONTRACTS is correctly set."
+        )
 
 
 @lru_cache(maxsize=None)
@@ -24,12 +67,13 @@ def _load_schema(file_name: str) -> JsonObject | None:
 def _validate(payload: JsonObject, file_name: str, *, label: str) -> None:
     schema = _load_schema(file_name)
     if schema is None:
-        logger.warning(
-            "Skipping %s schema validation; API contracts not found "
-            "(set AUCTRA_API_CONTRACTS or clone auctra-api alongside auctra-scrapers)",
-            label,
+        if is_schema_validation_skipped():
+            logger.warning("Skipping schema validation for %s; missing %s", label, file_name)
+            return
+        raise FileNotFoundError(
+            f"Missing required schema '{file_name}' for {label}. "
+            "Validation is required unless explicitly disabled in local mode."
         )
-        return
 
     validator = jsonschema.Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(payload), key=lambda err: err.path)

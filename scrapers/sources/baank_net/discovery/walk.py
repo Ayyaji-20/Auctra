@@ -167,7 +167,28 @@ def walk_discovery_pages(
         if effective_end is not None and page > effective_end:
             return PAGE_LIMIT_REACHED
         crawl_run.begin_discovery_state(page)
-        page_result = fetch_discovery_page(scraper, page)
+        
+        attempts = 0
+        max_attempts = 3
+        while True:
+            attempts += 1
+            page_result = fetch_discovery_page(scraper, page)
+            if not page_result.is_anomalous or attempts >= max_attempts:
+                break
+            scraper.logger.warning(
+                "Anomalous page %s (malformed=%d, hits=%d, total=%d, totalPages=%d). Retrying (%d/%d)...",
+                page, page_result.malformed_count, page_result.hit_count, page_result.total, page_result.total_pages, attempts, max_attempts
+            )
+            time.sleep(2.0)
+            
+        if page_result.is_anomalous:
+            raise ScrapeError(f"Persistent anomaly on page {page} after {attempts} attempts")
+
+        if page_result.id_fingerprint and page_result.id_fingerprint in crawl_run.seen_fingerprints:
+            raise ScrapeError(f"Pagination loop detected on page {page}")
+        if page_result.id_fingerprint:
+            crawl_run.seen_fingerprints.add(page_result.id_fingerprint)
+
         absorb_discovery_page(
             scraper,
             crawl_run,

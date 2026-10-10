@@ -22,7 +22,7 @@ from scrapers.sources.baank_net.models import CrawlRunIdentity
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workers.session import WorkerSessionRegistry
-from scrapers.workers.stores import ProcessedMarkerStore
+from scrapers.workers.stores import RunOutcomeStore
 from services.auctra_api import AuctraApiError
 
 if TYPE_CHECKING:
@@ -49,8 +49,8 @@ def create_checkpoint_store(scraper: BaankNetScraper) -> CheckpointStore:
 def processed_marker_store(
     scraper: BaankNetScraper,
     client_run_id: str,
-) -> ProcessedMarkerStore:
-    return ProcessedMarkerStore(
+) -> RunOutcomeStore:
+    return RunOutcomeStore(
         scraper.checkpoint_dir / f"{client_run_id}.processed.json"
     )
 

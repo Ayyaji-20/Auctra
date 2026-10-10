@@ -23,7 +23,7 @@ from scrapers.workers import drain as drain_mod
 from scrapers.workers import message_handler as handler_mod
 from scrapers.workers.failure_policy import parse_poison_body
 from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import ProcessedMarkerStore
+from scrapers.workers.stores import RunOutcomeStore
 from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
@@ -78,7 +78,7 @@ class PropertyWorkQueueProcessor:
         *,
         settings: Settings,
         queue: PropertyWorkQueue,
-        processed_store: ProcessedMarkerStore,
+        processed_store: RunOutcomeStore,
         metrics: RunMetrics,
         logger: logging.Logger,
         client_run_id: str,
@@ -90,6 +90,7 @@ class PropertyWorkQueueProcessor:
         on_run_failure: RunFailureReporter | None = None,
         on_batch_committed: Callable[[BatchMeta], None] | None = None,
         on_dead_lettered: Callable[[], None] | None = None,
+        on_outcome: Callable[[str, str], None] | None = None,
     ) -> None:
         self._settings = settings
         self._queue = queue
@@ -102,6 +103,7 @@ class PropertyWorkQueueProcessor:
         self._on_run_failure = on_run_failure
         self._on_batch_committed = on_batch_committed
         self._on_dead_lettered = on_dead_lettered
+        self._on_outcome = on_outcome
         self._state = WorkQueueDrainState()
 
     @property

@@ -6,36 +6,51 @@ from pathlib import Path
 from utils.atomic_json import atomic_write_json
 
 
-class ProcessedMarkerStore:
-    """Accepted property IDs for a worker session (file-backed or in-memory)."""
+from typing import Literal
+
+OutcomeType = Literal["accepted", "skipped", "failed"]
+
+class RunOutcomeStore:
+    """Outcomes for a worker session (file-backed or in-memory)."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
-        self._seen: set[str] = set()
+        self._outcomes: dict[str, OutcomeType] = {}
         self._dirty = False
         if path is not None:
             self._load()
 
-    def mark(self, property_detail_id: str) -> None:
-        """Remember the id in memory."""
-        if property_detail_id not in self._seen:
-            self._seen.add(property_detail_id)
+    def mark(self, property_detail_id: str, outcome: OutcomeType) -> None:
+        """Remember the outcome in memory."""
+        if self._outcomes.get(property_detail_id) != outcome:
+            self._outcomes[property_detail_id] = outcome
             self._dirty = True
 
     def flush(self) -> None:
-        """Write dirty markers to disk once."""
+        """Write dirty outcomes to disk once."""
         if self._path is None or not self._dirty:
             return
         self._persist()
         self._dirty = False
 
-    def write_marker(self, property_detail_id: str) -> None:
-        """Record and persist one accepted property immediately."""
-        self.mark(property_detail_id)
+    def write_outcome(self, property_detail_id: str, outcome: OutcomeType) -> None:
+        """Record and persist one outcome immediately."""
+        self.mark(property_detail_id, outcome)
         self.flush()
 
     def is_processed(self, property_detail_id: str) -> bool:
-        return property_detail_id in self._seen
+        return property_detail_id in self._outcomes
+
+    def get_outcome(self, property_detail_id: str) -> OutcomeType | None:
+        return self._outcomes.get(property_detail_id)
+
+    @property
+    def outcomes(self) -> dict[str, OutcomeType]:
+        return dict(self._outcomes)
+
+    @property
+    def accounted_count(self) -> int:
+        return len(self._outcomes)
 
     def _load(self) -> None:
         assert self._path is not None
@@ -45,15 +60,19 @@ class ProcessedMarkerStore:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return
-        ids = payload.get("propertyDetailIds") if isinstance(payload, dict) else None
-        if not isinstance(ids, list):
+        outcomes = payload.get("outcomes") if isinstance(payload, dict) else None
+        if not isinstance(outcomes, dict):
             return
-        self._seen = {item for item in ids if isinstance(item, str) and item}
+        self._outcomes = {
+            k: v for k, v in outcomes.items()
+            if v in ("accepted", "skipped", "failed")
+        }
 
     def _persist(self) -> None:
         if self._path is None:
             return
         atomic_write_json(
             self._path,
-            {"propertyDetailIds": sorted(self._seen)},
+            {"outcomes": self._outcomes},
         )
+

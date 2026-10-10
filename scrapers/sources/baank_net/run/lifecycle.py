@@ -138,10 +138,18 @@ def on_page_listings(
         scraper._last_page_map_skips = 0
         if not refs:
             return
+        current = ctx.checkpoint_store.load(ctx.client_run_id)
+        enqueued_ids = current.enqueued_ids if current else set()
+        
         work_items: list[PropertyWorkItem] = []
+        new_ids: list[str] = []
         for ref in refs:
             if ref.raw_source is None:
                 continue
+            if ref.property_detail_id in enqueued_ids:
+                continue
+            enqueued_ids.add(ref.property_detail_id)
+            new_ids.append(ref.property_detail_id)
             work_items.append(
                 PropertyWorkItem(
                     client_run_id=ctx.client_run_id,
@@ -152,6 +160,12 @@ def on_page_listings(
             )
         if not work_items:
             return
+
+        def mutate(checkpoint):
+            return checkpoint.with_enqueued_ids(new_ids)
+
+        ctx.checkpoint_store.update(ctx.client_run_id, mutate)
+        
         ctx.work_queue.enqueue_many(work_items)
         record_queue_enqueued(scraper.run_metrics, len(work_items))
         scraper.logger.info(
@@ -307,9 +321,9 @@ def finish_enumeration(
 ) -> None:
     #Mark discovery done and tell workers they may report run-complete.
     discovery = scraper.last_discovery
-    discovered_count = discovery.discovered_count if discovery is not None else 0
     is_complete = bool(discovery is not None and discovery.is_complete)
     current = ctx.checkpoint_store.load(ctx.client_run_id)
+    discovered_count = len(current.enqueued_ids) if current else 0
     if current is not None and current.enumeration_complete:
         scraper.logger.info(
             "Enumeration already complete for clientRunId=%s; "

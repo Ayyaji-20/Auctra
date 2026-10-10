@@ -14,6 +14,7 @@ from scrapers.sources.baank_net.mapping.json_guards import (
     require_non_negative_int,
     require_positive_int,
     source_continuation_exhausted,
+    is_page_anomalous,
 )
 from utils.json_types import JsonValue
 
@@ -65,24 +66,48 @@ def parse_discovery_page(
             f"requested page={requested_page}, response currentPage={current_page}"
         )
 
-    listing_refs = [
-        ref
-        for ref in (
-            listing_ref_from_hit(item, requested_page, logger=logger) for item in hits
-        )
-        if ref is not None
-    ]
+    listing_refs: list[BaankNetListingRef] = []
+    malformed_count = 0
+    valid_id_count = 0
+    id_fingerprint_set = set()
+
+    for item in hits:
+        ref = listing_ref_from_hit(item, requested_page, logger=logger)
+        if ref is None:
+            malformed_count += 1
+        else:
+            valid_id_count += 1
+            listing_refs.append(ref)
+            id_fingerprint_set.add(ref.property_detail_id)
+
+    id_fingerprint = frozenset(id_fingerprint_set)
+    hit_count = len(hits)
+    
+    anomalous = is_page_anomalous(
+        current_page=current_page,
+        total_pages=total_pages,
+        total=total,
+        hit_count=hit_count,
+        page_size=page_size,
+        malformed_count=malformed_count,
+    )
+    exhausted = source_continuation_exhausted(
+        current_page=current_page,
+        total_pages=total_pages,
+        total=total,
+        hit_count=hit_count,
+    )
+
     return DiscoveryPageResult(
         requested_page=requested_page,
         current_page=current_page,
         total_pages=total_pages,
         total=total,
-        hit_count=len(hits),
+        hit_count=hit_count,
+        malformed_count=malformed_count,
+        valid_id_count=valid_id_count,
         listing_refs=listing_refs,
-        continuation_exhausted=source_continuation_exhausted(
-            current_page=current_page,
-            total_pages=total_pages,
-            hit_count=len(hits),
-            page_size=page_size,
-        ),
+        continuation_exhausted=exhausted,
+        is_anomalous=anomalous,
+        id_fingerprint=id_fingerprint,
     )

@@ -14,6 +14,7 @@ class CrawlRunState:
     duplicates_skipped: int = 0
     pagination_loop_detected: bool = False
     _visited_discovery_states: set[int] = field(default_factory=set, repr=False)
+    seen_fingerprints: set[frozenset[str]] = field(default_factory=set, repr=False)
 
     def listing_identity(self, external_id: str) -> str:
         return namespaced_source_id(self.source_name, external_id)

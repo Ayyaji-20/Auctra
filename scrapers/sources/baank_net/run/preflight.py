@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from config.settings import Settings
+from ingestion.v1.validation import verify_schemas_exist
 from scrapers.sources.baank_net.config import BaankNetConfig
 
 
@@ -39,3 +40,4 @@ def validate_run_preflight(
     """Fail fast on settings the run command cannot honor."""
     validate_http_sink_settings(settings)
     validate_run_mode_vs_scope(settings, source_config)
+    verify_schemas_exist(settings)

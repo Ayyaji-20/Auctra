@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     auctra_api_base_url: str | None = None
     ingestion_sink: Literal["local", "http"] = "local"
     ingestion_run_mode: Literal["INVENTORY", "TARGETED", "DEVELOPMENT"] = "TARGETED"
+    ingestion_skip_schema_validation: bool = False
     scraper_version: str = "dev"
 
     # Handoff retry settings.
