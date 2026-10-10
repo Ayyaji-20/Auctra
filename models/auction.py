@@ -88,6 +88,7 @@ class PropertySubmission:
     occupancy_status: str | None = None
     sub_type: str | None = None
     ownership_type: str | None = None
+    ownership_of_property: str | None = None
     title_deed_type: str | None = None
     owner_name: str | None = None
     borrower_name: str | None = None
@@ -98,6 +99,7 @@ class PropertySubmission:
     area_unit: AreaUnit | None = None
     built_up_area: AreaMeasure | None = None
     carpet_area: AreaMeasure | None = None
+    price_per_sq_feet: float | None = None
     latitude: str | None = None
     longitude: str | None = None
     nearest_landmark: str | None = None

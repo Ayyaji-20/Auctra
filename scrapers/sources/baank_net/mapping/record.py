@@ -202,6 +202,7 @@ def _property_from_sources(
         ownership_type=map_ownership_type(
             pick_str(sources, "ownershipType", "propertyOwnershipType")
         ),
+        ownership_of_property=pick_str(sources, "ownershipOfProperty", "propertyOwnership"),
         title_deed_type=pick_str(sources, "titleDeedType", "propertyTitleDeedType"),
         owner_name=pick_str(sources, "ownerName"),
         borrower_name=pick_str(sources, "borrowerName"),
@@ -212,6 +213,7 @@ def _property_from_sources(
         area_unit=unit,
         built_up_area=_area_measure(built, unit),
         carpet_area=_area_measure(carpet, unit),
+        price_per_sq_feet=pick_positive_float(sources, "pricePerSqFeet", "pricePerSqft"),
         latitude=pick_coord(sources, "latitude", "lat"),
         longitude=pick_coord(sources, "longitude", "lng", "long"),
         nearest_landmark=pick_str(sources, "nearestLandmark", "landmark"),
@@ -310,17 +312,19 @@ def _auction_from_sources(
             bool(is_available) if isinstance(is_available, bool) else None
         ),
         currency="INR",
+        indicative_market_value=pick_positive_float(sources, "indicativePrice"),
         source_url=source_detail_url(property_detail_id),
         auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
         auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),
         emd_deadline_at=pick_datetime(sources, "emdEndTime", "emdDeadlineAt"),
         emd_starts_at=pick_datetime(sources, "emdStartTime", "emdStartsAt"),
+        emd_amount=pick_positive_float(sources, "emdAmount", "emd"),
         inspection_at=pick_datetime(sources, "inspectionStart", "inspectionAt"),
         inspection_ends_at=pick_datetime(sources, "inspectionEnd", "inspectionEndsAt"),
-        legal_action=pick_str(sources, "legalAction"),
+        legal_action=pick_str(sources, "legalAction", "propTypeOfAction"),
         possession_status=possession,
-        contact_name=pick_str(sources, "inspectionName", "contactName"),
-        contact_phone=pick_str(sources, "inspectionMobileNo", "contactPhone"),
+        contact_name=pick_str(sources, "inspectionName", "contactName", "officerName", "officerDesignation"),
+        contact_phone=pick_str(sources, "inspectionMobileNo", "contactPhone", "mobileNo"),
         documents=documents_from_property_detail(
             property_detail,
             property_detail_id=property_detail_id,
