@@ -211,16 +211,8 @@ aws sqs create-queue \
 Windows (PowerShell) — same idea; if `--attributes` JSON gets mangled, use Git Bash / WSL with the block above:
 
 ```powershell
-$env:AWS_ENDPOINT_URL = "http://localhost:4566"
-$env:AWS_REGION = "ap-south-1"
-$env:AWS_ACCESS_KEY_ID = "test"
-$env:AWS_SECRET_ACCESS_KEY = "test"
-$QUEUE = "auctra-baanknet-properties"
 
-aws sqs create-queue --queue-name "$QUEUE-dlq" --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION
 
-$DLQ_URL = aws sqs get-queue-url --queue-name "$QUEUE-dlq" --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION --output text
-$DLQ_ARN = aws sqs get-queue-attributes --queue-url $DLQ_URL --attribute-names QueueArn --endpoint-url $env:AWS_ENDPOINT_URL --region $env:AWS_REGION --query "Attributes.QueueArn" --output text
 
 # Do not use $input (reserved in PowerShell). Write UTF-8 without BOM.
 $json = @"

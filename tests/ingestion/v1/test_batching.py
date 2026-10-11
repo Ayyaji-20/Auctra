@@ -337,7 +337,7 @@ def test_unchanged_state_after_preparation_failure(monkeypatch):
     buffer.add(_wire_record_variant(1))
     
     # Force maxBodyBytes to be 1 artificially for the flush
-    monkeypatch.setitem(V1_LIMITS, 'maxBodyBytes', 1)
+    buffer._max_body_bytes = 1
     
     with pytest.raises(ValueError, match='body size .* exceeds contract maxBodyBytes'):
         buffer.flush()

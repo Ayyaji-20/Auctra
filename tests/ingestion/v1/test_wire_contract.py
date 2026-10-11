@@ -129,6 +129,7 @@ def test_lenient_serialize_sparse_incomplete_listing(record_schema):
     auction.bank_name = None
     auction.bank_branch = None
     auction.reserve_price = None
+    auction.indicative_market_value = None
     auction.auction_start_at = None
     auction.property.property_type = None
 

@@ -100,7 +100,12 @@ def _sources(
     )
     if not isinstance(property_type_details, dict):
         property_type_details = None
-    return (property_type_details, property_detail, detail, listing)
+    auction_details = (
+        property_detail.get("auction") if property_detail else None
+    )
+    if not isinstance(auction_details, dict):
+        auction_details = None
+    return (property_type_details, auction_details, property_detail, detail, listing)
 
 
 def resolve_required_fields(item: dict[str, JsonValue]) -> RequiredListingFields:
@@ -301,8 +306,8 @@ def _auction_from_sources(
             required=required,
         ),
         reserve_price=reserve_price_from_values(
+            pick_positive_float(sources, "reservePrice", "auctionPrice"),
             pick_positive_float(sources, "propertyPrice"),
-            pick_positive_float(sources, "auctionPrice"),
         ),
         source_auction_id=pick_id(sources, "auctionId"),
         source_auction_status=(
@@ -312,7 +317,9 @@ def _auction_from_sources(
             bool(is_available) if isinstance(is_available, bool) else None
         ),
         currency="INR",
-        indicative_market_value=pick_positive_float(sources, "indicativePrice"),
+        indicative_market_value=pick_positive_float(
+            sources, "indicativePrice", "propertyPrice"
+        ),
         source_url=source_detail_url(property_detail_id),
         auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
         auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),

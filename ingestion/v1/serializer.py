@@ -107,8 +107,6 @@ def _put_optional_auction_fields(
     _put(block, "sourceAuctionId", auction.source_auction_id)
     _put(block, "contactName", auction.contact_name)
     _put(block, "contactPhone", auction.contact_phone)
-    _put(block, "isCanceled", auction.is_canceled)
-    _put(block, "url", auction.source_url)
     if auction.indicative_market_value is not None:
         block["indicativeMarketValue"] = _money(
             auction.indicative_market_value, auction.currency
