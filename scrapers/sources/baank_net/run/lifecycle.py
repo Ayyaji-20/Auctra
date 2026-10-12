@@ -1,26 +1,29 @@
-#Crawl open/close/execute orchestration for BaankNetScraper.
+# Crawl open/close/execute orchestration for BaankNetScraper.
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from models.auction import AuctionSubmission
-from scrapers.base.exceptions import CrawlPausedError, ScrapeError
+from scrapers.base.exceptions import CrawlCancelledError, CrawlPausedError, ScrapeError
+from scrapers.crawl.checkpoint import CheckpointError
 from scrapers.crawl.run_metrics import record_queue_enqueued
 from scrapers.handoff import HandoffError
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
 from scrapers.sources.baank_net.models import BaankNetListingRef
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
 from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
 from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.workqueue.models import PropertyWorkItem
 
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
@@ -33,6 +36,11 @@ def open_crawl_run_context(
 ) -> CrawlRunContext:
     checkpoint_store = scraper._create_checkpoint_store()
     identity = scraper._resolve_run_identity(checkpoint_store)
+    checkpoint_dir = getattr(checkpoint_store, "checkpoint_dir", None) or scraper.checkpoint_dir
+    recovery_key = sha256(identity.client_run_id.encode("utf-8")).hexdigest()
+    recovery_dir = Path(checkpoint_dir) / "worker-recovery" / recovery_key
+    if any(recovery_dir.glob("*.json")):
+        raise ScrapeError(f"Run {identity.client_run_id} requires submission reconciliation from {recovery_dir}")
     batch_sink = scraper._create_batch_sink(identity)
     scraper.logger.info(
         "Ingestion sink: %s",
@@ -61,6 +69,7 @@ def open_crawl_run_context(
                 collect=True,
             ),
             shutdown=shutdown,
+            checkpoint_store=checkpoint_store,
             on_run_failure=scraper._build_run_failure_reporter(
                 batch_sink,
                 client_run_id=identity.client_run_id,
@@ -132,24 +141,23 @@ def on_page_listings(
     ctx: CrawlRunContext,
     collected: list[AuctionSubmission],
 ) -> Callable[[list[BaankNetListingRef], int], None]:
-    #Enqueue property IDs; listing payload travels with the SQS message.
+    # Enqueue property IDs; listing payload travels with the SQS message.
 
     def handler(refs: list[BaankNetListingRef], page: int) -> None:
         scraper._last_page_map_skips = 0
-        if not refs:
-            return
+        _resolve_pending_enqueues(ctx)
         current = ctx.checkpoint_store.load(ctx.client_run_id)
-        enqueued_ids = current.enqueued_ids if current else set()
-        
+        if current is None:
+            raise CheckpointError("Cannot enqueue properties without a checkpoint")
+        enqueued_ids = set(current.enqueued_ids)
+
         work_items: list[PropertyWorkItem] = []
-        new_ids: list[str] = []
         for ref in refs:
             if ref.raw_source is None:
                 continue
             if ref.property_detail_id in enqueued_ids:
                 continue
             enqueued_ids.add(ref.property_detail_id)
-            new_ids.append(ref.property_detail_id)
             work_items.append(
                 PropertyWorkItem(
                     client_run_id=ctx.client_run_id,
@@ -161,13 +169,16 @@ def on_page_listings(
         if not work_items:
             return
 
-        ctx.work_queue.enqueue_many(work_items)
-        
-        def mutate(checkpoint):
-            return checkpoint.with_enqueued_ids(new_ids)
+        saved = ctx.checkpoint_store.update(
+            ctx.client_run_id,
+            lambda checkpoint: checkpoint.with_pending_enqueues(
+                {item.property_detail_id: item.to_wire() for item in work_items}
+            ),
+        )
+        if saved is None:
+            raise CheckpointError("Checkpoint disappeared before enqueue")
+        _resolve_pending_enqueues(ctx)
 
-        ctx.checkpoint_store.update(ctx.client_run_id, mutate)
-        
         record_queue_enqueued(scraper.run_metrics, len(work_items))
         scraper.logger.info(
             "Enqueued %s properties to SQS clientRunId=%s page=%s",
@@ -185,9 +196,14 @@ def on_page_accepted(
     should_continue: Callable[[], bool] | None,
     collected: list[AuctionSubmission],
 ) -> Callable[[int], None]:
-    #Checkpoint enumeration, drain SQS, and flush accepted batches.
+    # Checkpoint enumeration, drain SQS, and flush accepted batches.
 
     def handler(page: int) -> None:
+        current = ctx.checkpoint_store.load(ctx.client_run_id)
+        if current is not None and current.status in ("cancelling", "cancelled"):
+            raise CrawlCancelledError(
+                f"Crawl run {ctx.client_run_id!r} has been cancelled (status={current.status!r})"
+            )
         discovered_count = (
             scraper.last_discovery.discovered_count
             if scraper.last_discovery is not None
@@ -239,8 +255,13 @@ def close_crawl_run(
     run_aborted: bool,
     started: float,
 ) -> None:
-    #Always-run teardown: drain batches, report, and settle checkpoints.
+    # Always-run teardown: drain batches, report, and settle checkpoints.
     queue_processor = scraper._active_queue_processor
+    if queue_processor is not None and queue_processor._worker_control.ownership_uncertain is True:
+        queue_processor.preserve_uncertain_submission(ctx.batch_buffer, scraper.last_crawl_run_id)
+        return
+    if scrape_error is None and not run_aborted:
+        finish_enumeration(scraper, ctx)
     if run_aborted or isinstance(scrape_error, HandoffError):
         if queue_processor is not None:
             queue_processor.abandon_pending_leases()
@@ -261,6 +282,26 @@ def close_crawl_run(
         queue_processor.drain_final(
             timeout_seconds=scraper.settings.sqs_final_drain_timeout_seconds,
         )
+    if ctx.drain_queue and scrape_error is None and not run_aborted:
+        scraper._submit_pending_batches(
+            ctx.batch_buffer,
+            ctx.batch_sink,
+            handoff=ctx.handoff,
+            page=None,
+            queue_processor=queue_processor,
+        )
+        checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
+        if queue_processor is not None:
+            queue_processor._processed_store.flush()
+        if (
+            checkpoint is None
+            or queue_processor is None
+            or not checkpoint.accounts_for(queue_processor._processed_store.outcomes)
+        ):
+            scrape_error = ScrapeError(
+                "Expected property identities lack durable terminal accounting"
+            )
+            scraper.logger.error("%s clientRunId=%s", scrape_error, ctx.client_run_id)
     if ctx.drain_queue:
         scraper._finalize_batch_handoff(
             ctx.batch_buffer,
@@ -295,8 +336,6 @@ def close_crawl_run(
                 ),
             )
             scraper.last_checkpoint = completed
-        else:
-            finish_enumeration(scraper, ctx)
     settle_final_discovery(scraper, run_aborted=run_aborted, started=started)
 
 
@@ -316,16 +355,42 @@ def settle_final_discovery(
     discovery.duration_seconds = elapsed_seconds(started)
 
 
+def _resolve_pending_enqueues(ctx: CrawlRunContext) -> None:
+    checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
+    if checkpoint is None:
+        raise CheckpointError("Cannot resolve enqueue attempts without a checkpoint")
+    if checkpoint.status in ("cancelling", "cancelled"):
+        raise CrawlCancelledError(f"Crawl run {ctx.client_run_id!r} is cancelled")
+    if not checkpoint.pending_enqueues:
+        return
+    items = [PropertyWorkItem.from_wire(wire) for wire in checkpoint.pending_enqueues.values()]
+    # Replay pending sends; workers deduplicate ambiguous enqueue attempts.
+    ctx.work_queue.enqueue_many(items)
+    saved = ctx.checkpoint_store.update(
+        ctx.client_run_id,
+        lambda current: current.with_enqueued_ids([item.property_detail_id for item in items]),
+    )
+    if saved is None:
+        raise CheckpointError("Checkpoint disappeared after enqueue")
+
+
 def finish_enumeration(
     scraper: BaankNetScraper,
     ctx: CrawlRunContext,
 ) -> None:
-    #Mark discovery done and tell workers they may report run-complete.
+    # Mark discovery done and tell workers they may report run-complete.
     discovery = scraper.last_discovery
     is_complete = bool(discovery is not None and discovery.is_complete)
+    _resolve_pending_enqueues(ctx)
     current = ctx.checkpoint_store.load(ctx.client_run_id)
-    discovered_count = len(current.enqueued_ids) if current else 0
-    if current is not None and current.enumeration_complete:
+    if current is None:
+        raise CheckpointError("Cannot seal identities without a checkpoint")
+    if current.recovery_problem is not None:
+        raise CheckpointError(current.recovery_problem)
+    discovered_count = (
+        discovery.discovered_count if discovery is not None else current.discovered_count
+    )
+    if current.enumeration_complete:
         scraper.logger.info(
             "Enumeration already complete for clientRunId=%s; "
             "not enqueueing another marker",
@@ -333,15 +398,6 @@ def finish_enumeration(
         )
         scraper.last_checkpoint = current
         return
-    ctx.work_queue.enqueue_many(
-        [
-            PropertyWorkItem.enumeration_complete(
-                client_run_id=ctx.client_run_id,
-                discovered_count=discovered_count,
-                is_complete=is_complete,
-            )
-        ]
-    )
 
     def mutate(checkpoint):
         return checkpoint.mark_enumeration_complete(
@@ -351,8 +407,18 @@ def finish_enumeration(
 
     updated = ctx.checkpoint_store.update(ctx.client_run_id, mutate)
     if updated is None:
-        return
+        raise CheckpointError("Checkpoint disappeared before sealing identities")
+    if updated.status in ("cancelling", "cancelled"):
+        raise CrawlCancelledError(f"Crawl run {ctx.client_run_id!r} is cancelled")
     scraper.last_checkpoint = updated
+    # Persist the seal and enumeration state together before publishing a marker.
+    ctx.work_queue.enqueue_many(
+        [PropertyWorkItem.enumeration_complete(
+            client_run_id=ctx.client_run_id,
+            discovered_count=discovered_count if discovered_count is not None else 0,
+            is_complete=is_complete,
+        )]
+    )
     scraper.logger.info(
         "Enumeration finished for clientRunId=%s discovered=%s isComplete=%s "
         "(enumeration_complete marker enqueued)",
@@ -397,6 +463,10 @@ def execute_crawl(
             scrape_error = exc
             if isinstance(exc, HandoffError):
                 scraper.last_handoff_failure = exc.failure
+            raise
+        except Exception as exc:
+            # A failed enqueue or checkpoint write must not finalize discovery
+            scrape_error = ScrapeError(str(exc))
             raise
         return auctions
     except (KeyboardInterrupt, SystemExit):

@@ -100,7 +100,9 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
 def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     empty_page = load_fixture("listing_empty_past_end.json")
     empty_page["data"]["currentPage"] = 1
-    empty_page["data"]["totalPages"] = 1
+    empty_page["data"]["totalPages"] = 0
+    empty_page["data"]["total"] = 0
+    empty_page["data"]["data"] = []
     settings = Settings(
         scraper_request_delay_seconds=0.01,
         ingestion_batch_size=10,
@@ -128,6 +130,32 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     summary = json.loads((run_dir / "run-summary.json").read_text(encoding="utf-8"))
     assert summary["batchCount"] == 0
     assert summary["runState"] == "complete"
+
+
+def test_scrape_with_unexpected_empty_page_with_nonzero_total_stops_incomplete(tmp_path):
+    anomalous_page = load_fixture("listing_empty_past_end.json")
+    anomalous_page["data"]["currentPage"] = 1
+    anomalous_page["data"]["totalPages"] = 1
+    anomalous_page["data"]["total"] = 12
+    anomalous_page["data"]["data"] = []
+    settings = Settings(
+        scraper_request_delay_seconds=0.01,
+        ingestion_batch_size=10,
+        ingestion_batch_output_dir=str(tmp_path / "batches"),
+        _env_file=None,
+    )
+    source_config = make_source_config(
+        page_size=10,
+        output_dir=str(tmp_path / "baank_net"),
+    )
+    scraper = BaankNetScraper(settings, source_config=source_config)
+
+    with patch(
+        "utils.http_client.urlopen",
+        return_value=mock_urlopen_response(body=json.dumps(anomalous_page).encode("utf-8")),
+    ):
+        with pytest.raises(ScrapeError, match="Persistent anomaly"):
+            scraper.run()
 
 
 def test_batch_size_respects_source_override_and_contract_cap():

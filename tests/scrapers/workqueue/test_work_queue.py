@@ -4,10 +4,18 @@ import json
 
 import pytest
 
+from scrapers.workers.failure_policy import WorkFailureAction, classify_work_failure
 from scrapers.workqueue.backoff import release_delay_seconds
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import KIND_ENUMERATION_COMPLETE, PropertyWorkItem
-from scrapers.workers.failure_policy import WorkFailureAction, classify_work_failure
+
+
+@pytest.mark.parametrize("handles", [[], ["invalid-handle"], ["dlq-handle-not-a-number"]])
+def test_invalid_dlq_deletion_does_not_clear_evidence(handles):
+    queue = InMemoryPropertyWorkQueue()
+    queue.simulate_automatic_redrive("run-1", "a")
+    queue.delete_dead_letter(handles)
+    assert len(queue.dead_letters) == 1
 
 
 def test_property_work_item_wire_round_trip():

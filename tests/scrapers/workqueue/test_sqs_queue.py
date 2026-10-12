@@ -66,6 +66,16 @@ def test_delete_ignores_invalid_receipt_handles():
     queue.delete(["stale-handle"])
 
 
+@pytest.mark.parametrize("code", ["ReceiptHandleIsInvalid", "InvalidParameterValue", "InternalError"])
+def test_heartbeat_failure_is_reported_for_ownership_control(code):
+    client = MagicMock()
+    client.change_message_visibility_batch.return_value = {
+        "Failed": [{"Id": "0", "Code": code, "Message": "extension failed"}],
+    }
+    with pytest.raises(WorkQueueError, match="change_message_visibility_batch failed"):
+        _queue(client).heartbeat(["handle"], seconds=90)
+
+
 def test_enqueue_many_caps_partial_send_retries():
     client = MagicMock()
     client.send_message_batch.return_value = {

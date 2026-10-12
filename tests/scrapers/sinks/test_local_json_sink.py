@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from config.settings import Settings
-from ingestion.v1.batching import BatchMeta
+from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from ingestion.v1.serializer import serialize_record
 from scrapers.sinks.local_json import LocalJsonBatchSink
 from scrapers.sources.baank_net import BaankNetScraper
@@ -48,7 +48,17 @@ def test_local_json_sink_writes_wrapper_and_validates_wire(tmp_path, batch_reque
         "sequence": 1,
         "records": [wire],
     }
-    sink.accept_batch(batch, meta=_meta(1, 1))
+    result = sink.accept_batch(batch, meta=_meta(1, 1))
+
+    assert result.sequence == 1
+    assert result.created is True
+    assert result.is_replay is False
+    assert result.record_count == 1
+    assert result.valid_count == 1
+    assert result.invalid_count == 0
+    assert len(result.results) == 1
+    assert result.results[0].record_key == wire["recordKey"]
+    assert result.results[0].status == "VALID"
 
     batch_path = sink.run_dir / "batch-0001.json"
     assert batch_path.is_file()
@@ -58,6 +68,12 @@ def test_local_json_sink_writes_wrapper_and_validates_wire(tmp_path, batch_reque
     assert envelope["recordCount"] == 1
     assert envelope["idempotencyKey"] == "run-abc:0001"
     validate_against_schema(envelope["request"], batch_request_schema)
+
+    # Replay
+    replay_result = sink.accept_batch(batch, meta=_meta(1, 1))
+    assert replay_result.sequence == 1
+    assert replay_result.created is False
+    assert replay_result.is_replay is True
 
 
 def test_local_json_sink_writes_run_summary(tmp_path):
@@ -70,7 +86,6 @@ def test_local_json_sink_writes_run_summary(tmp_path):
         "records": [wire],
     }
     sink.accept_batch(batch, meta=_meta(1, 1))
-    from ingestion.v1.batching import BatchRunSummary
 
     summary = BatchRunSummary(
         client_run_id="run-abc",

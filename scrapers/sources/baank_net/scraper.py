@@ -8,43 +8,27 @@ from typing import ClassVar
 from urllib.parse import urlencode
 
 from config.settings import Settings
-from ingestion.v1.batching import BatchBuffer, BatchRunSummary
 from ingestion.assets import RecordAssetUploader
-from scrapers.sources.baank_net.source_snapshot import BaankNetSourceSnapshot
-from ingestion.v1.inventory import (
-    DiscoveryInventory,
-)
+from ingestion.v1.batching import BatchBuffer, BatchRunSummary
+from ingestion.v1.inventory import DiscoveryInventory
 from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointStore, CrawlCheckpoint
-from scrapers.crawl.run_metrics import (
-    RunMetrics,
-    record_source_http_retry,
-)
+from scrapers.crawl.run_metrics import RunMetrics, record_source_http_retry
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
-from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workers.processor import (
-    PropertyWorkQueueProcessor,
-    RunFailureReporter,
-)
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.session import WorkerRunSession
+from scrapers.sources.baank_net import detail_fetch, request_builder
 from scrapers.sources.baank_net.config import BaankNetConfig
 from scrapers.sources.baank_net.config_loader import load_baank_net_config
-from scrapers.sources.baank_net.constants import (
-    API_BASE_URL,
-    SOURCE_LISTING_PREFIX,
+from scrapers.sources.baank_net.constants import API_BASE_URL, SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.discovery import (
+    page as page_parser,
+    persistence as discovery_persistence,
+    walk as discovery_walk,
 )
-from scrapers.sources.baank_net import detail_fetch
-from scrapers.sources.baank_net import request_builder
-from scrapers.sources.baank_net.discovery import page as page_parser
-from scrapers.sources.baank_net.discovery import persistence as discovery_persistence
-from scrapers.sources.baank_net.discovery import walk as discovery_walk
 from scrapers.sources.baank_net.mapping import listing_pipeline
 from scrapers.sources.baank_net.mapping.json_guards import extract_properties
 from scrapers.sources.baank_net.mapping.record import MappingIssue
@@ -55,8 +39,19 @@ from scrapers.sources.baank_net.models import (
     DiscoveryRunResult,
     RunState,
 )
-from scrapers.sources.baank_net.run import finalization as run_finalization
+from scrapers.sources.baank_net.run import (
+    finalization as run_finalization,
+    identity,
+    lifecycle,
+    wiring,
+)
 from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
+from scrapers.sources.baank_net.source_snapshot import BaankNetSourceSnapshot
+from scrapers.workers.processor import PropertyWorkQueueProcessor, RunFailureReporter
+from scrapers.workers.session import WorkerRunSession
+from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.workers.stores import RunOutcomeStore
+from scrapers.workqueue.base import PropertyWorkQueue
 from utils.http_client import HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
 from utils.logger import redact_url
@@ -246,12 +241,10 @@ class BaankNetScraper(BaseScraper):
         )
 
     def _open_crawl_run_context(self, *, drain_queue: bool) -> CrawlRunContext:
-        from scrapers.sources.baank_net.run import lifecycle
 
         return lifecycle.open_crawl_run_context(self, drain_queue=drain_queue)
 
     def _drain_work_queue_at_start(self, ctx: CrawlRunContext) -> None:
-        from scrapers.sources.baank_net.run import lifecycle
 
         lifecycle.drain_work_queue_at_start(self, ctx)
 
@@ -260,7 +253,6 @@ class BaankNetScraper(BaseScraper):
         ctx: CrawlRunContext,
         collected: list[AuctionSubmission],
     ) -> Callable[[list[BaankNetListingRef], int], None]:
-        from scrapers.sources.baank_net.run import lifecycle
 
         return lifecycle.on_page_listings(self, ctx, collected)
 
@@ -270,7 +262,6 @@ class BaankNetScraper(BaseScraper):
         should_continue: Callable[[], bool] | None,
         collected: list[AuctionSubmission],
     ) -> Callable[[int], None]:
-        from scrapers.sources.baank_net.run import lifecycle
 
         return lifecycle.on_page_accepted(self, ctx, should_continue, collected)
 
@@ -282,7 +273,6 @@ class BaankNetScraper(BaseScraper):
         run_aborted: bool,
         started: float,
     ) -> None:
-        from scrapers.sources.baank_net.run import lifecycle
 
         lifecycle.close_crawl_run(
             self,
@@ -293,12 +283,10 @@ class BaankNetScraper(BaseScraper):
         )
 
     def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
-        from scrapers.sources.baank_net.run import lifecycle
 
         lifecycle.settle_final_discovery(self, run_aborted=run_aborted, started=started)
 
     def _finish_enumeration(self, ctx: CrawlRunContext) -> None:
-        from scrapers.sources.baank_net.run import lifecycle
 
         lifecycle.finish_enumeration(self, ctx)
 
@@ -330,7 +318,6 @@ class BaankNetScraper(BaseScraper):
         should_continue: Callable[[], bool] | None = None,
         drain_queue: bool,
     ) -> list[AuctionSubmission]:
-        from scrapers.sources.baank_net.run import lifecycle
 
         return lifecycle.execute_crawl(
             self,
@@ -339,12 +326,10 @@ class BaankNetScraper(BaseScraper):
         )
 
     def _create_checkpoint_store(self) -> CheckpointStore:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_checkpoint_store(self)
 
     def _processed_marker_store(self, client_run_id: str) -> RunOutcomeStore:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.processed_marker_store(self, client_run_id)
 
@@ -353,7 +338,6 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore,
         resume_id: str,
     ) -> CrawlCheckpoint:
-        from scrapers.sources.baank_net.run import identity
 
         return identity.load_resume_checkpoint(self, checkpoint_store, resume_id)
 
@@ -362,7 +346,6 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore,
         resume_id: str,
     ) -> CrawlRunIdentity:
-        from scrapers.sources.baank_net.run import identity
 
         return identity.resume_run_identity(self, checkpoint_store, resume_id)
 
@@ -370,7 +353,6 @@ class BaankNetScraper(BaseScraper):
         self,
         checkpoint_store: CheckpointStore,
     ) -> CrawlRunIdentity:
-        from scrapers.sources.baank_net.run import identity
 
         return identity.new_run_identity(self, checkpoint_store)
 
@@ -378,7 +360,6 @@ class BaankNetScraper(BaseScraper):
         self,
         checkpoint_store: CheckpointStore,
     ) -> CrawlRunIdentity:
-        from scrapers.sources.baank_net.run import identity
 
         return identity.resolve_run_identity(self, checkpoint_store)
 
@@ -418,7 +399,6 @@ class BaankNetScraper(BaseScraper):
         batch_sink: BatchSink,
         starting_sequence: int | None = None,
     ) -> BatchBuffer:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_batch_buffer(
             self,
@@ -428,22 +408,18 @@ class BaankNetScraper(BaseScraper):
         )
 
     def _effective_batch_size(self, batch_sink: BatchSink) -> int:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.effective_batch_size(self, batch_sink)
 
     def _resolve_scraper_credential(self) -> str | None:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.resolve_scraper_credential(self)
 
     def _create_batch_sink(self, identity: CrawlRunIdentity) -> BatchSink:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_batch_sink(self, identity)
 
     def _create_property_work_queue(self) -> PropertyWorkQueue:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_property_work_queue_for(self)
 
@@ -451,7 +427,6 @@ class BaankNetScraper(BaseScraper):
         self,
         batch_sink: BatchSink,
     ) -> RecordAssetUploader | None:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_asset_uploader(self, batch_sink)
 
@@ -460,7 +435,6 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore,
         batch_sink: BatchSink,
     ) -> None:
-        from scrapers.sources.baank_net.run import wiring
 
         wiring.bind_server_crawl_run(self, checkpoint_store, batch_sink)
 
@@ -470,7 +444,6 @@ class BaankNetScraper(BaseScraper):
         batch_sink: BatchSink,
         identity: CrawlRunIdentity,
     ) -> int:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.resolve_starting_batch_sequence(
             self,
@@ -485,7 +458,6 @@ class BaankNetScraper(BaseScraper):
         *,
         batch_sink: BatchSink,
     ) -> int:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.durable_last_accepted_batch_sequence(
             self,
@@ -562,7 +534,7 @@ class BaankNetScraper(BaseScraper):
             return
 
         for batch, meta in trailing:
-            handoff.submit_batch(
+            accept_result = handoff.submit_batch(
                 batch_sink,
                 batch,
                 meta,
@@ -571,18 +543,12 @@ class BaankNetScraper(BaseScraper):
             )
             batch_buffer.commit_accepted(meta)
             if queue_processor is not None:
-                record_keys = [
-                    record["recordKey"]
-                    for record in batch.get("records", [])
-                    if isinstance(record.get("recordKey"), str)
-                ]
-                queue_processor.complete_batch(record_keys)
+                queue_processor.complete_batch(accept_result)
 
     def _create_handoff_coordinator(
         self,
         metrics: RunMetrics | None = None,
     ) -> PageHandoffCoordinator:
-        from scrapers.sources.baank_net.run import wiring
 
         return wiring.create_handoff_coordinator(self, metrics)
 
@@ -591,7 +557,6 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore,
         client_run_id: str,
     ) -> CrawlRunIdentity:
-        from scrapers.sources.baank_net.run import identity
 
         return identity.attach_worker_identity(self, checkpoint_store, client_run_id)
 

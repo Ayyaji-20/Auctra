@@ -12,7 +12,14 @@ from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetLookupResult, AssetUploadUrlResult, IngestionService
 from services.auctra_api.models import AssetLookupFileResult
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME, DEFAULT_PHOTO_MIME, SOURCE_SNAPSHOT_MIME
-from utils.binary_http import HeadEtagResult, OversizedAssetError, download_bytes, head_etag, put_bytes
+from utils.binary_http import (
+    HeadEtagResult,
+    OversizedAssetError,
+    download_bytes,
+    head_etag,
+    put_bytes,
+)
+from utils.bounded_read import validate_byte_limit
 from utils.checksum import sha256_hex
 from utils.logger import redact_url
 
@@ -58,7 +65,7 @@ def _stored_asset_ref(
         original_filename=original_filename,
     )
 
-#Skip if the asset is a video file based on its MIME type or file extension.
+# Skip if the asset is a video file based on its MIME type or file extension.
 def _is_skipped_video_asset(document: DocumentRef) -> bool:
     mime = (document.mime_type or "").strip().lower()
     if mime.startswith("video/"):
@@ -132,11 +139,17 @@ class RecordAssetUploader:
         *,
         download_timeout: float = 60.0,
         upload_timeout: float = 120.0,
+        download_max_bytes: int = 25 * 1024 * 1024,
+        diagnostic_max_bytes: int = 16 * 1024,
         source_headers: dict[str, str] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self._service = service
         self._crawl_run_id = crawl_run_id
+        validate_byte_limit(download_max_bytes)
+        validate_byte_limit(diagnostic_max_bytes)
+        self._download_max_bytes = download_max_bytes
+        self._diagnostic_max_bytes = diagnostic_max_bytes
         self._download_timeout = download_timeout
         self._upload_timeout = upload_timeout
         self._source_headers = source_headers
@@ -417,6 +430,7 @@ class RecordAssetUploader:
                 url,
                 headers=self._source_headers,
                 timeout=self._download_timeout,
+                diagnostic_max_bytes=self._diagnostic_max_bytes,
             )
         except Exception as exc:
             self._logger.warning(
@@ -554,6 +568,7 @@ class RecordAssetUploader:
             body,
             headers=dict(mint.upload_headers),
             timeout=self._upload_timeout,
+            diagnostic_max_bytes=self._diagnostic_max_bytes,
         )
         self._logger.info(
             "Asset PUT to S3 recordKey=%s assetId=%s key=%s bytes=%d",
@@ -595,7 +610,8 @@ class RecordAssetUploader:
                 url,
                 headers=self._source_headers,
                 timeout=self._download_timeout,
-                max_bytes=max_bytes,
+                diagnostic_max_bytes=self._diagnostic_max_bytes,
+                max_bytes=min(max_bytes, self._download_max_bytes) if max_bytes is not None else self._download_max_bytes,
             )
         except OversizedAssetError:
             raise

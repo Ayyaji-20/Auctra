@@ -6,7 +6,10 @@ import pytest
 
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from scrapers.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
+from scrapers.workqueue.heartbeat import WorkerControl
+from scrapers.workqueue.lease import OwnershipUncertainError
 from services.auctra_api import ApiEnvelopeError, ApiTransportError
+from services.auctra_api.models import BatchAcceptResult, RecordResult
 from utils.json_types import JsonObject
 
 CLIENT_RUN_ID = "run-handoff"
@@ -171,3 +174,59 @@ def test_failed_second_batch_leaves_buffer_uncommitted():
 
     assert buffer.last_sequence == 1
     assert buffer.batch_count == 1
+
+
+def test_submit_batch_returns_structured_result():
+
+    expected = BatchAcceptResult(
+        crawl_run_id=CLIENT_RUN_ID,
+        batch_id=f"{CLIENT_RUN_ID}:0001",
+        sequence=1,
+        status="ACCEPTED",
+        record_count=1,
+        valid_count=1,
+        invalid_count=0,
+        results=[RecordResult(record_key="key-1", status="VALID")],
+        created=True,
+    )
+
+    class _SinkWithResult:
+        def accept_batch(self, batch, *, meta):
+            return expected
+
+    coordinator = PageHandoffCoordinator(
+        HandoffConfig(max_attempts=1, base_delay_seconds=0.001, max_delay_seconds=0.001),
+        sleep=lambda _delay: None,
+    )
+
+    res = coordinator.submit_batch(_SinkWithResult(), _batch(1), _meta(1))
+    assert res is expected
+    assert res.sequence == 1
+    assert res.is_replay is False
+
+    buffer = BatchBuffer(1, client_run_id=CLIENT_RUN_ID, source_name="BAANKNET", scope=SCOPE)
+    page_results = coordinator.submit_page_batches(
+        _SinkWithResult(),
+        [(_batch(1), _meta(1))],
+        buffer=buffer,
+        page=1,
+    )
+    assert len(page_results) == 1
+    assert page_results[0] is expected
+
+
+def test_ownership_escalation_prevents_remote_submission_retry():
+    control = WorkerControl()
+    class UncertainSink(_FlakySink):
+        def accept_batch(self, batch, *, meta):
+            self.attempts += 1
+            control.signal_ownership_uncertain()
+            raise ApiTransportError("accepted response lost", status_code=503)
+    sink = UncertainSink()
+    sleeps = []
+    handoff = PageHandoffCoordinator(HandoffConfig(), sleep=sleeps.append)
+    handoff.before_attempt = control.check
+    with pytest.raises(OwnershipUncertainError):
+        handoff.submit_batch(sink, _batch(), _meta())
+    assert sink.attempts == 1
+    assert sleeps == []

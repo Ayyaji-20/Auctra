@@ -219,8 +219,30 @@ pytest -m integration tests/integration/test_baanknet_e2e.py -q
 
 ---
 
+## 11. Run Inactivity Expiration & Cancellation Policy
+
+### Inactivity vs. Freshness Distinction
+- **Policy Definition**: A run is cancelled after **24 hours without meaningful progress**, NOT based on total run age.
+- **Meaningful Progress**:
+  - Discovery: successfully advancing to a new page and durably recording page enumeration/enqueue.
+  - Processing: durably recording a new property outcome.
+  - Heartbeats, SQS polling, retries, and checkpoint saves **do not** advance progress timestamps.
+- **Long-Running Crawls**: A month-old run that continues to advance every few hours remains active and is never cancelled. A separate snapshot or max run age policy would be required if bounding total lifespan is desired.
+
+### Timestamp Comparisons & State Invariants
+- **Parsed UTC Datetimes**: All progress comparisons (`_parse_iso_utc`, `checkpoint_last_progress_at`) parse ISO strings into timezone-aware UTC `datetime` objects before comparing or merging. Raw string comparisons are avoided.
+- **State Machine Invariants**:
+  - `completed` runs stay completed forever; they cannot become cancelling, cancelled, or active.
+  - `cancelled` runs stay cancelled forever; late arrivals or stale completion proposals cannot resurrect them.
+  - `cancelling` runs cannot regress to `active`.
+  - Stale successful-completion handoffs cannot overwrite an active cancellation.
+- **Indefinite Tombstone Retention**: Cancellation checkpoint records are retained indefinitely to prevent delayed or redriven SQS messages from resurrecting closed runs.
+
+---
+
 ## Related docs
 
 - [BAANKNET_RUN_COMMAND.md](BAANKNET_RUN_COMMAND.md) — scheduler command
 - [BAANKNET_RUNTIME_POLICY.md](BAANKNET_RUNTIME_POLICY.md) — `/me` scheduling
 - [INGESTION_CONTRACT_V1.md](INGESTION_CONTRACT_V1.md) — wire contract
+

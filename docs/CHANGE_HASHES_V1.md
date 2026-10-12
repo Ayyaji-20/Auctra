@@ -37,12 +37,14 @@ Both digests are SHA-256 over a canonical JSON object (`sort_keys=True`, compact
 | `possessionStatus` | `property.occupancy_status` |
 | `externalPropertyId` | `external_property_id` |
 | `imageIds` | Stable image ids, sorted (e.g. `{propertyDetailId}:{fileId}`) |
-| `ownershipType`, `titleDeedType` | `property.ownership_type`, `property.title_deed_type` |
+| `ownershipType`, `ownershipOfProperty`, `titleDeedType` | `property.ownership_type`, `property.ownership_of_property`, `property.title_deed_type` |
 | `ownerName`, `borrowerName`, `borrowerAddress`, `guarantorName`, `guarantorAddress` | party fields on `property` |
 | `latitude`, `longitude`, `nearestLandmark` | geo / landmark on `property` |
 | `isCorner`, `facing`, `furnishing`, `floor`, `totalFloors`, `unitsOnFloor`, `rooms`, `bathrooms`, `carParking` | unit detail on `property` |
 | `amenities` | sorted normalized `property.amenities` |
 | `projectName`, `developerName`, `ageOfConstruction`, `waterAvailability`, `electricityStatus`, `highlights` | enrichment on `property` |
+| `pricePerSqFeet` | `{value}:{currency}` when `property.price_per_sq_feet` is present, else `""` |
+| `indicativeMarketValue` | `{value}:{currency}` when `auction.indicative_market_value` is present, else `""` |
 | `symbolicPossessionOn`, `physicalPossessionOn` | possession dates on `property` |
 | `assetClass` | `auction.asset_class` |
 | `documents` | sorted fingerprints `{documentType}:{checksumSha256}` or `{documentType}:id:{sourceDocumentId}` or `{documentType}:url:{sourceUrl}` |
@@ -108,3 +110,26 @@ Listing identity (`recordKey`) must remain stable when only auction fields chang
 ## Tests
 
 Pinned digests and behavior vectors: [`tests/ingestion/v1/test_hashes.py`](../tests/ingestion/v1/test_hashes.py).
+
+## Local backend contract verification
+
+The local `auctra-api/contracts/ingestion/v1` schemas accept these optional,
+nullable fields. The scraper omits them when evidence is absent.
+
+| Wire location | Scraper representation and meaning |
+| --- | --- |
+| `property.ownershipOfProperty` | Text, maximum 500 characters; source ownership description |
+| `property.pricePerSqFeet` | Money object: decimal-string `amount` in `currency` per square foot |
+| `auction.indicativeMarketValue` | Money object: decimal-string total `amount` in `currency` |
+
+Both money fields carry `auction.currency` (normally INR), without conversion.
+The local backend also accepts scalar numeric/decimal-string money values; the
+scraper uses objects to make currency explicit. These three fields remain in
+the listing hash projection, including currency for the money values. Existing
+hash behavior tests verify changes, rounding, and currency sensitivity.
+
+The manifest's original checksum covers fixtures only. `manifest.pin.json`
+therefore also pins canonical schema checksums and their aggregate revision.
+Preflight and runtime share the resolved validator from the caller's settings.
+This verifies the local backend snapshot; deployed revision confirmation remains
+an operational prerequisite before production rollout.

@@ -152,8 +152,17 @@ def test_start_run_then_submit_batch(mock_urlopen):
     sink = HttpBatchSink.start_run(
         _api_config(), _run_start_request(), idempotency_key=CLIENT_RUN_ID
     )
-    sink.accept_batch(_batch(), meta=_meta())
+    result = sink.accept_batch(_batch(), meta=_meta())
 
+    assert result.crawl_run_id == CRAWL_RUN_ID
+    assert result.sequence == 1
+    assert result.created is True
+    assert result.is_replay is False
+    assert result.valid_count == 1
+    assert result.invalid_count == 0
+    assert len(result.results) == 1
+    assert result.results[0].record_key == "BAANKNET:293156"
+    assert result.results[0].status == "VALID"
     assert sink.crawl_run_id == CRAWL_RUN_ID
     assert sink.max_batch_records == 100
     assert sink.server_last_accepted_sequence == 0

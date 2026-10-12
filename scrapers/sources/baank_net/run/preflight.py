@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import jsonschema
+from referencing.exceptions import Unresolvable
+
 from config.settings import Settings
 from ingestion.v1.validation import verify_schemas_exist
 from scrapers.sources.baank_net.config import BaankNetConfig
@@ -40,4 +43,7 @@ def validate_run_preflight(
     """Fail fast on settings the run command cannot honor."""
     validate_http_sink_settings(settings)
     validate_run_mode_vs_scope(settings, source_config)
-    verify_schemas_exist(settings)
+    try:
+        verify_schemas_exist(settings)
+    except (OSError, ValueError, jsonschema.exceptions.SchemaError, Unresolvable) as exc:
+        raise PreflightError(f"Invalid ingestion contract configuration: {exc}") from exc

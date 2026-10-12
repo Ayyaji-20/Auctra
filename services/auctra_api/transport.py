@@ -29,12 +29,15 @@ class ApiTransport:
         http_client: HttpClient | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
+        self.contract_validator = config.validator
         self._logger = logger or get_logger("auctra_api")
         self._http = http_client or HttpClient(
             config.normalized_base_url,
             default_headers={"Authorization": config.authorization_header},
             timeout=config.timeout,
             retries=config.retries,
+            max_response_bytes=config.max_response_bytes,
+            diagnostic_max_bytes=config.diagnostic_max_bytes,
             logger=self._logger,
         )
 

@@ -1,3 +1,5 @@
+# Sleep between shutdown checks so Ctrl+C stays responsive.
+
 from __future__ import annotations
 
 import logging
@@ -8,13 +10,12 @@ from enum import Enum
 from typing import Callable, Protocol
 
 from scrapers.base.daemon_config import DaemonConfig
-from scrapers.base.exceptions import CrawlPausedError, ScrapeError
+from scrapers.base.exceptions import CrawlCancelledError, CrawlPausedError, ScrapeError
 from scrapers.base.runtime_config import ScraperRuntimeConfig, log_runtime_policy
 from scrapers.handoff import HandoffError
 from utils.interrupt_signals import install_interrupt_handlers
 from utils.logger import get_logger
 
-# Sleep between shutdown checks so Ctrl+C stays responsive.
 SHUTDOWN_CHECK_SECONDS = 1.0
 
 
@@ -178,6 +179,9 @@ def handle_run_crawl(
     except CrawlPausedError:
         ctx.logger.info("Crawl paused; returning to config wait loop")
         return
+    except CrawlCancelledError as exc:
+        ctx.logger.warning("Crawl cancelled (%s); returning to config wait loop", exc)
+        return
     except ScrapeError as exc:
         label = (
             "Batch handoff failed" if isinstance(exc, HandoffError) else "Crawl failed"
@@ -228,6 +232,7 @@ def run_daemon_loop(
     shutdown: ShutdownController | None = None,
     now_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
+    maintenance_callback: Callable[[], None] | None = None,
 ) -> None:
     """Poll runtime config and drive the state machine until shutdown."""
     ctx = DaemonContext(
@@ -249,6 +254,13 @@ def run_daemon_loop(
 
     try:
         while True:
+            if maintenance_callback is not None:
+                try:
+                    maintenance_callback()
+                except Exception:
+                    ctx.logger.exception(
+                        "Daemon maintenance callback failed; continuing loop"
+                    )
             runtime = poll_runtime_config(config_client, logger=ctx.logger)
             state = resolve_daemon_state(
                 runtime,
@@ -261,3 +273,4 @@ def run_daemon_loop(
         ctx.shutdown.requested = True
 
     ctx.logger.warning("Daemon shutting down")
+

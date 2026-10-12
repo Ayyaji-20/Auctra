@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from ingestion.v1.batching import BatchMeta, BatchRunSummary
 from ingestion.v1.paths import api_contracts_root
-from ingestion.v1.validation import validate_batch_request
+from ingestion.v1.validation import ContractValidator, validate_batch_request
+from services.auctra_api.models import BatchAcceptResult, RecordResult
 from utils.atomic_json import atomic_write_json
 from utils.json_types import JsonObject
 
@@ -19,10 +19,11 @@ class LocalBatchFile:
     sequence: int
     path: Path
 
-#Writes contract-valid wire batches to local JSON for dev and offline validation.
+# Writes contract-valid wire batches to local JSON for dev and offline validation.
 class LocalJsonBatchSink:
 
-    def __init__(self, output_dir: Path, *, client_run_id: str) -> None:
+    def __init__(self, output_dir: Path, *, client_run_id: str, validator: ContractValidator | None = None) -> None:
+        self._validator = validator or ContractValidator(api_contracts_root())
         self._run_dir = output_dir / client_run_id
         self._run_dir.mkdir(parents=True, exist_ok=True)
         self._written: list[LocalBatchFile] = []
@@ -35,8 +36,10 @@ class LocalJsonBatchSink:
     def written_batches(self) -> list[LocalBatchFile]:
         return list(self._written)
 
-    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
-        validate_batch_request(batch)
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> BatchAcceptResult:
+        validate_batch_request(batch, validator=self._validator)
+        path = self._run_dir / f"batch-{meta.sequence:04d}.json"
+        is_replay = path.is_file()
         envelope = {
             "sourceName": meta.source_name,
             "clientRunId": meta.client_run_id,
@@ -45,7 +48,6 @@ class LocalJsonBatchSink:
             "recordCount": meta.record_count,
             "request": batch,
         }
-        path = self._run_dir / f"batch-{meta.sequence:04d}.json"
         atomic_write_json(path, envelope)
         self._written.append(LocalBatchFile(sequence=meta.sequence, path=path))
         logger.info(
@@ -53,6 +55,31 @@ class LocalJsonBatchSink:
             meta.sequence,
             meta.record_count,
             path,
+        )
+        records = [
+            r for r in batch.get("records", [])
+            if isinstance(r, dict)
+        ]
+        record_results = [
+            RecordResult(
+                record_key=str(r.get("recordKey", "")),
+                status=str(r.get("status", "VALID")),
+                errors=list(r.get("errors", [])),
+            )
+            for r in records
+        ]
+        valid_count = sum(1 for item in record_results if not item.invalid)
+        invalid_count = sum(1 for item in record_results if item.invalid)
+        return BatchAcceptResult(
+            crawl_run_id=meta.client_run_id,
+            batch_id=meta.batch_id,
+            sequence=meta.sequence,
+            status="ACCEPTED",
+            record_count=len(records),
+            valid_count=valid_count,
+            invalid_count=invalid_count,
+            results=record_results,
+            created=not is_replay,
         )
 
     def write_run_summary(self, summary: BatchRunSummary) -> None:
@@ -69,7 +96,7 @@ class LocalJsonBatchSink:
             "error": summary.error,
             "isComplete": summary.is_complete,
             "discoveredCount": summary.discovered_count,
-            "contractVersion": _contract_version_from_manifest(),
+            "contractVersion": self._validator.contract_version,
             "batchPaths": [
                 str(item.path.relative_to(self._run_dir))
                 for item in sorted(self._written, key=lambda b: b.sequence)
@@ -87,7 +114,7 @@ class LocalJsonBatchSink:
         )
 
 
-#Return the highest batch sequence already written for a local run.
+# Return the highest batch sequence already written for a local run.
 def max_accepted_batch_sequence(run_dir: Path) -> int:
     if not run_dir.is_dir():
         return 0
@@ -100,11 +127,3 @@ def max_accepted_batch_sequence(run_dir: Path) -> int:
             continue
         last_sequence = max(last_sequence, sequence)
     return last_sequence
-
-
-def _contract_version_from_manifest() -> str:
-    manifest_path = api_contracts_root() / "manifest.json"
-    if not manifest_path.is_file():
-        return "1.0"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return str(manifest.get("contractVersion", "1.0"))

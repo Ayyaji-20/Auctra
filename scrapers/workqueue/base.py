@@ -16,6 +16,15 @@ class PropertyWorkQueue(Protocol):
 
     def heartbeat(self, receipt_handles: list[str], *, seconds: int) -> None: ...
 
+    def publish_dead_letter(
+        self,
+        item: ReceivedWorkItem,
+        *,
+        reason: str,
+        error_code: str,
+        error_message: str,
+    ) -> None: ...
+
     def dead_letter(
         self,
         item: ReceivedWorkItem,
@@ -24,6 +33,12 @@ class PropertyWorkQueue(Protocol):
         error_code: str,
         error_message: str,
     ) -> None: ...
+
+    def receive_dead_letter(
+        self, *, max_messages: int = 10
+    ) -> list[ReceivedWorkItem]: ...
+
+    def delete_dead_letter(self, receipt_handles: list[str]) -> None: ...
 
     def pending_count(self) -> int: ...
 

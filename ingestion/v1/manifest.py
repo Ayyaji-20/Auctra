@@ -5,9 +5,10 @@ from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION, PINNED_MANIFEST_CHECKSUM
 from ingestion.v1.paths import api_contracts_root, manifest_pin_path
+from ingestion.v1.validation import ContractValidator
 
 
-def load_pin() -> dict[str, str]:
+def load_pin() -> dict:
     return json.loads(manifest_pin_path().read_text(encoding="utf-8"))
 
 
@@ -28,3 +29,5 @@ def assert_manifest_pin_matches_api() -> None:
     assert manifest["contractVersion"] == CONTRACT_VERSION
     assert pin["manifestChecksum"] == PINNED_MANIFEST_CHECKSUM
     assert manifest["checksum"] == pin["manifestChecksum"]
+    # The backend fixture checksum alone does not identify schema definitions.
+    ContractValidator(api_contracts_root()).verify()

@@ -1,19 +1,22 @@
+# Persists one checkpoint JSON file per clientRunId.
+
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scrapers.crawl.checkpoint import (
     CheckpointError,
     CrawlCheckpoint,
+    checkpoint_last_progress_at,
     reconcile_checkpoint_transition,
 )
 from utils.atomic_json import atomic_write_json
 from utils.file_lock import InterProcessFileLock
 
 
-#Persists one checkpoint JSON file per clientRunId.
 class LocalFileCheckpointStore:
 
     def __init__(
@@ -115,5 +118,54 @@ class LocalFileCheckpointStore:
 
         return self.update(client_run_id, mutate)
 
+    def request_cancellation_if_expired(
+        self,
+        client_run_id: str,
+        *,
+        max_idle_hours: int,
+        now: datetime | None = None,
+        reason: str = "CHECKPOINT_EXPIRED",
+    ) -> tuple[CrawlCheckpoint | None, bool]:
+        """Atomically check expiration and transition to cancelling under the file lock."""
+        with InterProcessFileLock(self.lock_path_for(client_run_id)):
+            current = self.load(client_run_id)
+            if current is None:
+                return None, False
+            if current.status != "active":
+                return current, False
+            if self._after_locked_read is not None:
+                self._after_locked_read(current)
+
+            ref_now = now or datetime.now(timezone.utc)
+            last_progress = checkpoint_last_progress_at(current)
+            if ref_now - last_progress >= timedelta(hours=max_idle_hours):
+                cancelling = current.request_cancellation(
+                    reason=reason,
+                    requested_at=ref_now.replace(microsecond=0).isoformat(),
+                )
+                saved = reconcile_checkpoint_transition(current, cancelling)
+                if saved != current:
+                    self._replace(saved)
+                return saved, True
+            return current, False
+
+    def mark_cancelled(
+        self,
+        client_run_id: str,
+        *,
+        reason: str | None = None,
+        backend_confirmed: bool = False,
+        ended_at: str | None = None,
+    ) -> CrawlCheckpoint | None:
+        def mutate(current: CrawlCheckpoint) -> CrawlCheckpoint:
+            return current.mark_cancelled(
+                reason=reason,
+                backend_confirmed=backend_confirmed,
+                ended_at=ended_at,
+            )
+
+        return self.update(client_run_id, mutate)
+
     def _replace(self, checkpoint: CrawlCheckpoint) -> None:
         atomic_write_json(self.path_for(checkpoint.client_run_id), checkpoint.to_wire())
+

@@ -1,3 +1,5 @@
+# Submits bounded batches to the ingestion API under a started crawl run.
+
 from __future__ import annotations
 
 import logging
@@ -11,11 +13,10 @@ from services.auctra_api import (
     IngestionService,
     RunStartResult,
 )
-from utils.logger import get_logger, redact_secrets
 from utils.json_types import JsonObject
+from utils.logger import get_logger, redact_secrets
 
 
-#Submits bounded batches to the ingestion API under a started crawl run.
 class HttpBatchSink:
 
     def __init__(
@@ -31,8 +32,8 @@ class HttpBatchSink:
         self._run_start = run_start
         self._logger = logger or get_logger("ingestion.http_sink")
         self._accepted: list[BatchAcceptResult] = []
-    
-    #Start (or idempotently re-attach to) a crawl run and bind a sink to it.
+
+    # Start (or idempotently re-attach to) a crawl run and bind a sink to it.
     @classmethod
     def start_run(
         cls,
@@ -114,7 +115,7 @@ class HttpBatchSink:
     def accepted_batches(self) -> list[BatchAcceptResult]:
         return list(self._accepted)
 
-    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
+    def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> BatchAcceptResult:
         if meta.client_run_id != self.client_run_id:
             raise ValueError(
                 f"Batch clientRunId {meta.client_run_id!r} does not match the crawl run "
@@ -144,6 +145,7 @@ class HttpBatchSink:
                 result.invalid_count,
                 ", ".join(result.invalid_record_keys),
             )
+        return result
 
     def fail_run(
         self,

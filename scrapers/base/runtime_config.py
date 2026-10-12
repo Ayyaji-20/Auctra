@@ -130,6 +130,9 @@ class HttpRuntimeConfigClient:
             credential=credential,
             timeout=settings.http_timeout,
             retries=settings.http_retries,
+            validator=settings.contract_validator(),
+            max_response_bytes=settings.auctra_api_max_response_bytes,
+            diagnostic_max_bytes=settings.http_diagnostic_max_bytes,
         )
         return cls(IngestionService.from_config(config))
 

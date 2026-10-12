@@ -53,6 +53,13 @@ def test_sqs_enqueue_receive_delete_round_trip(localstack_settings: Settings):
         discovered_on_page=1,
     )
 
+    # Drain any lingering messages from prior test runs in LocalStack
+    while True:
+        stale = queue.receive(max_messages=10)
+        if not stale:
+            break
+        queue.delete([m.receipt_handle for m in stale])
+
     queue.enqueue_many([item])
     received = queue.receive(max_messages=1)
     assert len(received) == 1

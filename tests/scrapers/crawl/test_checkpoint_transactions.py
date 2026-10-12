@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
+
+import pytest
 
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.crawl.checkpoint import (
@@ -329,3 +332,22 @@ def test_create_is_create_only(tmp_path):
         raise AssertionError("expected CheckpointError")
     except CheckpointError as exc:
         assert "already exists" in str(exc)
+
+
+def test_stale_worker_update_preserves_sealed_ledger():
+    base = _new_run()
+    sealed = base.with_enqueued_ids(["a"]).mark_enumeration_complete()
+    merged = reconcile_checkpoint_transition(sealed, base.with_last_accepted_batch_sequence(3))
+    assert merged.expected_ids_state == "sealed"
+    assert merged.expected_unique_count == 1
+    assert merged.enqueued_ids == {"a"}
+    assert merged.last_accepted_batch_sequence == 3
+
+
+def test_stale_discovery_cannot_extend_sealed_ledger():
+    base = _new_run()
+    sealed = base.with_enqueued_ids(["a"]).mark_enumeration_complete()
+    with pytest.raises(CheckpointError, match="sealed"):
+        reconcile_checkpoint_transition(sealed, base.with_enqueued_ids(["b"]))
+    with pytest.raises(CheckpointError, match="sealed"):
+        reconcile_checkpoint_transition(sealed, replace(sealed, expected_unique_count=2))

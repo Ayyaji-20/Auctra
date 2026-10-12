@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 import os
-
+from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ingestion.v1.constants import V1_LIMITS
+from ingestion.v1.paths import api_contracts_root
+from ingestion.v1.validation import ContractValidator, is_schema_validation_skipped
 
 
 class Settings(BaseSettings):
     scraper_request_delay_seconds: float = 1.0
     http_timeout: float = 30.0
     http_retries: int = 4
+    http_max_response_bytes: int = 8 * 1024 * 1024
+    auctra_api_max_response_bytes: int = 2 * 1024 * 1024
+    http_diagnostic_max_bytes: int = 16 * 1024
+    asset_download_max_bytes: int = 25 * 1024 * 1024
 
     # Default batch size; source configuration can override it.
     ingestion_batch_size: int = 5
@@ -30,6 +36,9 @@ class Settings(BaseSettings):
     ingestion_sink: Literal["local", "http"] = "local"
     ingestion_run_mode: Literal["INVENTORY", "TARGETED", "DEVELOPMENT"] = "TARGETED"
     ingestion_skip_schema_validation: bool = False
+    auctra_api_contracts: str | None = None
+    _contract_validator: object = PrivateAttr(default=None)
+    _contract_validator_key: tuple | None = PrivateAttr(default=None)
     scraper_version: str = "dev"
 
     # Handoff retry settings.
@@ -48,6 +57,7 @@ class Settings(BaseSettings):
     sqs_max_messages_per_receive: int = 10
     sqs_base_backoff_seconds: int = 30
     sqs_max_backoff_seconds: int = 300
+    sqs_poll_max_backoff_seconds: float = Field(default=60.0, gt=0, allow_inf_nan=False)
     sqs_final_drain_timeout_seconds: int = 7200
     sqs_circuit_breaker_threshold: int = 5
     sqs_mapping_failure_threshold: int = 5
@@ -113,6 +123,10 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
+        "http_max_response_bytes",
+        "auctra_api_max_response_bytes",
+        "http_diagnostic_max_bytes",
+        "asset_download_max_bytes",
         "daemon_polling_interval_seconds",
         "daemon_checkpoint_max_age_hours",
         "sqs_visibility_timeout_seconds",
@@ -208,6 +222,17 @@ class Settings(BaseSettings):
         if value is None or value == "":
             return None
         return value
+
+    def contract_validator(self) -> ContractValidator:
+        # Resolve once on the caller's settings, shared with every constructed client.
+
+        enabled = not is_schema_validation_skipped(self)
+        key = (self.auctra_api_contracts, enabled, self.ingestion_sink)
+        if self._contract_validator is None or self._contract_validator_key != key:
+            root = Path(self.auctra_api_contracts) if self.auctra_api_contracts else api_contracts_root()
+            self._contract_validator = ContractValidator(root, enabled=enabled)
+            self._contract_validator_key = key
+        return self._contract_validator
 
     def resolve_batch_size(self, source_batch_size: int | None = None) -> int:
         # Contract limit always wins.

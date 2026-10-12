@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
+import logging
+
 from config.settings import Settings
-from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.run_metrics import RunMetrics, record_queue_heartbeat_failure
 from scrapers.base.daemon_config import DaemonConfig
+from scrapers.base.exceptions import ScrapeError
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.crawl.run_metrics import RunMetrics, record_queue_heartbeat_failure
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.checkpoint_policy import list_awaiting_worker_checkpoints
 from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
-from scrapers.workers.processor import (
-    dead_letter_poison_message,
-    dead_letter_received_message,
-)
+from scrapers.workers.loop import PropertyWorkerLoop
+from scrapers.workers.processor import dead_letter_poison_message, dead_letter_received_message
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.workers.stores import OutcomeStoreError
 from scrapers.workqueue.backoff import release_delay_seconds
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.factory import create_property_work_queue
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.workqueue.lease import ReceiptOwnershipTracker, ReceiptStage
 from scrapers.workqueue.models import ReceivedWorkItem
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.loop import PropertyWorkerLoop
 from services.auctra_api.errors import AuctraApiError, RETRYABLE_STATUS_CODES
 from utils.logger import get_logger, redact_secrets
 
@@ -67,8 +69,11 @@ def _run_worker_loop(
             shutdown=shutdown,
         )
 
+    control = WorkerControl()
     registry = WorkerSessionRegistry(
         open_session=open_session,
+        control=control,
+        recovery_dir=scraper.checkpoint_dir / "worker-recovery",
         logger=logger,
         shutdown=shutdown,
     )
@@ -78,8 +83,14 @@ def _run_worker_loop(
         interval_seconds=settings.sqs_heartbeat_interval_seconds,
         visibility_seconds=settings.sqs_visibility_timeout_seconds,
         on_failure=lambda: record_queue_heartbeat_failure(worker_metrics),
+        on_sustained_failure=control.signal_ownership_uncertain,
     )
     heartbeat.start()
+
+    checkpoint_store = LocalFileCheckpointStore(scraper.checkpoint_dir)
+    worker_tracker = ReceiptOwnershipTracker(
+        uncertainty_requested=lambda: control.ownership_uncertain,
+    )
 
     def handle_batch(received: list[ReceivedWorkItem]) -> None:
         _dispatch_batch(
@@ -90,6 +101,9 @@ def _run_worker_loop(
             logger=logger,
             poison_metrics=poison_metrics,
             settings=settings,
+            checkpoint_store=checkpoint_store,
+            tracker=worker_tracker,
+            control=control,
         )
 
     crawl_scope = scraper.crawl_scope()
@@ -113,10 +127,16 @@ def _run_worker_loop(
         )
 
     def on_stop() -> None:
-        registry.drain_on_shutdown(
-            queue_pending=queue.pending_count(),
-            queue_in_flight=queue.not_visible_count(),
-        )
+        try:
+            if not control.ownership_uncertain:
+                registry.drain_on_shutdown(
+                    queue_pending=queue.pending_count(),
+                    queue_in_flight=queue.not_visible_count(),
+                )
+        finally:
+            # Also catches escalation during queue-depth reads or lease draining.
+            if control.ownership_uncertain:
+                registry.preserve_uncertain_sessions()
 
     def on_receipt(received_item: ReceivedWorkItem) -> None:
         heartbeat.register(received_item.receipt_handle)
@@ -130,6 +150,9 @@ def _run_worker_loop(
         idle_hook=on_idle,
         stop_hook=on_stop,
         on_receipt_hook=on_receipt,
+        ownership_tracker=worker_tracker,
+        control=control,
+        max_backoff_seconds=settings.sqs_poll_max_backoff_seconds,
     )
     try:
         loop.run_forever()
@@ -214,6 +237,55 @@ def _retry_session_start(
     queue.release(received.receipt_handle, delay_seconds=delay)
 
 
+def _cleanup_receipt_on_failure(
+    item: ReceivedWorkItem,
+    *,
+    tracker: ReceiptOwnershipTracker,
+    heartbeat: VisibilityHeartbeat,
+    queue: PropertyWorkQueue,
+    settings: Settings,
+    logger: logging.Logger,
+    backoff_delay: float | None = None,
+) -> None:
+    handle = item.receipt_handle
+    stage = tracker.get_stage(handle)
+
+    if stage == ReceiptStage.RESOLVED or tracker.is_released(handle):
+        # Resolved receipt: do nothing
+        return
+
+    if tracker.is_pending_or_uncertain(handle):
+        # Receipt owned by a pending or uncertain batch: preserve ownership and heartbeat
+        logger.info(
+            "Preserving ownership and heartbeat for receipt %s in stage %s",
+            handle,
+            stage,
+        )
+        return
+
+    # Unadmitted or early processing failure before batch ownership:
+    delay = (
+        backoff_delay
+        if backoff_delay is not None
+        else release_delay_seconds(
+            item.receive_count,
+            base_seconds=settings.sqs_base_backoff_seconds,
+            max_seconds=settings.sqs_max_backoff_seconds,
+        )
+    )
+    logger.warning(
+        "Releasing unadmitted receipt %s with backoff %.1fs",
+        handle,
+        delay,
+    )
+    heartbeat.deregister(handle)
+    try:
+        queue.release(handle, delay_seconds=int(delay))
+    except Exception as exc:
+        logger.error("Failed to release receipt %s: %s", handle, exc)
+    tracker.mark_released(handle)
+
+
 def _dispatch_batch(
     received: list[ReceivedWorkItem],
     *,
@@ -223,8 +295,22 @@ def _dispatch_batch(
     logger,
     poison_metrics: RunMetrics,
     settings: Settings,
+    checkpoint_store: LocalFileCheckpointStore | None = None,
+    tracker: ReceiptOwnershipTracker | None = None,
+    control: WorkerControl | None = None,
 ) -> None:
+    if tracker is None:
+        tracker = ReceiptOwnershipTracker()
+
+    for r in received:
+        tracker.register(r.receipt_handle)
+
     for index, item in enumerate(received):
+        if control is not None:
+            if control.ownership_uncertain:
+                tracker.mark_all_uncertain()
+            control.check()
+        handle = item.receipt_handle
         if item.item is None:
             dead_letter_poison_message(
                 queue,
@@ -233,36 +319,110 @@ def _dispatch_batch(
                 logger=logger,
                 metrics=poison_metrics,
             )
+            tracker.set_stage(handle, ReceiptStage.RESOLVED)
             continue
+        if checkpoint_store is not None:
+            chk = checkpoint_store.load(item.item.client_run_id)
+            if control is not None:
+                control.check()
+            if chk is not None and chk.status in ("cancelling", "cancelled"):
+                logger.warning(
+                    "Deleting SQS message for cancelled run clientRunId=%s propertyDetailId=%s",
+                    item.item.client_run_id,
+                    item.item.property_detail_id,
+                )
+                heartbeat.deregister(handle)
+                queue.delete([handle])
+                tracker.set_stage(handle, ReceiptStage.RESOLVED)
+                continue
+
         try:
-            session = registry.session_for(item.item.client_run_id)
-        except ScrapeError as exc:
-            if _is_retryable_session_start_error(exc):
-                _retry_session_start(
+            try:
+                session = registry.session_for(item.item.client_run_id)
+            except OutcomeStoreError as exc:
+                if control is not None:
+                    control.check()
+                logger.error(
+                    "Run %s outcome store error (%s); releasing message with backoff",
+                    item.item.client_run_id,
+                    exc,
+                )
+                heartbeat.deregister(handle)
+                queue.release(handle, delay_seconds=settings.sqs_visibility_timeout_seconds)
+                tracker.mark_released(handle)
+                continue
+            except ScrapeError as exc:
+                if control is not None:
+                    control.check()
+                if _is_retryable_session_start_error(exc):
+                    _retry_session_start(
+                        queue,
+                        item,
+                        settings=settings,
+                        heartbeat=heartbeat,
+                        logger=logger,
+                        exc=exc,
+                    )
+                    tracker.mark_released(handle)
+                    continue
+                dead_letter_received_message(
                     queue,
                     item,
-                    settings=settings,
                     heartbeat=heartbeat,
                     logger=logger,
-                    exc=exc,
+                    metrics=poison_metrics,
+                    reason=_session_start_failure_reason(exc),
+                    error_code="PERMANENT",
+                    error_message=str(exc),
                 )
+                tracker.set_stage(handle, ReceiptStage.RESOLVED)
                 continue
-            dead_letter_received_message(
-                queue,
+
+            if control is not None:
+                control.check()
+            if hasattr(session, "processor") and hasattr(session.processor, "_ownership_tracker"):
+                session.processor._ownership_tracker = tracker
+
+            if tracker.get_stage(handle) not in (
+                ReceiptStage.PENDING_BATCH,
+                ReceiptStage.ACCEPTED_AWAITING_ACK,
+            ):
+                tracker.set_stage(handle, ReceiptStage.PROCESSING)
+
+            try:
+                session.process_received(item, heartbeat=heartbeat)
+            except OutcomeStoreError as exc:
+                if control is not None:
+                    control.check()
+                logger.error(
+                    "Run %s outcome store error during processing (%s); releasing message with backoff",
+                    item.item.client_run_id,
+                    exc,
+                )
+                heartbeat.deregister(handle)
+                queue.release(handle, delay_seconds=settings.sqs_visibility_timeout_seconds)
+                tracker.mark_released(handle)
+                continue
+
+        except BaseException as exc:
+            if control is not None and control.ownership_uncertain:
+                tracker.mark_all_uncertain()
+                raise
+            _cleanup_receipt_on_failure(
                 item,
+                tracker=tracker,
                 heartbeat=heartbeat,
+                queue=queue,
+                settings=settings,
                 logger=logger,
-                metrics=poison_metrics,
-                reason=_session_start_failure_reason(exc),
-                error_code="PERMANENT",
-                error_message=str(exc),
             )
-            continue
-        
-        try:
-            session.process_received(item, heartbeat=heartbeat)
-        except BaseException:
             for remaining in received[index + 1 :]:
-                heartbeat.deregister(remaining.receipt_handle)
-                queue.release(remaining.receipt_handle, delay_seconds=0)
+                _cleanup_receipt_on_failure(
+                    remaining,
+                    tracker=tracker,
+                    heartbeat=heartbeat,
+                    queue=queue,
+                    settings=settings,
+                    logger=logger,
+                )
             raise

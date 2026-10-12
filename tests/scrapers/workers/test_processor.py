@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -10,29 +11,42 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.run_metrics import RunMetrics
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.worker import _dispatch_batch
 from scrapers.workers.processor import (
+    PendingLease,
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
 from scrapers.workers.stores import RunOutcomeStore
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from scrapers.workqueue.lease import (
+    LeaseResolution,
+    MessageLease,
+    OwnershipUncertainError,
+    ReceiptOwnershipTracker,
+    ReceiptStage,
+)
+from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
+from services.auctra_api.models import BatchAcceptResult, RecordResult
 
 
 def _processor(
     queue: InMemoryPropertyWorkQueue,
     *,
     client_run_id: str = "run-mine",
+    store: RunOutcomeStore | None = None,
+    on_outcome: Callable[[str, str], None] | None = None,
 ) -> PropertyWorkQueueProcessor:
     return PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
-        processed_store=RunOutcomeStore(),
+        processed_store=store or RunOutcomeStore(),
         metrics=RunMetrics(),
         logger=logging.getLogger("test.workqueue"),
         client_run_id=client_run_id,
         process_listing=lambda *_args, **_kwargs: None,
+        on_outcome=on_outcome,
     )
 
 
@@ -216,7 +230,6 @@ def test_circuit_breaker_reports_run_failure():
 
 
 def test_process_one_identity_resolution_failure_cleans_up():
-    from unittest.mock import patch
     queue = InMemoryPropertyWorkQueue()
     queue.enqueue_many(
         [
@@ -237,7 +250,7 @@ def test_process_one_identity_resolution_failure_cleans_up():
     )
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
-    
+
     with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
         mock_identity.side_effect = RuntimeError("identity failed")
         processor.process_one(
@@ -260,7 +273,6 @@ def test_process_one_identity_resolution_failure_cleans_up():
 
 
 def test_process_one_serialization_failure_cleans_up():
-    from unittest.mock import patch
     queue = InMemoryPropertyWorkQueue()
     queue.enqueue_many(
         [
@@ -274,7 +286,7 @@ def test_process_one_serialization_failure_cleans_up():
     )
     processor = _processor(queue)
     processor._process_listing = MagicMock(return_value=MagicMock())
-    
+
     heartbeat = VisibilityHeartbeat(
         queue,
         interval_seconds=30,
@@ -282,7 +294,7 @@ def test_process_one_serialization_failure_cleans_up():
     )
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
-    
+
     with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
         mock_identity.return_value = MagicMock(record_key="key-1")
         with patch("scrapers.workers.message_handler.serialize_record") as mock_serialize:
@@ -304,3 +316,298 @@ def test_process_one_serialization_failure_cleans_up():
             )
     assert "1001" not in processor._state.in_flight_ids
     assert received.receipt_handle not in heartbeat._handles
+
+
+def test_complete_batch_outcome_persistence_failure_retains_leases():
+    queue = InMemoryPropertyWorkQueue()
+    store = MagicMock()
+    store.flush.side_effect = RuntimeError("outcome disk write error")
+
+    processor = PropertyWorkQueueProcessor(
+        settings=Settings(_env_file=None),
+        queue=queue,
+        processed_store=store,
+        metrics=RunMetrics(),
+        logger=logging.getLogger("test"),
+        client_run_id="run-1",
+        process_listing=lambda *_a: None,
+    )
+
+    resolutions = []
+    lease1 = MessageLease("h1", on_resolve=lambda h, r: resolutions.append((h, r)))
+    lease2 = MessageLease("h2", on_resolve=lambda h, r: resolutions.append((h, r)))
+
+    processor._state.pending_leases["k1"] = PendingLease(lease=lease1, property_detail_id="p1")
+    processor._state.pending_leases["k2"] = PendingLease(lease=lease2, property_detail_id="p2")
+    processor._state.in_flight_ids.update(["p1", "p2"])
+
+    # Attempt complete_batch; persistence fails
+    with pytest.raises(RuntimeError, match="outcome disk write error"):
+        processor.complete_batch(["k1", "k2"])
+
+    # Leases must NOT be removed from pending_leases!
+    assert "k1" in processor._state.pending_leases
+    assert "k2" in processor._state.pending_leases
+    assert processor._state.pending_leases["k1"].lease.stage == ReceiptStage.ACCEPTED_AWAITING_ACK
+    assert processor._state.pending_leases["k2"].lease.stage == ReceiptStage.ACCEPTED_AWAITING_ACK
+    assert not lease1.is_resolved
+    assert not lease2.is_resolved
+    assert resolutions == []
+    assert processor._state.in_flight_ids == {"p1", "p2"}
+
+
+def test_complete_batch_deletion_failure_retains_failed_lease_for_retry():
+    queue = InMemoryPropertyWorkQueue()
+    store = RunOutcomeStore()
+
+    processor = PropertyWorkQueueProcessor(
+        settings=Settings(_env_file=None),
+        queue=queue,
+        processed_store=store,
+        metrics=RunMetrics(),
+        logger=logging.getLogger("test"),
+        client_run_id="run-1",
+        process_listing=lambda *_a: None,
+    )
+
+    deleted_handles = []
+    def on_resolve(handle: str, resolution):
+        if handle == "h-flaky":
+            raise RuntimeError("SQS deletion timeout")
+        deleted_handles.append(handle)
+
+    lease1 = MessageLease("h-ok", on_resolve=on_resolve)
+    lease2 = MessageLease("h-flaky", on_resolve=on_resolve)
+
+    processor._state.pending_leases["k1"] = PendingLease(lease=lease1, property_detail_id="p1")
+    processor._state.pending_leases["k2"] = PendingLease(lease=lease2, property_detail_id="p2")
+    processor._state.in_flight_ids.update(["p1", "p2"])
+
+    # complete_batch runs: outcomes are persisted, lease1 resolves, lease2 fails
+    processor.complete_batch(["k1", "k2"])
+
+    # Outcome store persisted both
+    assert store.is_processed("p1")
+    assert store.is_processed("p2")
+
+    # Lease 1 was resolved and removed
+    assert "k1" not in processor._state.pending_leases
+    assert lease1.is_resolved
+    assert "p1" not in processor._state.in_flight_ids
+
+    # Lease 2 was NOT resolved and REMAINS in pending_leases for retry
+    assert "k2" in processor._state.pending_leases
+    assert not lease2.is_resolved
+    assert "p2" in processor._state.in_flight_ids
+
+    # Now simulate retry where delete succeeds
+    def on_resolve_retry(handle: str, resolution):
+        deleted_handles.append(handle)
+
+    lease2._on_resolve = on_resolve_retry
+    processor.complete_batch(["k2"])
+
+    assert "k2" not in processor._state.pending_leases
+    assert lease2.is_resolved
+    assert "p2" not in processor._state.in_flight_ids
+
+
+def test_complete_batch_carries_individual_record_results_valid_and_invalid():
+
+    queue = InMemoryPropertyWorkQueue()
+    store = RunOutcomeStore()
+    outcomes_reported: list[tuple[str, str]] = []
+    processor = _processor(
+        queue,
+        store=store,
+        on_outcome=lambda pid, out: outcomes_reported.append((pid, out)),
+    )
+
+    resolved: list[tuple[str, LeaseResolution]] = []
+    lease1 = MessageLease("h1", on_resolve=lambda h, r: resolved.append((h, r)))
+    lease2 = MessageLease("h2", on_resolve=lambda h, r: resolved.append((h, r)))
+
+    processor._state.pending_leases["k1"] = PendingLease(lease=lease1, property_detail_id="p1")
+    processor._state.pending_leases["k2"] = PendingLease(lease=lease2, property_detail_id="p2")
+    processor._state.in_flight_ids.update(["p1", "p2"])
+
+    accept_result = BatchAcceptResult(
+        crawl_run_id="run-1",
+        batch_id="run-1:0001",
+        sequence=1,
+        status="ACCEPTED",
+        record_count=2,
+        valid_count=1,
+        invalid_count=1,
+        results=[
+            RecordResult(record_key="k1", status="VALID", errors=[]),
+            RecordResult(record_key="k2", status="INVALID", errors=[{"field": "price", "message": "missing"}]),
+        ],
+        created=True,
+    )
+
+    processor.complete_batch(accept_result)
+
+    assert store.get_outcome("p1") == "accepted"
+    assert store.get_outcome("p2") == "failed"
+    assert store.accepted_count == 1
+    assert store.failed_count == 1
+
+    assert lease1.is_resolved
+    assert lease2.is_resolved
+    assert resolved == [("h1", LeaseResolution.COMPLETE), ("h2", LeaseResolution.COMPLETE)]
+    assert "k1" not in processor._state.pending_leases
+    assert "k2" not in processor._state.pending_leases
+    assert outcomes_reported == [("p1", "accepted"), ("p2", "failed")]
+
+
+def test_shutdown_with_unresolved_work_abandons_pending_leases():
+    queue = InMemoryPropertyWorkQueue()
+    processor = _processor(queue)
+
+    released = []
+    lease = MessageLease("h-unresolved", on_resolve=lambda h, r: released.append((h, r)))
+
+    processor._state.pending_leases["k1"] = PendingLease(lease=lease, property_detail_id="p1")
+    processor._state.in_flight_ids.add("p1")
+
+    processor.abandon_pending_leases()
+
+    assert processor._state.pending_leases == {}
+    assert processor._state.in_flight_ids == set()
+    assert released == [("h-unresolved", LeaseResolution.ABANDON)]
+    assert lease.is_resolved
+
+
+def test_dispatch_batch_session_opening_failure_releases_unadmitted_with_backoff():
+
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many([
+        PropertyWorkItem(client_run_id="run-bad", property_detail_id="p1", discovered_on_page=1)
+    ])
+    received = queue.receive(max_messages=1)
+    heartbeat = MagicMock()
+    registry = MagicMock()
+    registry.session_for.side_effect = RuntimeError("session opening failed")
+
+    tracker = ReceiptOwnershipTracker()
+    settings = Settings(_env_file=None)
+
+    with pytest.raises(RuntimeError, match="session opening failed"):
+        _dispatch_batch(
+            received,
+            queue=queue,
+            registry=registry,
+            heartbeat=heartbeat,
+            logger=logging.getLogger("test"),
+            poison_metrics=RunMetrics(),
+            settings=settings,
+            tracker=tracker,
+        )
+
+    # Unadmitted receipt was released with backoff and heartbeat was deregistered
+    assert tracker.is_released(received[0].receipt_handle)
+    heartbeat.deregister.assert_called_with(received[0].receipt_handle)
+
+
+def test_dispatch_batch_previous_batch_flush_failure_preserves_pending_batch_and_releases_current():
+
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many([
+        PropertyWorkItem(client_run_id="run-1", property_detail_id="p1", discovered_on_page=1),
+        PropertyWorkItem(client_run_id="run-1", property_detail_id="p2", discovered_on_page=1),
+    ])
+    received = queue.receive(max_messages=2)
+    heartbeat = MagicMock()
+    registry = MagicMock()
+
+    tracker = ReceiptOwnershipTracker()
+    tracker.register(received[0].receipt_handle)
+    tracker.register(received[1].receipt_handle)
+    # Simulate item 0 is already owned by a pending batch
+    tracker.set_stage(received[0].receipt_handle, ReceiptStage.PENDING_BATCH)
+
+    session = MagicMock()
+    # When processing item 0, it is admitted and batched.
+    def process_received_mock(item, **kwargs):
+        if item.receipt_handle == received[0].receipt_handle:
+            tracker.set_stage(item.receipt_handle, ReceiptStage.PENDING_BATCH)
+            return
+        raise RuntimeError("previous batch flush failed")
+
+    session.process_received.side_effect = process_received_mock
+    registry.session_for.return_value = session
+
+    settings = Settings(_env_file=None)
+
+    with pytest.raises(RuntimeError, match="previous batch flush failed"):
+        _dispatch_batch(
+            received,
+            queue=queue,
+            registry=registry,
+            heartbeat=heartbeat,
+            logger=logging.getLogger("test"),
+            poison_metrics=RunMetrics(),
+            settings=settings,
+            tracker=tracker,
+        )
+
+    # Item 0 (pending batch): ownership and heartbeat PRESERVED!
+    assert tracker.is_pending_or_uncertain(received[0].receipt_handle)
+    assert not tracker.is_released(received[0].receipt_handle)
+
+    # Item 1 (failed during admission): heartbeat deregistered and released!
+    assert tracker.is_released(received[1].receipt_handle)
+    heartbeat.deregister.assert_called_with(received[1].receipt_handle)
+
+
+def test_escalation_during_detail_stops_before_outcome_or_submission():
+    control = WorkerControl()
+    queue = InMemoryPropertyWorkQueue()
+    queue.enqueue_many([PropertyWorkItem(client_run_id="run-mine", property_detail_id="1",
+                                        discovered_on_page=1, listing={"propertyDetailId": "1"})])
+    processor = _processor(queue)
+    processor._check_worker_control = control.check
+    def process_listing(*args):
+        control.signal_ownership_uncertain()
+        return None
+    processor._process_listing = process_listing
+    handoff = MagicMock()
+    with pytest.raises(OwnershipUncertainError):
+        processor.process_one(
+            queue.receive(max_messages=1)[0],
+            heartbeat=VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120),
+            batch_buffer=BatchBuffer(10, client_run_id="run-mine", source_name="BAANKNET", scope={}),
+            batch_sink=MagicMock(), handoff=handoff, observed_at=datetime.now(timezone.utc),
+            crawl_run_id=None, submit_incomplete_records=True,
+        )
+    assert queue.not_visible_count() == 1
+    assert queue.dead_letters == []
+    assert processor._processed_store.outcomes == {}
+    handoff.submit_batch.assert_not_called()
+
+
+def test_inline_heartbeat_escalation_preserves_parked_batch_and_stops_admission(tmp_path):
+    queue = MagicMock()
+    processor = _processor(queue)
+    processor._settings.ingestion_checkpoint_dir = str(tmp_path)
+    buffer = BatchBuffer(10, client_run_id="run-mine", source_name="BAANKNET", scope={})
+    buffer.add({"recordKey": "BAANKNET:1", "sourceRecordId": "1", "sourceName": "BAANKNET"})
+    batch, meta = buffer.flush()[0]
+    buffer.park_unconfirmed(meta, batch)
+    handoff = MagicMock()
+    with patch("scrapers.workers.drain.VisibilityHeartbeat") as heartbeat_factory:
+        heartbeat_factory.return_value.start.side_effect = lambda: heartbeat_factory.call_args.kwargs["on_sustained_failure"]()
+        with pytest.raises(OwnershipUncertainError):
+            processor.drain_until_idle(
+                batch_buffer=buffer, batch_sink=MagicMock(), handoff=handoff,
+                observed_at=datetime.now(timezone.utc), page=None, crawl_run_id="crawl-1",
+                submit_incomplete_records=True,
+            )
+    queue.receive.assert_not_called()
+    handoff.submit_batch.assert_not_called()
+    assert processor._shutdown.requested
+    assert buffer.unconfirmed_handoff == (batch, meta)
+    evidence = json.loads(next(tmp_path.rglob("*.json")).read_text())
+    assert evidence["buffer"]["unconfirmed_handoff"]["batch"] == batch
+    assert processor._processed_store.outcomes == {}

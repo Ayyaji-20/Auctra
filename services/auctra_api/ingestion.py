@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import partial
 
+from ingestion.v1.paths import api_contracts_root
 from ingestion.v1.validation import (
+    ContractValidator,
     validate_asset_complete_request,
     validate_asset_complete_response,
     validate_asset_lookup_request,
@@ -33,11 +36,15 @@ from utils.json_types import JsonObject
 
 INGESTION_PREFIX = "/api/v1/ingestion"
 
-#Ingestion v1 endpoints: run lifecycle plus idempotent batch submission.
+# Ingestion v1 endpoints: run lifecycle plus idempotent batch submission.
 class IngestionService:
 
-    def __init__(self, transport: ApiTransport) -> None:
+    def __init__(self, transport: ApiTransport, *, validator: ContractValidator | None = None) -> None:
         self._transport = transport
+        configured_validator = transport.contract_validator if isinstance(transport, ApiTransport) else None
+        self._validator = validator or configured_validator or ContractValidator(api_contracts_root())
+        if not self._validator.enabled:
+            raise ValueError("API services require schema validation")
 
     @classmethod
     def from_config(
@@ -46,9 +53,9 @@ class IngestionService:
         *,
         logger: logging.Logger | None = None,
     ) -> IngestionService:
-        return cls(ApiTransport(config, logger=logger))
+        return cls(ApiTransport(config, logger=logger), validator=config.validator)
 
-    #Return the scraper principal.
+    # Return the scraper principal.
     def whoami(self) -> JsonObject:
         return self._transport.get(
             f"{INGESTION_PREFIX}/me", context="ingestion identity"
@@ -60,7 +67,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> RunStartResult:
-        validate_run_start_request(request)
+        validate_run_start_request(request, validator=self._validator)
         response = self._transport.post(
             f"{INGESTION_PREFIX}/runs",
             body=request,
@@ -68,7 +75,7 @@ class IngestionService:
             context="ingestion run start",
         )
         _validate_response(
-            validate_run_start_response, response, label="run start response"
+            partial(validate_run_start_response, validator=self._validator), response, label="run start response"
         )
         return RunStartResult.from_response(response)
 
@@ -79,7 +86,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> BatchAcceptResult:
-        validate_batch_request(batch)
+        validate_batch_request(batch, validator=self._validator)
         response = self._transport.post(
             self._run_path(crawl_run_id, "batches"),
             body=batch,
@@ -87,7 +94,7 @@ class IngestionService:
             context=f"ingestion batch {batch.get('batchId', '?')}",
         )
         _validate_response(
-            validate_batch_response, response, label="batch response"
+            partial(validate_batch_response, validator=self._validator), response, label="batch response"
         )
         return BatchAcceptResult.from_response(response)
 
@@ -105,7 +112,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> CrawlRunStatus:
-        validate_complete_request(request)
+        validate_complete_request(request, validator=self._validator)
         response = self._transport.post(
             self._run_path(crawl_run_id, "complete"),
             body=request,
@@ -121,7 +128,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> CrawlRunStatus:
-        validate_fail_request(request)
+        validate_fail_request(request, validator=self._validator)
         response = self._transport.post(
             self._run_path(crawl_run_id, "fail"),
             body=request,
@@ -136,7 +143,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> AssetUploadUrlResult:
-        validate_asset_upload_url_request(request)
+        validate_asset_upload_url_request(request, validator=self._validator)
         response = self._transport.post(
             f"{INGESTION_PREFIX}/assets/uploadUrl",
             body=request,
@@ -144,7 +151,7 @@ class IngestionService:
             context="ingestion asset uploadUrl",
         )
         _validate_response(
-            validate_asset_upload_url_response,
+            partial(validate_asset_upload_url_response, validator=self._validator),
             response,
             label="asset uploadUrl response",
         )
@@ -156,7 +163,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> AssetCompleteResult:
-        validate_asset_complete_request(request)
+        validate_asset_complete_request(request, validator=self._validator)
         response = self._transport.post(
             f"{INGESTION_PREFIX}/assets/complete",
             body=request,
@@ -164,7 +171,7 @@ class IngestionService:
             context="ingestion asset complete",
         )
         _validate_response(
-            validate_asset_complete_response,
+            partial(validate_asset_complete_response, validator=self._validator),
             response,
             label="asset complete response",
         )
@@ -176,7 +183,7 @@ class IngestionService:
         *,
         idempotency_key: str,
     ) -> AssetLookupResult:
-        validate_asset_lookup_request(request)
+        validate_asset_lookup_request(request, validator=self._validator)
         response = self._transport.post(
             f"{INGESTION_PREFIX}/assets/lookup",
             body=request,
@@ -184,7 +191,7 @@ class IngestionService:
             context="ingestion asset lookup",
         )
         _validate_response(
-            validate_asset_lookup_response,
+            partial(validate_asset_lookup_response, validator=self._validator),
             response,
             label="asset lookup response",
         )

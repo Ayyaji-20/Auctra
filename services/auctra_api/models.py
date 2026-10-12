@@ -85,8 +85,37 @@ class BatchAcceptResult:
     created: bool
 
     @property
+    def is_replay(self) -> bool:
+        return not self.created
+
+    @property
     def invalid_record_keys(self) -> list[str]:
         return [item.record_key for item in self.results if item.invalid]
+
+    @classmethod
+    def from_records(
+        cls,
+        *,
+        crawl_run_id: str,
+        batch_id: str,
+        sequence: int,
+        results: list[RecordResult],
+        created: bool = True,
+        status: str = "ACCEPTED",
+    ) -> BatchAcceptResult:
+        valid_count = sum(1 for item in results if not item.invalid)
+        invalid_count = sum(1 for item in results if item.invalid)
+        return cls(
+            crawl_run_id=crawl_run_id,
+            batch_id=batch_id,
+            sequence=sequence,
+            status=status,
+            record_count=len(results),
+            valid_count=valid_count,
+            invalid_count=invalid_count,
+            results=results,
+            created=created,
+        )
 
     @classmethod
     def from_response(cls, response: ApiResponse) -> BatchAcceptResult:

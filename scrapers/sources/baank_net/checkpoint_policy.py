@@ -6,7 +6,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION
-from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
+from scrapers.crawl.checkpoint import (
+    CheckpointError,
+    CheckpointStore,
+    CrawlCheckpoint,
+    checkpoint_last_progress_at,
+)
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from utils.datetime_utils import require_iso_to_utc_datetime
@@ -57,17 +62,23 @@ class RunResumePlan:
         )
 
 
-def checkpoint_age(checkpoint: CrawlCheckpoint) -> timedelta:
-    updated = require_iso_to_utc_datetime(checkpoint.updated_at, "updated_at")
-    return datetime.now(timezone.utc) - updated
+def checkpoint_age(
+    checkpoint: CrawlCheckpoint,
+    *,
+    now: datetime | None = None,
+) -> timedelta:
+    ref_now = now or datetime.now(timezone.utc)
+    last_progress = checkpoint_last_progress_at(checkpoint)
+    return ref_now - last_progress
 
 
 def is_checkpoint_expired(
     checkpoint: CrawlCheckpoint,
     *,
     max_age_hours: int,
+    now: datetime | None = None,
 ) -> bool:
-    return checkpoint_age(checkpoint) > timedelta(hours=max_age_hours)
+    return checkpoint_age(checkpoint, now=now) >= timedelta(hours=max_age_hours)
 
 
 def is_checkpoint_in_scope(
@@ -91,11 +102,12 @@ def is_resumable(
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
+    now: datetime | None = None,
 ) -> bool:
     """A checkpoint is resumable when it is active, fresh, and same-scope."""
     if checkpoint is None or checkpoint.status != ACTIVE_STATUS:
         return False
-    if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+    if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours, now=now):
         return False
     return is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope)
 
@@ -115,12 +127,13 @@ def load_checkpoints(
             checkpoints.append(checkpoint)
     return checkpoints
 
-#Active, in-scope, enumerated checkpoints waiting for run close.
+# Active, in-scope, enumerated checkpoints waiting for run close.
 def list_awaiting_worker_checkpoints(
     checkpoint_dir: Path,
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
+    now: datetime | None = None,
 ) -> list[CrawlCheckpoint]:
     if not checkpoint_dir.is_dir():
         return []
@@ -134,7 +147,7 @@ def list_awaiting_worker_checkpoints(
             continue
         if not is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope):
             continue
-        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours, now=now):
             continue
         awaiting.append(checkpoint)
     return sorted(awaiting, key=lambda item: item.updated_at)
@@ -146,6 +159,7 @@ def resolve_auto_resume(
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
+    now: datetime | None = None,
 ) -> AutoResumeDecision:
     if not checkpoint_dir.is_dir():
         return AutoResumeDecision(checkpoint=None, expired_discarded=0)
@@ -159,7 +173,7 @@ def resolve_auto_resume(
             continue
         if not is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope):
             continue
-        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours):
+        if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours, now=now):
             expired_discarded += 1
             continue
         candidates.append(checkpoint)
@@ -179,11 +193,13 @@ def find_resumable_checkpoint(
     *,
     crawl_scope: JsonObject,
     max_age_hours: int,
+    now: datetime | None = None,
 ) -> CrawlCheckpoint | None:
     return resolve_auto_resume(
         checkpoint_dir,
         crawl_scope=crawl_scope,
         max_age_hours=max_age_hours,
+        now=now,
     ).checkpoint
 
 
@@ -194,6 +210,7 @@ def plan_run_resume(
     crawl_scope: JsonObject,
     max_age_hours: int,
     explicit_resume_id: str | None = None,
+    now: datetime | None = None,
 ) -> RunResumePlan:
     if explicit_resume_id:
         return RunResumePlan(
@@ -205,6 +222,7 @@ def plan_run_resume(
         checkpoint_dir,
         crawl_scope=crawl_scope,
         max_age_hours=max_age_hours,
+        now=now,
     )
     if decision.checkpoint is None:
         return RunResumePlan(

@@ -5,3 +5,8 @@ class ScrapeError(Exception):
 
 class CrawlPausedError(ScrapeError):
     """Raised when a crawl stops early due to runtime policy (e.g. scraper disabled)."""
+
+
+class CrawlCancelledError(ScrapeError):
+    """Raised when a crawl stops early because the run has been cancelled."""
+

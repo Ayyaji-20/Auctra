@@ -1,8 +1,10 @@
 """Discovery and pagination tests for BaankNet (issue #8)."""
 
 import json
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError as UrllibHTTPError
 
 import pytest
 
@@ -10,6 +12,7 @@ from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.mapping.json_guards import source_continuation_exhausted
+from scrapers.sources.baank_net.urls import source_detail_url
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
@@ -27,7 +30,7 @@ def discovery_settings() -> Settings:
 
 @pytest.fixture
 def discovery_source_config() -> BaankNetConfig:
-    return make_source_config(total=10, max_pages=None)
+    return make_source_config(page_size=2, max_pages=None)
 
 
 def test_continuation_exhausted_on_last_page():
@@ -43,7 +46,7 @@ def test_continuation_exhausted_on_empty_hits():
 
 
 def test_continuation_not_exhausted_on_short_page():
-    assert source_continuation_exhausted(
+    assert not source_continuation_exhausted(
         current_page=2, total_pages=5, hit_count=1, total=10
     )
 
@@ -63,7 +66,6 @@ def test_parse_discovery_page_from_page1_fixture(discovery_settings, discovery_s
     assert page.hit_count == 2
     assert not page.continuation_exhausted
     assert [ref.property_detail_id for ref in page.listing_refs] == ["1001", "1002"]
-    from scrapers.sources.baank_net.urls import source_detail_url
 
     assert page.listing_refs[0].source_url == source_detail_url(1001)
     assert page.listing_refs[0].discovered_on_page == 1
@@ -131,7 +133,7 @@ def test_discover_walks_pages_until_source_termination(
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(total=10, max_pages=1)
+    source_config = make_source_config(page_size=2, max_pages=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     mock_urlopen.return_value = mock_urlopen_response(body=page1)
 
@@ -153,7 +155,7 @@ def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(start_page=1, total=10, end_page=1)
+    source_config = make_source_config(start_page=1, page_size=2, end_page=1)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
     mock_urlopen.side_effect = [
@@ -174,7 +176,7 @@ def test_discover_stops_at_end_page(mock_urlopen, tmp_path):
 @patch("utils.http_client.urlopen")
 def test_discover_stops_at_end_page_spanning_multiple_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
-    source_config = make_source_config(start_page=1, total=10, end_page=2)
+    source_config = make_source_config(start_page=1, page_size=2, end_page=2)
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
     mock_urlopen.side_effect = [
@@ -221,7 +223,7 @@ def test_scrape_keeps_discovery_metadata_in_memory_without_catalogue_file(
 def test_parse_response_empty_hits_is_not_error(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = make_source_config(
-        total=10,
+        page_size=2,
         start_page=3,
         max_pages=None,
     )
@@ -239,8 +241,6 @@ def test_parse_response_empty_hits_is_not_error(tmp_path):
 
 @patch("utils.http_client.urlopen")
 def test_scrape_keeps_failed_discovery_in_memory_on_http_error(mock_urlopen):
-    from io import BytesIO
-    from urllib.error import HTTPError as UrllibHTTPError
 
     settings = Settings(
         scraper_request_delay_seconds=0.01,
@@ -248,7 +248,7 @@ def test_scrape_keeps_failed_discovery_in_memory_on_http_error(mock_urlopen):
         _env_file=None,
     )
     source_config = make_source_config(
-        total=10,
+        page_size=2,
         max_pages=None,
     )
     fp = BytesIO(b"internal error")

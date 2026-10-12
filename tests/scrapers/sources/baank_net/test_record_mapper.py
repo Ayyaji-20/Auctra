@@ -12,11 +12,13 @@ from scrapers.sources.baank_net.mapping import (
     label_from_value,
     map_property_type,
 )
+from scrapers.sources.baank_net.mapping.fields import map_property_type_from_sources
 from scrapers.sources.baank_net.mapping.record import (
     auction_availability_warnings,
     map_baanknet_item,
     resolve_required_fields,
 )
+from scrapers.sources.baank_net.urls import source_detail_url
 from tests.scrapers.sources.baank_net.helpers import load_fixture
 
 
@@ -70,7 +72,6 @@ def test_map_baanknet_item_maps_required_fields():
     assert auction.property.address.line1 == "3BHK flat"
     assert auction.property.address.locality == "Jayanagar"
     assert auction.currency == "INR"
-    from scrapers.sources.baank_net.urls import source_detail_url
 
     assert auction.source_url == source_detail_url(295100)
 
@@ -330,3 +331,51 @@ def test_nested_property_detail_labels_map_to_short_wire_strings():
     assert "{" not in wire["property"]["subType"]
     assert "{" not in wire["property"]["possessionStatus"]
     assert "{" not in wire["property"]["address"]["district"]
+
+
+def test_map_baanknet_officer_name_and_phone_fallbacks():
+    listing = _listing(
+        officerName="MUKESH KUMAR JHA",
+        phoneNo="9671578940",
+        propertyPrice=5_000_000,
+    )
+    outcome = map_baanknet_item(listing, allow_incomplete=False)
+    assert outcome.auction is not None
+    assert outcome.auction.contact_name == "MUKESH KUMAR JHA"
+    assert outcome.auction.contact_phone == "9671578940"
+
+    wire = serialize_record(
+        outcome.auction,
+        observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc),
+    )
+    assert wire["auction"]["contactName"] == "MUKESH KUMAR JHA"
+    assert wire["auction"]["contactPhone"] == "9671578940"
+
+
+@pytest.mark.parametrize("item,expected", [
+    ({"propertySubType": "Agricultural Land"}, "AGRICULTURAL"),
+    ({"propertyType": "Agricultural", "propertySubType": "Land"}, "AGRICULTURAL"),
+    ({"propertyType": "Residential", "propertySubType": "Plot"}, "LAND_PLOT"),
+    ({"propertyType": "Industrial", "propertySubType": "Plot"}, "INDUSTRIAL"),
+    ({"propertyType": "Commercial", "propertySubType": "Land"}, "COMMERCIAL"),
+    ({"propertyType": "Commercial", "propertySubType": "Flat"}, "OTHER"),
+    ({"propertyType": "Residential", "propertySubType": "Agricultural Land"}, "OTHER"),
+    ({"propertyTypeId": 4, "propertyType": "Residential", "propertySubType": "Plot"}, "INDUSTRIAL"),
+    ({"propertyTypeId": 1, "propertySubTypeId": 2, "propertySubType": "Industrial Plot"}, "RESIDENTIAL_HOUSE"),
+    ({"propertyType": "Unsupported spacecraft"}, "OTHER"),
+    ({"propertyTypeId": 999}, None),
+    ({}, None),
+])
+def test_specific_property_classification_and_conflicts(item, expected):
+    assert map_property_type(item) == expected
+
+
+def test_type_from_sources_preserves_parent_subtype_context():
+    assert map_property_type_from_sources((
+        {"propertyType": "Commercial"},
+        {"propertyType": "Residential", "propertySubType": "Flat"},
+    )) == "COMMERCIAL"
+    assert map_property_type_from_sources((
+        {"propertyType": "Residential", "propertySubType": "Flat"},
+        {"propertyTypeId": 4, "propertySubType": "Plot"},
+    )) == "INDUSTRIAL"

@@ -6,17 +6,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from scrapers.handoff.failure import HandoffError, HandoffFailure
+from scrapers.handoff.policy import HandoffAction, HandoffDecision, classify_handoff_error
 from scrapers.handoff.run_lifecycle import report_run_failure
-from scrapers.handoff.policy import (
-    HandoffAction,
-    HandoffDecision,
-    classify_handoff_error,
-)
 from scrapers.sinks.base import BatchSink
-from utils.json_types import JsonObject
 from scrapers.sinks.http_batch import HttpBatchSink
+from services.auctra_api.models import BatchAcceptResult, RecordResult
+from utils.json_types import JsonObject
 from utils.logger import get_logger, redact_secrets
 
 
@@ -26,7 +24,7 @@ class HandoffConfig:
     base_delay_seconds: float = 1.0
     max_delay_seconds: float = 30.0
 
-#Submit page batches with bounded retries and durable-acceptance gating.
+# Submit page batches with bounded retries and durable-acceptance gating.
 class PageHandoffCoordinator:
 
     def __init__(
@@ -48,8 +46,9 @@ class PageHandoffCoordinator:
         self._sleep = sleep
         self._logger = logger or get_logger("handoff")
         self._on_retry = on_retry
-    
-    #Handles all the batches for one page.
+        self.before_attempt: Callable[[], None] | None = None
+
+    # Handles all the batches for one page.
     def submit_page_batches(
         self,
         sink: BatchSink,
@@ -58,9 +57,10 @@ class PageHandoffCoordinator:
         buffer: BatchBuffer,
         page: int,
         crawl_run_id: str | None = None,
-    ) -> None:
+    ) -> list[BatchAcceptResult]:
+        results: list[BatchAcceptResult] = []
         for batch, meta in batches:
-            self.submit_batch(
+            res = self.submit_batch(
                 sink,
                 batch,
                 meta,
@@ -68,8 +68,10 @@ class PageHandoffCoordinator:
                 crawl_run_id=crawl_run_id,
             )
             buffer.commit_accepted(meta)
-    
-    #Submit a single batch to the sink.
+            results.append(res)
+        return results
+
+    # Submit a single batch to the sink.
     def submit_batch(
         self,
         sink: BatchSink,
@@ -78,15 +80,19 @@ class PageHandoffCoordinator:
         *,
         page: int | None = None,
         crawl_run_id: str | None = None,
-    ) -> None:
+    ) -> BatchAcceptResult:
         last_failure: HandoffFailure | None = None
 
         for attempt in range(1, self._config.max_attempts + 1):
+            if self.before_attempt is not None:
+                self.before_attempt()
             if attempt > 1 and self._on_retry is not None:
                 self._on_retry()
             try:
-                sink.accept_batch(batch, meta=meta)
+                result = sink.accept_batch(batch, meta=meta)
             except Exception as exc:
+                if self.before_attempt is not None:
+                    self.before_attempt()
                 decision = classify_handoff_error(exc)
                 last_failure = self._describe_failure(
                     decision,
@@ -102,7 +108,31 @@ class PageHandoffCoordinator:
                 continue
 
             self._log_accepted(meta, page=page)
-            return
+            if result is None:
+                records = [
+                    r for r in batch.get("records", [])
+                    if isinstance(r, dict)
+                ]
+                results = [
+                    RecordResult(
+                        record_key=str(r.get("recordKey", "")),
+                        status=str(r.get("status", "VALID")),
+                        errors=list(r.get("errors", [])),
+                    )
+                    for r in records
+                ]
+                result = BatchAcceptResult(
+                    crawl_run_id=meta.client_run_id,
+                    batch_id=meta.batch_id,
+                    sequence=meta.sequence,
+                    status="ACCEPTED",
+                    record_count=len(records),
+                    valid_count=len([r for r in results if not r.invalid]),
+                    invalid_count=len([r for r in results if r.invalid]),
+                    results=results,
+                    created=True,
+                )
+            return result
 
         if last_failure is not None:
             raise HandoffError(last_failure)
@@ -137,8 +167,8 @@ class PageHandoffCoordinator:
             crawl_run_id=crawl_run_id,
             request_id=request_id if isinstance(request_id, str) else None,
         )
-    
-    #Report the terminal failure upstream when possible.
+
+    # Report the terminal failure upstream when possible.
     def _fail_handoff(
         self,
         sink: BatchSink,
@@ -155,7 +185,7 @@ class PageHandoffCoordinator:
             self._report_terminal_failure(sink, failure)
         raise HandoffError(failure) from cause
 
-    #Wait before retrying the batch.
+    # Wait before retrying the batch.
     def _wait_before_retry(
         self,
         decision: HandoffDecision,

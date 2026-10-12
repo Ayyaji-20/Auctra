@@ -54,6 +54,8 @@ class BaseScraper(ABC):
             base_url=self.endpoint,
             timeout=settings.http_timeout,
             retries=settings.http_retries,
+            max_response_bytes=settings.http_max_response_bytes,
+            diagnostic_max_bytes=settings.http_diagnostic_max_bytes,
             logger=self.logger,
         )
         self.rate_limit_should_stop: Callable[[], bool] | None = None

@@ -12,7 +12,6 @@ import pytest
 from config.settings import Settings
 from ingestion.v1.batching import BatchMeta
 from scrapers.base.exceptions import ScrapeError
-from utils.json_types import JsonObject
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from services.auctra_api import ApiTransportError
@@ -22,6 +21,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     make_source_config,
     mock_urlopen_response,
 )
+from utils.json_types import JsonObject
 
 
 def _page_with_listing_count(count: int) -> dict:
@@ -36,6 +36,8 @@ def _page_with_listing_count(count: int) -> dict:
         item["_source"]["propertyUniqueId"] = f"TEST-{detail_id}"
         listings.append(item)
     page["data"]["data"] = listings
+    page["data"]["total"] = count
+    page["data"]["totalPages"] = 1
     return page
 
 
@@ -89,6 +91,8 @@ def test_handoff_failure_preserves_checkpoint(
     handoff_settings, handoff_source_config, tmp_path
 ):
     page1 = load_fixture("listing_page1_envelope.json")
+    page1["data"]["totalPages"] = 1
+    page1["data"]["total"] = 2
     scraper = BaankNetScraper(
         handoff_settings,
         source_config=handoff_source_config,

@@ -14,10 +14,15 @@ from utils.http_client import HttpResponse
 
 def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
     mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
     mock_response.__exit__ = MagicMock(return_value=False)
     mock_response.status = status
-    mock_response.read.return_value = body
+    def enter_response(*_args):
+        # Each urlopen context represents a fresh response, even when this fake is reused.
+        mock_response.read.side_effect = BytesIO(body).read
+        return mock_response
+
+    mock_response.read.side_effect = BytesIO(body).read
+    mock_response.__enter__ = enter_response
     return mock_response
 
 

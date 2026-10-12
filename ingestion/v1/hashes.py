@@ -4,11 +4,10 @@ import hashlib
 import json
 from datetime import date, datetime
 
-from models.auction import AuctionSubmission, DocumentRef
-
 from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.formats import decimal_string, to_utc_z_seconds
 from ingestion.v1.normalize import normalize_text
+from models.auction import AuctionSubmission, DocumentRef
 from utils.json_types import JsonObject
 
 
@@ -59,6 +58,7 @@ def listing_hash(
 ) -> str:
     prop = auction.property
     addr = prop.address
+    currency = auction.currency or "INR"
     area_part = ""
     if prop.area_value is not None and prop.area_unit is not None:
         area_part = f"{_norm(prop.area_value)}:{prop.area_unit}"
@@ -68,6 +68,14 @@ def listing_hash(
     carpet_part = ""
     if prop.carpet_area is not None:
         carpet_part = f"{_norm(prop.carpet_area.value)}:{prop.carpet_area.unit}"
+    price_per_sq_feet_part = ""
+    if prop.price_per_sq_feet is not None:
+        price_per_sq_feet_part = f"{decimal_string(prop.price_per_sq_feet)}:{currency}"
+    indicative_market_value_part = ""
+    if auction.indicative_market_value is not None:
+        indicative_market_value_part = (
+            f"{decimal_string(auction.indicative_market_value)}:{currency}"
+        )
 
     payload = {
         "title": _norm_text(prop.title),
@@ -87,6 +95,7 @@ def listing_hash(
         "externalPropertyId": _norm_text(auction.external_property_id),
         "imageIds": sorted(image_ids or []),
         "ownershipType": _norm_text(prop.ownership_type),
+        "ownershipOfProperty": _norm_text(prop.ownership_of_property),
         "titleDeedType": _norm_text(prop.title_deed_type),
         "ownerName": _norm_text(prop.owner_name),
         "borrowerName": _norm_text(prop.borrower_name),
@@ -112,6 +121,8 @@ def listing_hash(
         "waterAvailability": _norm_text(prop.water_availability),
         "electricityStatus": _norm_text(prop.electricity_status),
         "highlights": _norm_text(prop.highlights),
+        "pricePerSqFeet": price_per_sq_feet_part,
+        "indicativeMarketValue": indicative_market_value_part,
         "symbolicPossessionOn": _norm(prop.symbolic_possession_on),
         "physicalPossessionOn": _norm(prop.physical_possession_on),
         "assetClass": _norm(auction.asset_class),

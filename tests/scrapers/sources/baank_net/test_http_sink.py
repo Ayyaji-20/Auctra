@@ -99,7 +99,11 @@ def _batch_envelope(sequence: int) -> bytes:
             "recordCount": 1,
             "validCount": 1,
             "invalidCount": 0,
-            "results": [],
+            "results": [{
+                "recordKey": f"BAANKNET:{1000 + sequence}",
+                "status": "VALID",
+                "errors": [],
+            }],
         }
     )
 
@@ -231,6 +235,10 @@ class _FakeServerBoundSink:
     @property
     def server_last_accepted_sequence(self) -> int:
         return 0
+
+    @property
+    def max_body_bytes(self) -> int:
+        return 1_048_576
 
 
 @pytest.mark.parametrize(

@@ -81,7 +81,7 @@ class InMemoryPropertyWorkQueue:
         _ = seconds
         _ = receipt_handles
 
-    def dead_letter(
+    def publish_dead_letter(
         self,
         item: ReceivedWorkItem,
         *,
@@ -100,7 +100,64 @@ class InMemoryPropertyWorkQueue:
             "originalMessage": original_message_payload(item.raw_body),
         }
         self._dlq.append(envelope)
+
+    def dead_letter(
+        self,
+        item: ReceivedWorkItem,
+        *,
+        reason: str,
+        error_code: str,
+        error_message: str,
+    ) -> None:
+        self.publish_dead_letter(
+            item,
+            reason=reason,
+            error_code=error_code,
+            error_message=error_message,
+        )
         self.delete([item.receipt_handle])
+
+    def receive_dead_letter(
+        self, *, max_messages: int = 10
+    ) -> list[ReceivedWorkItem]:
+        items: list[ReceivedWorkItem] = []
+        for i, envelope in enumerate(self._dlq[:max_messages]):
+            raw = json.dumps(envelope) if isinstance(envelope, dict) else str(envelope)
+            items.append(
+                ReceivedWorkItem(
+                    receipt_handle=f"dlq-handle-{i}",
+                    raw_body=raw,
+                    receive_count=1,
+                    item=None,
+                )
+            )
+        return items
+
+    def delete_dead_letter(self, receipt_handles: list[str]) -> None:
+        indices = set()
+        for h in receipt_handles:
+            if h.startswith("dlq-handle-"):
+                try:
+                    indices.add(int(h.split("dlq-handle-")[1]))
+                except ValueError:
+                    pass
+        if indices:
+            self._dlq = [item for i, item in enumerate(self._dlq) if i not in indices]
+
+    def simulate_automatic_redrive(
+        self, client_run_id: str, property_detail_id: str
+    ) -> None:
+        """Simulate SQS moving a message directly to DLQ without application outcome."""
+        self._messages = [
+            m for m in self._messages
+            if not (m.item.client_run_id == client_run_id and m.item.property_detail_id == property_detail_id)
+        ]
+        self._dlq.append({
+            "clientRunId": client_run_id,
+            "propertyDetailId": property_detail_id,
+            "schemaVersion": 1,
+            "kind": "property",
+        })
 
     def pending_count(self) -> int:
         now = time.monotonic()

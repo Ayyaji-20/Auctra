@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from ingestion.v1.constants import V1_LIMITS
 from ingestion.v1.envelope import build_batch_request
@@ -139,12 +139,12 @@ class BatchBuffer:
 
         if not self._records:
             self._opened_at = self._monotonic()
-            
+
         self._records.append(wire_record)
-        
+
         if len(self._records) >= self._batch_size:
             flushed.append(self._prepare_batch())
-            
+
         return flushed
 
     def flush(self) -> list[tuple[JsonObject, BatchMeta]]:
@@ -162,6 +162,24 @@ class BatchBuffer:
         if self._monotonic() - self._opened_at < max_wait_seconds:
             return []
         return self.flush()
+
+    def recovery_evidence(self) -> JsonObject:
+        """Snapshot payloads and assigned identities without flushing or reassigning them."""
+        return {
+            "pending_records": list(self._records),
+            "next_commit_sequence": self._next_commit_sequence,
+            "next_assign_sequence": self._next_assign_sequence,
+            "unconfirmed_handoff": (
+                {"batch": self._unconfirmed[0], "meta": asdict(self._unconfirmed[1])}
+                if self._unconfirmed is not None else None
+            ),
+        }
+
+    def clear_unsubmitted(self) -> None:
+        """Discard unsubmitted buffered records while preserving unconfirmed handoff."""
+        self._records.clear()
+        self._opened_at = None
+
 
     @property
     def unconfirmed_handoff(self) -> tuple[JsonObject, BatchMeta] | None:

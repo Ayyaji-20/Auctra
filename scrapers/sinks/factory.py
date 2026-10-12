@@ -1,3 +1,5 @@
+# Everything the API needs to start a crawl run.
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,7 +15,6 @@ from services.auctra_api import ApiClientConfig
 from utils.json_types import JsonObject
 
 
-#Everything the API needs to start a crawl run.
 @dataclass(frozen=True)
 class RunStartSpec:
     mode: str
@@ -21,7 +22,7 @@ class RunStartSpec:
     started_at: datetime
     scraper_version: str
 
-#Build API client config.
+# Build API client config.
 def api_client_config(
     settings: Settings,
     *,
@@ -41,9 +42,12 @@ def api_client_config(
         credential=scraper_credential,
         timeout=settings.http_timeout,
         retries=settings.http_retries,
+        validator=settings.contract_validator(),
+        max_response_bytes=settings.auctra_api_max_response_bytes,
+        diagnostic_max_bytes=settings.http_diagnostic_max_bytes,
     )
 
-#Build the sink selected by INGESTION_SINK (local JSON files or the API).
+# Build the sink selected by INGESTION_SINK (local JSON files or the API).
 def create_batch_sink(
     settings: Settings,
     *,
@@ -74,4 +78,5 @@ def create_batch_sink(
     return LocalJsonBatchSink(
         batch_output_dir or Path(settings.ingestion_batch_output_dir),
         client_run_id=client_run_id,
+        validator=settings.contract_validator(),
     )

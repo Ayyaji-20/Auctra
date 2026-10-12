@@ -23,6 +23,8 @@ class BaankNetConfig(BaseModel):
     detail_request_delay_seconds: float = 12.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
+    anomaly_retry_delay_seconds: float = 2.0
+    repetition_threshold: int = 2
 
     batch_size: int | None = None
     output_dir: str = "output/baank_net"

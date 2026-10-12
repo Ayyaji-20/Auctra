@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
 
 
 class _RecordingQueue:
@@ -138,3 +138,30 @@ def test_heartbeat_success_resets_consecutive_failures():
     _run_ticks(heartbeat, ticks=6)
 
     assert shutdowns == []
+
+
+def test_production_control_escalates_on_heartbeat_thread_only():
+    control = WorkerControl()
+    callback_threads = []
+    def signal():
+        callback_threads.append(threading.current_thread().name)
+        control.signal_ownership_uncertain()
+    heartbeat = VisibilityHeartbeat(
+        _FailingQueue(), interval_seconds=1, visibility_seconds=120,
+        on_sustained_failure=signal,
+    )
+    heartbeat.register("receipt")
+    _run_ticks(heartbeat, ticks=6)
+    assert control.ownership_uncertain
+    assert callback_threads == ["sqs-visibility-heartbeat"]
+
+
+def test_temporary_failures_leave_worker_control_running():
+    control = WorkerControl()
+    heartbeat = VisibilityHeartbeat(
+        _FlakyQueue(), interval_seconds=1, visibility_seconds=120,
+        on_sustained_failure=control.signal_ownership_uncertain,
+    )
+    heartbeat.register("receipt")
+    _run_ticks(heartbeat, ticks=6)
+    assert not control.ownership_uncertain

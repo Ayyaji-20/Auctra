@@ -23,3 +23,4 @@ class DiscoveryStop:
 
 SOURCE_EXHAUSTED = DiscoveryStop("source_termination", "complete", True)
 PAGE_LIMIT_REACHED = DiscoveryStop("page_limit", "limited", False)
+REPETITION_LIMIT_REACHED = DiscoveryStop("repeated_content", "partial", False)

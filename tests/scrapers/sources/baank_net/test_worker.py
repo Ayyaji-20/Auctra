@@ -2,30 +2,40 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
-import time
 
 import pytest
 
+from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
+from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.inventory import build_run_complete_request
 from scrapers.base.exceptions import ScrapeError
+from scrapers.crawl.checkpoint import CrawlCheckpoint
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.sinks.http_batch import HttpBatchSink
+from scrapers.sources.baank_net.checkpoint_policy import (
+    list_awaiting_worker_checkpoints,
+    plan_run_resume,
+)
 from scrapers.sources.baank_net.worker import (
     _dispatch_batch,
     _is_retryable_session_start_error,
+    _run_worker_loop,
 )
-from scrapers.workers.processor import WorkQueueDrainState
-from scrapers.workers.session import WorkerRunSession
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workers.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
+from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.workers.stores import RunOutcomeStore
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
 from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
-from scrapers.workqueue.models import ReceivedWorkItem
-from services.auctra_api.errors import (
-    ApiContractError,
-    ApiEnvelopeError,
-    ApiTransportError,
-)
+from scrapers.workqueue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
+from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
+from services.auctra_api.errors import ApiContractError, ApiEnvelopeError, ApiTransportError
 
 
 def _dispatch_settings() -> MagicMock:
@@ -35,8 +45,30 @@ def _dispatch_settings() -> MagicMock:
     )
 
 
+def test_cancelled_message_deletes_one_receipt_without_opening_session():
+    queue = MagicMock()
+    registry = MagicMock()
+    heartbeat = MagicMock()
+    checkpoint_store = MagicMock()
+    checkpoint_store.load.return_value.status = "cancelled"
+    received = ReceivedWorkItem(
+        item=PropertyWorkItem(client_run_id="run-1", property_detail_id="a", discovered_on_page=1),
+        receipt_handle="full-receipt-handle", receive_count=1, raw_body="{}",
+    )
+
+    _dispatch_batch(
+        [received], registry=registry, queue=queue, heartbeat=heartbeat,
+        logger=MagicMock(), poison_metrics=RunMetrics(), settings=_dispatch_settings(),
+        checkpoint_store=checkpoint_store,
+    )
+
+    queue.delete.assert_called_once_with(["full-receipt-handle"])
+    registry.session_for.assert_not_called()
+
+
 def _session_with_complete_inventory(**kwargs) -> WorkerRunSession:
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     processor.state = WorkQueueDrainState()
     buffer = BatchBuffer(
         batch_size=10,
@@ -107,7 +139,6 @@ def test_dispatch_batch_dead_letters_messages_without_checkpoint():
     registry.session_for.side_effect = ScrapeError(
         "Cannot attach worker: no checkpoint for clientRunId='run-old'"
     )
-    from scrapers.workqueue.models import PropertyWorkItem
 
     orphan = ReceivedWorkItem(
         item=PropertyWorkItem(
@@ -136,7 +167,6 @@ def test_dispatch_batch_dead_letters_messages_without_checkpoint():
 
 
 def test_dispatch_batch_retries_temporary_session_start_then_processes():
-    from scrapers.workqueue.models import PropertyWorkItem
 
     queue = InMemoryPropertyWorkQueue()
     heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
@@ -209,7 +239,6 @@ def _sink_open_error(cause: BaseException) -> ScrapeError:
 
 
 def test_dispatch_batch_does_not_retry_auth_session_start_failures():
-    from scrapers.workqueue.models import PropertyWorkItem
 
     queue = InMemoryPropertyWorkQueue()
     heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
@@ -248,7 +277,6 @@ def test_dispatch_batch_does_not_retry_auth_session_start_failures():
 
 
 def test_dispatch_batch_does_not_retry_contract_or_config_session_start_failures():
-    from scrapers.workqueue.models import PropertyWorkItem
 
     cases = [
         ApiContractError("schema mismatch"),
@@ -327,6 +355,7 @@ def test_session_start_error_classifier_distinguishes_permanent_typed_causes():
 
 def test_session_notes_enumeration_complete_before_ack():
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     batch_buffer = MagicMock()
     batch_buffer.unconfirmed_handoff = None
     session = WorkerRunSession(
@@ -340,7 +369,6 @@ def test_session_notes_enumeration_complete_before_ack():
         submit_incomplete_records=True,
         skip_count=lambda: 0,
     )
-    from scrapers.workqueue.models import PropertyWorkItem
 
     item = PropertyWorkItem.enumeration_complete(
         client_run_id="run-1",
@@ -364,9 +392,6 @@ def test_session_notes_enumeration_complete_before_ack():
 
 
 def test_session_hydrates_enumeration_from_checkpoint(tmp_path):
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-    from ingestion.v1.constants import CONTRACT_VERSION
 
     store = LocalFileCheckpointStore(tmp_path / "checkpoints")
     store.save(
@@ -438,7 +463,6 @@ def test_complete_payload_is_false_after_drain_timeout():
 
 
 def test_send_run_complete_posts_queue_aware_is_complete_false():
-    from scrapers.sinks.http_batch import HttpBatchSink
 
     sink = MagicMock(spec=HttpBatchSink)
     session = _session_with_complete_inventory()
@@ -476,16 +500,6 @@ def test_complete_payload_true_when_queue_clean_and_inventory_complete():
 
 def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
     # Empty queue + enumerated checkpoint → worker closes run on idle.
-    from ingestion.v1.constants import CONTRACT_VERSION
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-    from scrapers.sinks.http_batch import HttpBatchSink
-    from scrapers.workers.session import WorkerSessionRegistry
-    from scrapers.workers.shutdown import ShutdownSignal
-    from scrapers.sources.baank_net.checkpoint_policy import (
-        list_awaiting_worker_checkpoints,
-        plan_run_resume,
-    )
 
     store = LocalFileCheckpointStore(tmp_path / "checkpoints")
     scope = {"pageSize": 2, "startPage": 1}
@@ -498,7 +512,7 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
             contract_version=CONTRACT_VERSION,
         )
         .after_page_enumerated(completed_page=2, discovered_count=4)
-        .mark_enumeration_complete(discovered_count=4, is_complete=True)
+        .with_enqueued_ids(["1001", "1002", "1003", "1004"]).with_outcomes({identity: "accepted" for identity in ["1001", "1002", "1003", "1004"]}).mark_enumeration_complete(discovered_count=4, is_complete=True)
     )
 
     plan = plan_run_resume(
@@ -513,6 +527,7 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
         received_count=4,
     )
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     processor.state = WorkQueueDrainState()
     processor._logger = MagicMock()
     buffer = BatchBuffer(
@@ -579,22 +594,7 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
 
 
 def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
-    import logging
 
-    from config.settings import Settings
-    from ingestion.v1.constants import CONTRACT_VERSION
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-    from scrapers.sinks.http_batch import HttpBatchSink
-    from scrapers.workers.processor import PropertyWorkQueueProcessor
-    from scrapers.workers.stores import RunOutcomeStore
-    from scrapers.workers.session import WorkerSessionRegistry
-    from scrapers.workers.shutdown import ShutdownSignal
-    from scrapers.workqueue.models import PropertyWorkItem
-    from scrapers.sources.baank_net.checkpoint_policy import (
-        list_awaiting_worker_checkpoints,
-        plan_run_resume,
-    )
 
     store = LocalFileCheckpointStore(tmp_path / "checkpoints")
     scope = {"pageSize": 2, "startPage": 1}
@@ -607,7 +607,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
             contract_version=CONTRACT_VERSION,
         )
         .after_page_enumerated(completed_page=1, discovered_count=2)
-        .mark_enumeration_complete(discovered_count=2, is_complete=True)
+        .with_enqueued_ids(["1000", "1001"]).with_outcomes({"1000": "accepted", "1001": "failed"}).mark_enumeration_complete(discovered_count=2, is_complete=True)
         .with_last_accepted_batch_sequence(1)
     )
 
@@ -688,6 +688,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
     sink.complete_run.side_effect = complete_run
 
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     processor.state = WorkQueueDrainState()
     processor._logger = MagicMock()
     buffer = BatchBuffer(
@@ -765,12 +766,6 @@ def test_cold_recovery_persists_accepted_completion_totals(
     received_count,
     expected_complete,
 ):
-    from ingestion.v1.constants import CONTRACT_VERSION
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-    from scrapers.sinks.http_batch import HttpBatchSink
-    from scrapers.workers.session import WorkerSessionRegistry
-    from scrapers.workers.shutdown import ShutdownSignal
 
     checkpoint_dir = tmp_path / "checkpoints"
     store = LocalFileCheckpointStore(checkpoint_dir)
@@ -783,7 +778,7 @@ def test_cold_recovery_persists_accepted_completion_totals(
             start_page=1,
             contract_version=CONTRACT_VERSION,
             run_started_at="2026-09-27T12:00:00+00:00",
-        ).mark_enumeration_complete(
+        ).with_enqueued_ids([str(i) for i in range(received_count)]).with_outcomes({str(i): "accepted" for i in range(received_count)}).mark_enumeration_complete(
             discovered_count=discovered_count,
             is_complete=True,
         )
@@ -796,6 +791,7 @@ def test_cold_recovery_persists_accepted_completion_totals(
         received_count=received_count,
     )
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     processor.state = WorkQueueDrainState()
     processor._logger = MagicMock()
     session = WorkerRunSession(
@@ -853,12 +849,6 @@ def test_cold_recovery_persists_accepted_completion_totals(
 
 
 def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path):
-    from ingestion.v1.constants import CONTRACT_VERSION
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-    from scrapers.sinks.http_batch import HttpBatchSink
-    from scrapers.workers.session import WorkerSessionRegistry
-    from scrapers.workers.shutdown import ShutdownSignal
 
     store = LocalFileCheckpointStore(tmp_path / "checkpoints")
     scope = {"pageSize": 2, "startPage": 1}
@@ -871,7 +861,7 @@ def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path
             contract_version=CONTRACT_VERSION,
         )
         .after_page_enumerated(completed_page=1, discovered_count=2)
-        .mark_enumeration_complete(discovered_count=2, is_complete=True)
+        .with_enqueued_ids(["1000", "1001"]).with_outcomes({"1000": "accepted", "1001": "failed"}).mark_enumeration_complete(discovered_count=2, is_complete=True)
         .with_last_accepted_batch_sequence(1)
         .with_dead_lettered_count(1)
     )
@@ -888,6 +878,7 @@ def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path
     )
 
     processor = MagicMock()
+    processor._processed_store.outcomes = {}
     processor.state = WorkQueueDrainState()
     processor._logger = MagicMock()
     buffer = BatchBuffer(
@@ -946,3 +937,40 @@ def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path
     assert session.run_complete_reported is True
     assert registry.all_sessions() == []
     assert store.load("run-1").status == "completed"
+
+
+def test_dispatch_stops_before_admitting_next_item_after_escalation():
+    control = WorkerControl()
+    tracker = ReceiptOwnershipTracker()
+    registry = MagicMock()
+    registry.session_for.return_value.process_received.side_effect = lambda *a, **k: control.signal_ownership_uncertain()
+    received = [ReceivedWorkItem(item=PropertyWorkItem(client_run_id="run-1", property_detail_id=str(i),
+                    discovered_on_page=1), receipt_handle=f"h{i}", receive_count=1, raw_body="{}")
+                for i in range(2)]
+    queue = MagicMock()
+    with pytest.raises(OwnershipUncertainError):
+        _dispatch_batch(received, queue=queue, registry=registry, heartbeat=MagicMock(),
+                        logger=MagicMock(), poison_metrics=RunMetrics(), settings=_dispatch_settings(),
+                        tracker=tracker, control=control)
+    registry.session_for.assert_called_once()
+    assert tracker.is_uncertain("h0") and tracker.is_uncertain("h1")
+    queue.release.assert_not_called()
+    queue.delete.assert_not_called()
+
+
+def test_production_heartbeat_callback_uses_shared_worker_control(tmp_path):
+    settings = MagicMock()
+    source = MagicMock()
+    with patch("scrapers.sources.baank_net.worker.create_property_work_queue"), \
+         patch("scrapers.sources.baank_net.worker.BaankNetScraper") as scraper, \
+         patch("scrapers.sources.baank_net.worker.ShutdownSignal"), \
+         patch("scrapers.sources.baank_net.worker.VisibilityHeartbeat") as heartbeat, \
+         patch("scrapers.sources.baank_net.worker.PropertyWorkerLoop") as loop, \
+         patch("scrapers.sources.baank_net.worker.DaemonConfig"):
+        scraper.return_value.checkpoint_dir = tmp_path
+        _run_worker_loop(settings, source, MagicMock())
+    control = loop.call_args.kwargs["control"]
+    assert not control.ownership_uncertain
+    heartbeat.call_args.kwargs["on_sustained_failure"]()
+    assert control.ownership_uncertain
+    heartbeat.return_value.stop.assert_called_once()

@@ -52,10 +52,15 @@ def error_body(
 
 def json_response(status: int, body: bytes) -> MagicMock:
     response = MagicMock()
-    response.__enter__ = lambda self: self
     response.__exit__ = MagicMock(return_value=False)
     response.status = status
-    response.read.return_value = body
+    def enter_response(*_args):
+        # Each urlopen context represents a fresh response, even when this fake is reused.
+        response.read.side_effect = BytesIO(body).read
+        return response
+
+    response.read.side_effect = BytesIO(body).read
+    response.__enter__ = enter_response
     response.headers = {"Content-Type": "application/json"}
     return response
 

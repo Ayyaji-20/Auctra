@@ -4,22 +4,23 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from scrapers.base.exceptions import CrawlPausedError, ScrapeError
+from scrapers.base.exceptions import CrawlCancelledError, CrawlPausedError, ScrapeError
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net.constants import LISTING_PATH
 from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryProgress,
     DiscoveryStop,
     PAGE_LIMIT_REACHED,
+    REPETITION_LIMIT_REACHED,
     SOURCE_EXHAUSTED,
 )
-from scrapers.sources.baank_net.run.context import elapsed_seconds
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
     DiscoveryPageResult,
     DiscoveryRunResult,
     RunState,
 )
+from scrapers.sources.baank_net.run.context import elapsed_seconds
 
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
@@ -163,32 +164,66 @@ def walk_discovery_pages(
     on_page_accepted: Callable[[int], None] | None,
 ) -> DiscoveryStop:
     page = first_page
+    consecutive_repeated_pages = 0
+    repetition_threshold = getattr(scraper.source_config, "repetition_threshold", 2)
+    retry_delay = getattr(scraper.source_config, "anomaly_retry_delay_seconds", 2.0)
+
     while True:
+        if (
+            getattr(scraper, "_active_checkpoint_store", None) is not None
+            and getattr(scraper, "_active_client_run_id", None) is not None
+        ):
+            current_chk = scraper._active_checkpoint_store.load(
+                scraper._active_client_run_id
+            )
+            if current_chk is not None and current_chk.status in ("cancelling", "cancelled"):
+                raise CrawlCancelledError(
+                    f"Crawl run {scraper._active_client_run_id!r} cancelled (status={current_chk.status!r})"
+                )
         effective_end = scraper.source_config.effective_end_page()
         if effective_end is not None and page > effective_end:
             return PAGE_LIMIT_REACHED
         crawl_run.begin_discovery_state(page)
-        
+
         attempts = 0
         max_attempts = 3
         while True:
             attempts += 1
             page_result = fetch_discovery_page(scraper, page)
-            if not page_result.is_anomalous or attempts >= max_attempts:
-                break
-            scraper.logger.warning(
-                "Anomalous page %s (malformed=%d, hits=%d, total=%d, totalPages=%d). Retrying (%d/%d)...",
-                page, page_result.malformed_count, page_result.hit_count, page_result.total, page_result.total_pages, attempts, max_attempts
+            is_suspicious_repeat = bool(
+                page_result.id_fingerprint
+                and page_result.id_fingerprint in crawl_run.seen_fingerprints
             )
-            time.sleep(2.0)
-            
+            needs_retry = (page_result.is_anomalous or is_suspicious_repeat) and attempts < max_attempts
+            if not needs_retry:
+                break
+            reason = "Anomalous page" if page_result.is_anomalous else "Suspicious repeated content"
+            scraper.logger.warning(
+                "%s on page %s (malformed=%d, hits=%d, total=%d, totalPages=%d). Retrying (%d/%d)...",
+                reason, page, page_result.malformed_count, page_result.hit_count, page_result.total, page_result.total_pages, attempts, max_attempts
+            )
+            if retry_delay > 0:
+                time.sleep(retry_delay)
+
         if page_result.is_anomalous:
             raise ScrapeError(f"Persistent anomaly on page {page} after {attempts} attempts")
 
         if page_result.id_fingerprint and page_result.id_fingerprint in crawl_run.seen_fingerprints:
-            raise ScrapeError(f"Pagination loop detected on page {page}")
-        if page_result.id_fingerprint:
-            crawl_run.seen_fingerprints.add(page_result.id_fingerprint)
+            consecutive_repeated_pages += 1
+            scraper.logger.warning(
+                "Repeated whole-page content on page %s (consecutive=%d/%d)",
+                page, consecutive_repeated_pages, repetition_threshold
+            )
+            if consecutive_repeated_pages >= repetition_threshold:
+                scraper.logger.error(
+                    "Repetition threshold (%d) reached on page %s. Stopping discovery incomplete.",
+                    repetition_threshold, page
+                )
+                return REPETITION_LIMIT_REACHED
+        else:
+            consecutive_repeated_pages = 0
+            if page_result.id_fingerprint:
+                crawl_run.seen_fingerprints.add(page_result.id_fingerprint)
 
         absorb_discovery_page(
             scraper,

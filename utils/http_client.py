@@ -1,5 +1,8 @@
 # HTTP client with retries and backoff. JSON and text/HTML responses.
 
+
+# Status codes we retry (timeouts, rate limits, server errors).
+
 from __future__ import annotations
 
 import json
@@ -10,11 +13,18 @@ from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from utils.bounded_read import (
+    DEFAULT_DIAGNOSTIC_MAX_BYTES,
+    DEFAULT_RESPONSE_MAX_BYTES,
+    ResponseTooLargeError,
+    read_bounded,
+    read_error_diagnostic,
+    validate_byte_limit,
+)
 from utils.json_types import JsonValue
 from utils.logger import get_logger, redact_secrets, redact_url
 from utils.retry import retry_after_delay
 
-# Status codes we retry (timeouts, rate limits, server errors).
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
     {408, 425, 429, 500, 502, 503, 504}
 )
@@ -31,6 +41,10 @@ class HttpError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+
+
+class OversizedResponseError(HttpError):
+    """A successful HTTP response exceeded its configured byte budget."""
 
 
 @dataclass
@@ -51,12 +65,18 @@ class HttpClient:
         retryable_status_codes: frozenset[int] = DEFAULT_RETRYABLE_STATUS_CODES,
         logger: logging.Logger | None = None,
         on_retry: Callable[[], None] | None = None,
+        max_response_bytes: int = DEFAULT_RESPONSE_MAX_BYTES,
+        diagnostic_max_bytes: int = DEFAULT_DIAGNOSTIC_MAX_BYTES,
     ) -> None:
         if timeout <= 0:
             raise ValueError("timeout must be greater than 0")
         if retries < 0:
             raise ValueError("retries must be >= 0")
 
+        validate_byte_limit(max_response_bytes)
+        validate_byte_limit(diagnostic_max_bytes)
+        self.max_response_bytes = max_response_bytes
+        self.diagnostic_max_bytes = diagnostic_max_bytes
         self.base_url = base_url.rstrip("/")
         self.default_headers: dict[str, str] = default_headers or {}
         self.timeout = timeout
@@ -94,7 +114,13 @@ class HttpClient:
         """One attempt. Transport errors propagate for the retry loop to judge."""
         req = Request(url, data=data, method=method, headers=headers)
         with urlopen(req, timeout=self.timeout) as response:
-            raw = response.read()
+            try:
+                raw = read_bounded(response, self.max_response_bytes)
+            except ResponseTooLargeError as exc:
+                raise OversizedResponseError(
+                    f"{method} {safe_url} response exceeded limit {exc.limit}",
+                    status_code=response.status,
+                ) from exc
             text = raw.decode("utf-8", errors="replace") if raw else ""
             content_type = _header_value(response.headers, "Content-Type")
             try:
@@ -121,7 +147,7 @@ class HttpClient:
         attempt: int,
     ) -> None:
         """Convert a final or non-retryable HTTP status into HttpError."""
-        body_text = exc.read().decode("utf-8", errors="replace")
+        body_text = read_error_diagnostic(exc, self.diagnostic_max_bytes)
         if exc.code in self.retryable_status_codes and attempt < self.retries:
             return
         raise HttpError(

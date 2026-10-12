@@ -4,12 +4,11 @@ import logging
 from email.message import Message
 from io import BytesIO
 from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError as UrllibHTTPError
-from urllib.error import URLError
+from urllib.error import HTTPError as UrllibHTTPError, URLError
 
 import pytest
 
-from utils.http_client import HttpClient, HttpError
+from utils.http_client import HttpClient, HttpError, OversizedResponseError
 from utils.logger import redact_url
 
 
@@ -27,10 +26,15 @@ def _make_urllib_http_error(
 
 def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
     mock_response = MagicMock()
-    mock_response.__enter__ = lambda s: s
     mock_response.__exit__ = MagicMock(return_value=False)
     mock_response.status = status
-    mock_response.read.return_value = body
+    def enter_response(*_args):
+        # Each urlopen context represents a fresh response, even when this fake is reused.
+        mock_response.read.side_effect = BytesIO(body).read
+        return mock_response
+
+    mock_response.read.side_effect = BytesIO(body).read
+    mock_response.__enter__ = enter_response
     return mock_response
 
 
@@ -298,3 +302,58 @@ def test_redact_url_masks_sensitive_query_params():
     assert "secret" not in redacted
     assert "page=1" in redacted
     assert "api_key=REDACTED" in redacted
+
+
+@pytest.mark.parametrize("length", [None, "1", "invalid"])
+def test_json_body_is_bounded_by_actual_bytes_and_closed(length):
+    response = _mock_urlopen_response(body=b'{"value":"' + b'x' * 100000 + b'"}')
+    response.headers = {"Content-Type": "application/json"}
+    if length is not None:
+        response.headers["Content-Length"] = length
+    with patch("utils.http_client.urlopen", return_value=response), patch("utils.http_client.json.loads") as parse:
+        with pytest.raises(OversizedResponseError):
+            HttpClient("https://api.test", max_response_bytes=100).get("/large")
+    parse.assert_not_called()
+    response.__exit__.assert_called_once()
+    assert all(call.args[0] <= 101 for call in response.read.call_args_list)
+
+
+def test_large_html_error_is_truncated_closed_and_keeps_status():
+    error = _make_urllib_http_error(503, "<html>" + "x" * 100000)
+    stream = error.fp
+    with patch("utils.http_client.urlopen", side_effect=error):
+        with pytest.raises(HttpError) as caught:
+            HttpClient("https://api.test", retries=0, diagnostic_max_bytes=64).get("/error")
+    assert caught.value.status_code == 503
+    assert caught.value.body.endswith("[truncated]")
+    assert len(caught.value.body) <= 64 + len("\n[truncated]")
+    assert stream.closed
+
+
+def test_large_error_does_not_prevent_retry_then_success():
+    error = _make_urllib_http_error(503, "x" * 100000)
+    stream = error.fp
+    response = _mock_urlopen_response(body=b'{"ok":true}')
+    with patch("utils.http_client.urlopen", side_effect=[error, response]) as opening, patch("utils.http_client.time.sleep"):
+        result = HttpClient("https://api.test", retries=1, diagnostic_max_bytes=32).get("/retry")
+    assert result.body == {"ok": True}
+    assert opening.call_count == 2
+    assert stream.closed
+
+
+def test_error_diagnostic_read_failure_keeps_http_status():
+    error = _make_urllib_http_error(503)
+    stream = error.fp
+    error.read = MagicMock(side_effect=TimeoutError("diagnostic timeout"))
+    with patch("utils.http_client.urlopen", side_effect=error):
+        with pytest.raises(HttpError) as caught:
+            HttpClient("https://api.test", retries=0).get("/retry")
+    assert caught.value.status_code == 503
+    assert "diagnostic unavailable" in caught.value.body
+    assert stream.closed
+
+
+@pytest.mark.parametrize("limit", [0, -1, True])
+def test_http_response_limits_must_be_positive(limit):
+    with pytest.raises(ValueError):
+        HttpClient(max_response_bytes=limit)

@@ -14,19 +14,14 @@ from scrapers.base.daemon import (
 )
 from scrapers.base.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
-from scrapers.base.runtime_config import (
-    HttpRuntimeConfigClient,
-    RuntimeConfigClient,
-)
+from scrapers.base.runtime_config import HttpRuntimeConfigClient, RuntimeConfigClient
+from scrapers.crawl.cancellation import RunCancellationCoordinator
+from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sinks.factory import api_client_config
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from scrapers.sources.baank_net.checkpoint_policy import (
-    log_run_resume_plan,
-    plan_run_resume,
-)
-from scrapers.sources.baank_net.run.preflight import (
-    PreflightError,
-    validate_run_preflight,
-)
+from scrapers.sources.baank_net.checkpoint_policy import log_run_resume_plan, plan_run_resume
+from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
+from services.auctra_api import IngestionService
 from utils.logger import get_logger
 
 LOGGER_NAME = "baank_net.daemon"
@@ -137,6 +132,46 @@ def build_run_crawl(
     return run_crawl
 
 
+def build_cancellation_coordinator(
+    settings: Settings,
+    source_config: BaankNetConfig,
+    *,
+    daemon_config: DaemonConfig | None = None,
+    now_fn: Callable[[], datetime] | None = None,
+) -> RunCancellationCoordinator:
+    """Instantiate a cancellation coordinator bound to the scraper's checkpoint store."""
+    scope_probe = BaankNetScraper(settings, source_config=source_config)
+    checkpoint_dir = scope_probe.checkpoint_dir
+    max_idle_hours = (
+        daemon_config.checkpoint_max_age_hours
+        if daemon_config is not None
+        else settings.daemon_checkpoint_max_age_hours
+    )
+    ingestion_client: IngestionService | None = None
+    if settings.ingestion_sink == "http" and settings.auctra_api_base_url:
+        cred = getattr(settings, f"{SCRAPER_NAME}_scraper_credential", None)
+        if cred:
+            try:
+                cfg = api_client_config(
+                    settings,
+                    scraper_name=SCRAPER_NAME,
+                    scraper_credential=cred,
+                )
+                ingestion_client = IngestionService.from_config(cfg)
+            except Exception as exc:
+                get_logger(LOGGER_NAME).warning(
+                    "Could not configure IngestionService for cancellation coordinator: %s",
+                    exc,
+                )
+    return RunCancellationCoordinator(
+        LocalFileCheckpointStore(checkpoint_dir),
+        ingestion_client=ingestion_client,
+        max_idle_hours=max_idle_hours,
+        logger=get_logger(f"{LOGGER_NAME}.cancellation"),
+        now_fn=now_fn,
+    )
+
+
 def run_daemon(
     settings: Settings,
     source_config: BaankNetConfig,
@@ -146,6 +181,8 @@ def run_daemon(
     shutdown: ShutdownController | None = None,
     now_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
+    maintenance_callback: Callable[[], None] | None = None,
+    cancellation_coordinator: RunCancellationCoordinator | None = None,
 ) -> None:
     try:
         validate_run_preflight(settings, source_config)
@@ -157,6 +194,14 @@ def run_daemon(
         scraper_name=SCRAPER_NAME,
     )
     resolved_shutdown = shutdown or ShutdownController()
+    if maintenance_callback is None:
+        coordinator = cancellation_coordinator or build_cancellation_coordinator(
+            settings,
+            source_config,
+            daemon_config=resolved_config,
+            now_fn=now_fn or utc_now,
+        )
+        maintenance_callback = coordinator.run_maintenance
     run_daemon_loop(
         daemon_config=resolved_config,
         config_client=client,
@@ -171,4 +216,5 @@ def run_daemon(
         shutdown=resolved_shutdown,
         now_fn=now_fn or utc_now,
         sleep_fn=sleep_fn,
+        maintenance_callback=maintenance_callback,
     )

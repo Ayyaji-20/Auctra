@@ -1,10 +1,14 @@
+# Connection settings for one Auctra API caller identity.
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ingestion.v1.validation import ContractValidator
 from services.auctra_api.auth import format_bearer_authorization
+from utils.bounded_read import validate_byte_limit
 
-#Connection settings for one Auctra API caller identity.
+
 @dataclass(frozen=True)
 class ApiClientConfig:
 
@@ -12,6 +16,9 @@ class ApiClientConfig:
     credential: str
     timeout: float = 30.0
     retries: int = 4
+    validator: ContractValidator | None = None
+    max_response_bytes: int = 2 * 1024 * 1024
+    diagnostic_max_bytes: int = 16 * 1024
 
     def __post_init__(self) -> None:
         if not self.base_url.strip():
@@ -20,6 +27,8 @@ class ApiClientConfig:
             raise ValueError("timeout must be greater than 0")
         if self.retries < 0:
             raise ValueError("retries must be >= 0")
+        validate_byte_limit(self.max_response_bytes)
+        validate_byte_limit(self.diagnostic_max_bytes)
         # Fail at construction rather than on the first request.
         format_bearer_authorization(self.credential)
 

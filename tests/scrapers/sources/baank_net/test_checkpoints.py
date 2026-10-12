@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from config.settings import Settings
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CrawlCheckpoint
+from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.crawl.run_metrics import RunMetrics
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from scrapers.sources.baank_net.models import BaankNetListingRef
+from scrapers.sources.baank_net.run.lifecycle import (
+    execute_crawl,
+    finish_enumeration,
+    on_page_listings,
+    open_crawl_run_context,
+)
+from scrapers.workqueue.models import PropertyWorkItem
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
@@ -126,6 +137,10 @@ def test_resume_continues_from_saved_checkpoint(
             contract_version=CONTRACT_VERSION,
             status="active",
             updated_at="2026-08-30T00:00:00+00:00",
+            expected_ids_state="building",
+            enqueued_ids={"1001", "1002"},
+            outcomes={"1001": "accepted", "1002": "accepted"},
+            discovered_count=2,
         )
     )
 
@@ -343,6 +358,7 @@ def test_resume_replays_same_page_with_original_batch_sequences(
             contract_version=CONTRACT_VERSION,
             status="active",
             updated_at="2026-08-30T00:00:00+00:00",
+            expected_ids_state="building",
         )
     )
 
@@ -355,3 +371,125 @@ def test_resume_replays_same_page_with_original_batch_sequences(
 
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.batch_sequences == [1, 2]
+
+
+def _enumeration_context(tmp_path):
+
+    store = LocalFileCheckpointStore(tmp_path / "checkpoints")
+    store.create(CrawlCheckpoint.new_run(
+        client_run_id="ledger-run", source_name="BAANKNET", crawl_scope=SCOPE,
+        start_page=1, contract_version=CONTRACT_VERSION,
+    ))
+    scraper = SimpleNamespace(
+        last_discovery=SimpleNamespace(discovered_count=9, is_complete=False),
+        logger=MagicMock(), run_metrics=RunMetrics(),
+    )
+    ctx = SimpleNamespace(
+        client_run_id="ledger-run", checkpoint_store=store, work_queue=MagicMock(),
+    )
+    return scraper, ctx
+
+
+def test_enumeration_resolves_ambiguous_enqueue_before_sealing(tmp_path):
+
+    scraper, ctx = _enumeration_context(tmp_path)
+    ctx.work_queue.enqueue_many.side_effect = [RuntimeError("send response lost"), None, None]
+    ref = BaankNetListingRef("a", "https://example.test/a", 1, raw_source={"id": "a"})
+    with pytest.raises(RuntimeError, match="response lost"):
+        on_page_listings(scraper, ctx, [])([ref, ref], 1)
+    pending = ctx.checkpoint_store.load(ctx.client_run_id)
+    assert pending.expected_ids_state == "building"
+    assert pending.enqueued_ids == set()
+    assert set(pending.pending_enqueues) == {"a"}
+    with pytest.raises(CheckpointError, match="unresolved"):
+        pending.mark_enumeration_complete()
+
+    def check_marker(items):
+        if items[0].is_enumeration_complete():
+            sealed = ctx.checkpoint_store.load(ctx.client_run_id)
+            assert sealed.enumeration_complete
+            assert sealed.expected_ids_state == "sealed"
+            assert sealed.expected_unique_count == 1
+            assert sealed.enqueued_ids == {"a"}
+            assert sealed.pending_enqueues == {}
+
+    ctx.work_queue.enqueue_many.side_effect = check_marker
+    finish_enumeration(scraper, ctx)
+    sealed = ctx.checkpoint_store.load(ctx.client_run_id)
+    assert sealed.discovered_count == 9
+    assert sealed.is_complete is False
+    assert ctx.work_queue.enqueue_many.call_args_list[0].args[0] == ctx.work_queue.enqueue_many.call_args_list[1].args[0]
+    marker = ctx.work_queue.enqueue_many.call_args.args[0][0]
+    assert marker.discovered_count == 9
+
+
+def test_failed_enqueue_replay_does_not_seal(tmp_path):
+
+    scraper, ctx = _enumeration_context(tmp_path)
+    item = PropertyWorkItem(ctx.client_run_id, "a", 1, listing={})
+    ctx.checkpoint_store.update(ctx.client_run_id, lambda current: current.with_pending_enqueues({"a": item.to_wire()}))
+    ctx.work_queue.enqueue_many.side_effect = RuntimeError("queue unavailable")
+    with pytest.raises(RuntimeError):
+        finish_enumeration(scraper, ctx)
+    checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
+    assert not checkpoint.enumeration_complete
+    assert checkpoint.expected_ids_state == "building"
+    assert checkpoint.expected_unique_count is None
+
+
+def test_finalization_refuses_unknown_legacy_ledger(tmp_path):
+
+    scraper, ctx = _enumeration_context(tmp_path)
+    wire = ctx.checkpoint_store.load(ctx.client_run_id).to_wire()
+    for key in ("checkpointFormatVersion", "expectedIdsState", "expectedUniqueCount", "enqueuedIds"):
+        del wire[key]
+    wire.update(discoveredCount=4, enumerationComplete=True)
+    ctx.checkpoint_store.path_for(ctx.client_run_id).write_text(json.dumps(wire))
+    with pytest.raises(CheckpointError, match="authoritative"):
+        finish_enumeration(scraper, ctx)
+    ctx.work_queue.enqueue_many.assert_not_called()
+    assert ctx.checkpoint_store.load(ctx.client_run_id).outcomes == {}
+
+
+def test_marker_send_failure_preserves_sealed_checkpoint(tmp_path):
+
+    scraper, ctx = _enumeration_context(tmp_path)
+    ctx.work_queue.enqueue_many.side_effect = RuntimeError("marker response lost")
+    with pytest.raises(RuntimeError, match="marker response lost"):
+        finish_enumeration(scraper, ctx)
+    checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
+    assert checkpoint.enumeration_complete
+    assert checkpoint.expected_ids_state == "sealed"
+    assert checkpoint.expected_unique_count == 0
+
+
+def test_unexpected_discovery_failure_does_not_seal_in_teardown(tmp_path):
+
+    scraper, ctx = _enumeration_context(tmp_path)
+    scraper._active_queue_processor = None
+    scraper._begin_crawl_run = MagicMock()
+    scraper.discover = MagicMock(side_effect=RuntimeError("enqueue failed"))
+    ctx.identity = SimpleNamespace(start_page=1, starting_batch_sequence=1)
+    ctx.drain_queue = False
+    with patch(
+        "scrapers.sources.baank_net.run.lifecycle.open_crawl_run_context", return_value=ctx,
+    ), pytest.raises(RuntimeError, match="enqueue failed"):
+        execute_crawl(scraper, drain_queue=False)
+    checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
+    assert not checkpoint.enumeration_complete
+    assert checkpoint.expected_ids_state == "building"
+    ctx.work_queue.enqueue_many.assert_not_called()
+
+
+def test_inline_resume_blocks_on_uncertain_submission_evidence(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path)
+    key = sha256(b"run-uncertain").hexdigest()
+    recovery = tmp_path / "worker-recovery" / key / "previous.json"
+    recovery.parent.mkdir(parents=True)
+    recovery.write_text("{}")
+    scraper = MagicMock()
+    scraper._create_checkpoint_store.return_value = store
+    scraper._resolve_run_identity.return_value.client_run_id = "run-uncertain"
+    with pytest.raises(ScrapeError, match="requires submission reconciliation"):
+        open_crawl_run_context(scraper, drain_queue=True)
+    scraper._create_batch_sink.assert_not_called()

@@ -6,13 +6,13 @@ import time
 from datetime import datetime, timezone
 
 import boto3
+import botocore.exceptions
 
 from config.settings import Settings
-import botocore.exceptions
 from scrapers.workqueue.errors import (
-    WorkQueueError,
     PersistentWorkQueueError,
     TransientWorkQueueError,
+    WorkQueueError,
 )
 from scrapers.workqueue.models import (
     PropertyWorkItem,
@@ -271,17 +271,11 @@ class SqsPropertyWorkQueue:
             failed = response.get("Failed") or []
             for entry in failed:
                 code = entry.get("Code")
-                if code in _INVALID_HANDLE_CODES:
-                    logger.debug(
-                        "heartbeat dropped stale receipt handle (%s)",
-                        code,
-                    )
-                    continue
                 raise WorkQueueError(
-                    f"change_message_visibility_batch failed: {entry.get('Message')}"
+                    f"change_message_visibility_batch failed ({code}): {entry.get('Message')}"
                 )
 
-    def dead_letter(
+    def publish_dead_letter(
         self,
         item: ReceivedWorkItem,
         *,
@@ -303,7 +297,55 @@ class SqsPropertyWorkQueue:
             QueueUrl=self.dlq_url,
             MessageBody=json.dumps(envelope, separators=(",", ":")),
         )
+
+    def dead_letter(
+        self,
+        item: ReceivedWorkItem,
+        *,
+        reason: str,
+        error_code: str,
+        error_message: str,
+    ) -> None:
+        self.publish_dead_letter(
+            item,
+            reason=reason,
+            error_code=error_code,
+            error_message=error_message,
+        )
         self.delete([item.receipt_handle])
+
+    def receive_dead_letter(
+        self, *, max_messages: int = 10
+    ) -> list[ReceivedWorkItem]:
+        response = self._client.receive_message(
+            QueueUrl=self.dlq_url,
+            MaxNumberOfMessages=min(max(1, max_messages), 10),
+            WaitTimeSeconds=0,
+            AttributeNames=["ApproximateReceiveCount"],
+        )
+        return self._to_received_items(response)
+
+    def delete_dead_letter(self, receipt_handles: list[str]) -> None:
+        if not receipt_handles:
+            return
+        for start in range(0, len(receipt_handles), _BATCH_SEND_SIZE):
+            chunk = receipt_handles[start : start + _BATCH_SEND_SIZE]
+            entries = [
+                {"Id": str(i), "ReceiptHandle": handle}
+                for i, handle in enumerate(chunk)
+            ]
+            response = self._client.delete_message_batch(
+                QueueUrl=self.dlq_url,
+                Entries=entries,
+            )
+            failed = response.get("Failed") or []
+            for entry in failed:
+                code = entry.get("Code")
+                if code in _INVALID_HANDLE_CODES:
+                    continue
+                raise WorkQueueError(
+                    f"delete_message_batch failed: {entry.get('Message')}"
+                )
 
     def pending_count(self) -> int:
         return self._approximate_count("ApproximateNumberOfMessages")

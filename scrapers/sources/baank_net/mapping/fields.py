@@ -410,53 +410,104 @@ def usable_locality(value: str | None) -> str | None:
     return value
 
 
+# Reviewed source IDs from the captured detail fixture and mapper cases.
+_REVIEWED_PARENT_TYPES = {1: "residential", 4: "industrial"}
+_REVIEWED_SUBTYPES = {(1, 2): "RESIDENTIAL_HOUSE", (4, 12): "INDUSTRIAL"}
+
+
+def _property_parent_id(item: dict[str, JsonValue]) -> int | None:
+    value = item.get("propertyTypeId")
+    parent = item.get("propertyType")
+    subtype = item.get("propertySubType")
+    if value is None and isinstance(parent, dict):
+        value = parent.get("propertyTypeId")
+    if value is None and isinstance(subtype, dict):
+        nested_parent = subtype.get("propertyType")
+        if isinstance(nested_parent, dict):
+            value = nested_parent.get("propertyTypeId")
+    return as_int(value) if not isinstance(value, bool) else None
+
+
+def _type_families(label: str) -> set[str]:
+    words = set(re.findall(r"[a-z]+", label.lower()))
+    families = set()
+    if words & {"agricultural", "agriculture", "farm", "farmland", "farmhouse"}:
+        families.add("agricultural")
+    if words & {"industrial", "industry", "factory", "manufacturing"}:
+        families.add("industrial")
+    if words & {"commercial", "shop", "shops", "office", "retail", "showroom"}:
+        families.add("commercial")
+    if words & {"residential", "apartment", "flat", "house", "villa", "bungalow"}:
+        families.add("residential")
+    return families
+
+
 def map_property_type(item: dict[str, JsonValue]) -> str | None:
-    """Map BaankNet type/subtype labels to PropertyType, or None if unknown."""
-    raw_type = (
-        label_from_value(
-            item.get("propertyType"),
-            preferred_keys=("propertyType",),
-        )
-        or ""
-    )
-    raw_subtype = (
-        label_from_value(
-            item.get("propertySubType"),
-            preferred_keys=("propertySubType",),
-        )
-        or ""
-    )
+    """Reviewed IDs win; parent context constrains subtype and generic land rules."""
+    parent_id = _property_parent_id(item)
+    subtype_value = item.get("propertySubType")
+    subtype_id = item.get("propertySubTypeId")
+    if subtype_id is None and isinstance(subtype_value, dict):
+        subtype_id = subtype_value.get("propertySubTypeId")
+    subtype_id = as_int(subtype_id) if not isinstance(subtype_id, bool) else None
+    reviewed = _REVIEWED_SUBTYPES.get((parent_id, subtype_id))
+    if reviewed is not None:
+        return reviewed
+
+    raw_type = label_from_value(item.get("propertyType"), preferred_keys=("propertyType",)) or ""
+    raw_subtype = label_from_value(subtype_value, preferred_keys=("propertySubType",)) or ""
     raw = f"{raw_type} {raw_subtype}".strip().lower()
-    if not raw:
+    if not raw and parent_id not in _REVIEWED_PARENT_TYPES:
         return None
 
-    def has(keyword: str) -> bool:
-        return keyword.lower() in raw
+    parent = _REVIEWED_PARENT_TYPES.get(parent_id)
+    if parent is None:
+        parents = _type_families(raw_type)
+        if len(parents) > 1:
+            return "OTHER"
+        parent = next(iter(parents), None)
+        subtypes = _type_families(raw_subtype)
+        if parent is not None and subtypes - {parent}:
+            return "OTHER"
+    else:
+        # A reviewed explicit ID outranks contradictory free-text labels.
+        raw = raw_subtype.lower()
 
-    if has("apartment") or has("flat"):
-        return "RESIDENTIAL_APARTMENT"
-    if has("house") or has("villa") or has("bungalow"):
-        return "RESIDENTIAL_HOUSE"
-    # Industrial before plot/land so "Industrial Plot" maps to INDUSTRIAL.
-    if has("industrial"):
-        return "INDUSTRIAL"
-    if has("plot") or has("land"):
-        return "LAND_PLOT"
-    if has("commercial"):
-        return "COMMERCIAL"
-    if has("agricultural") or has("farm"):
+    family = parent
+    if family is None:
+        families = _type_families(raw)
+        if len(families) > 1:
+            return "OTHER"
+        family = next(iter(families), None)
+    if family == "agricultural":
         return "AGRICULTURAL"
-
+    if family == "industrial":
+        return "INDUSTRIAL"
+    if family == "commercial":
+        return "COMMERCIAL"
+    if family == "residential":
+        if any(word in raw for word in ("apartment", "flat")):
+            return "RESIDENTIAL_APARTMENT"
+        if any(word in raw for word in ("house", "villa", "bungalow")):
+            return "RESIDENTIAL_HOUSE"
+    # LAND_PLOT already maps to the backend's OTHER; no new wire enum is invented.
+    if re.search(r"\b(plot|land)\b", raw):
+        return "LAND_PLOT"
     return "OTHER"
 
 
 def map_property_type_from_sources(sources: SourceMaps) -> str | None:
-    return map_property_type(
-        {
-            "propertyType": pick_raw(sources, "propertyType"),
-            "propertySubType": pick_raw(sources, "propertySubType"),
-        }
-    )
+    candidates = [source for source in sources if source]
+    if not candidates:
+        return None
+    for source in candidates:
+        if _property_parent_id(source) in _REVIEWED_PARENT_TYPES:
+            return map_property_type(source)
+    # Keep a source's parent/subtype pair together, avoiding contradictory merges.
+    for source in candidates:
+        if source.get("propertyType") is not None or source.get("propertySubType") is not None:
+            return map_property_type(source)
+    return None
 
 
 def classify_areas(

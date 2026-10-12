@@ -6,16 +6,21 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from utils.binary_http import download_bytes, head_etag, put_bytes
+from utils.binary_http import OversizedAssetError, download_bytes, head_etag, put_bytes
 from utils.http_client import HttpError
 
 
 def _response_mock(*, status: int, body: bytes, headers: dict[str, str] | None = None) -> MagicMock:
     response = MagicMock()
     response.status = status
-    response.read.return_value = body
+    def enter_response(*_args):
+        # Each urlopen context represents a fresh response, even when this fake is reused.
+        response.read.side_effect = BytesIO(body).read
+        return response
+
+    response.read.side_effect = BytesIO(body).read
+    response.__enter__ = enter_response
     response.headers = headers or {}
-    response.__enter__.return_value = response
     response.__exit__.return_value = None
     return response
 
@@ -107,7 +112,6 @@ def test_head_etag_skips_forbidden_file():
 
 
 def test_download_bytes_rejects_oversized_content_length():
-    from utils.binary_http import OversizedAssetError
     with patch("utils.binary_http.urlopen") as urlopen:
         response = MagicMock()
         response.status = 200
@@ -121,7 +125,6 @@ def test_download_bytes_rejects_oversized_content_length():
 
 
 def test_download_bytes_rejects_oversized_body_without_content_length():
-    from utils.binary_http import OversizedAssetError
     with patch("utils.binary_http.urlopen") as urlopen:
         response = MagicMock()
         response.status = 200
@@ -133,3 +136,41 @@ def test_download_bytes_rejects_oversized_body_without_content_length():
 
         with pytest.raises(OversizedAssetError, match="Downloaded bytes exceeded limit 10"):
             download_bytes("https://example.test/file.jpg", max_bytes=10)
+
+
+@pytest.mark.parametrize("length", [None, "1", "invalid"])
+def test_asset_actual_bytes_bound_even_with_incorrect_header(length):
+    headers = {} if length is None else {"Content-Length": length}
+    response = _response_mock(status=200, body=b"x" * 1000, headers=headers)
+    with patch("utils.binary_http.urlopen", return_value=response):
+        with pytest.raises(OversizedAssetError):
+            download_bytes("https://asset.test/a", max_bytes=100)
+    response.__exit__.assert_called_once()
+
+
+def test_asset_download_without_explicit_limit_is_bounded():
+    response = _response_mock(status=200, body=b"x" * 100)
+    with patch("utils.binary_http.DEFAULT_ASSET_MAX_BYTES", 50), patch("utils.binary_http.urlopen", return_value=response):
+        with pytest.raises(OversizedAssetError):
+            download_bytes("https://asset.test/a")
+    response.__exit__.assert_called_once()
+
+
+def test_binary_large_error_keeps_status_and_is_closed():
+    error = HTTPError("https://asset.test/a", 503, "busy", None, BytesIO(b"x" * 10000))
+    stream = error.fp
+    with patch("utils.binary_http.urlopen", side_effect=error):
+        with pytest.raises(HttpError) as caught:
+            download_bytes("https://asset.test/a", retries=0, diagnostic_max_bytes=32)
+    assert caught.value.status_code == 503
+    assert caught.value.body == "x" * 32 + "\n[truncated]"
+    assert stream.closed
+
+
+def test_binary_large_error_retries_and_closes_before_success():
+    error = HTTPError("https://asset.test/a", 503, "busy", None, BytesIO(b"x" * 10000))
+    stream = error.fp
+    with patch("utils.binary_http.urlopen", side_effect=[error, _response_mock(status=200, body=b"ok")]) as opening:
+        assert download_bytes("https://asset.test/a", retries=1, diagnostic_max_bytes=32, sleep=lambda _: None) == b"ok"
+    assert opening.call_count == 2
+    assert stream.closed

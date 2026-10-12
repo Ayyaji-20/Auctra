@@ -1,4 +1,4 @@
-#Queue drain loops for PropertyWorkQueueProcessor.
+# Queue drain loops for PropertyWorkQueueProcessor.
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 from ingestion.v1.batching import BatchBuffer
 from scrapers.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
+from scrapers.workers import message_handler
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
 from scrapers.workqueue.models import ReceivedWorkItem
-from scrapers.workers import message_handler
 
 if TYPE_CHECKING:
     from scrapers.workers.processor import PropertyWorkQueueProcessor
@@ -32,11 +32,14 @@ def drain_until_idle(
         processor._queue,
         interval_seconds=processor._settings.sqs_heartbeat_interval_seconds,
         visibility_seconds=processor._settings.sqs_visibility_timeout_seconds,
+        on_sustained_failure=processor._worker_control.signal_ownership_uncertain,
     )
+    handoff.before_attempt = processor._check_worker_control
     heartbeat.start()
     try:
         empty_streak = 0
         while empty_streak < processor._settings.sqs_empty_receive_streak:
+            processor._check_worker_control()
             if processor._shutdown.requested:
                 break
             if (
@@ -47,6 +50,9 @@ def drain_until_idle(
             received = processor._queue.receive(
                 max_messages=1,
             )
+            for item in received:
+                processor.ownership_tracker.register(item.receipt_handle)
+            processor._check_worker_control()
             if not received:
                 empty_streak += 1
                 message_handler.flush_due_batches(
@@ -62,6 +68,7 @@ def drain_until_idle(
             for item in received:
                 heartbeat.register(item.receipt_handle)
             for index, item in enumerate(received):
+                processor._check_worker_control()
                 if processor._shutdown.requested:
                     release_remaining_in_receive_batch(
                         processor,
@@ -94,6 +101,8 @@ def drain_until_idle(
                     raise
     finally:
         heartbeat.stop()
+        if processor._worker_control.ownership_uncertain:
+            processor.preserve_uncertain_submission(batch_buffer, crawl_run_id)
 
 
 def drain_final(

@@ -320,3 +320,102 @@ def test_local_file_checkpoint_store_rejects_missing_fields(tmp_path):
     path.write_text(json.dumps({"clientRunId": "incomplete"}), encoding="utf-8")
     with pytest.raises(CheckpointError, match="missing required fields"):
         store.load("incomplete")
+
+
+def _checkpoint():
+    return CrawlCheckpoint.new_run(
+        client_run_id="ledger-run", source_name="BAANKNET", crawl_scope=SCOPE,
+        start_page=1, contract_version=CONTRACT_VERSION,
+    )
+
+
+def test_legacy_migration_preserves_markers_without_inventing_identities():
+    wire = _checkpoint().with_enqueued_ids(["a"]).with_outcomes({"a": "accepted"}).to_wire()
+    for key in ("checkpointFormatVersion", "expectedIdsState", "expectedUniqueCount"):
+        del wire[key]
+    wire.update(enumerationComplete=True, discoveredCount=10, lastAcceptedBatchSequence=7)
+    migrated = CrawlCheckpoint.from_wire(wire)
+    assert migrated.expected_ids_state == "unknown"
+    assert migrated.expected_unique_count is None
+    assert migrated.recovery_problem
+    assert migrated.enqueued_ids == {"a"}
+    assert migrated.outcomes == {"a": "accepted"}
+    assert migrated.last_accepted_batch_sequence == 7
+    assert CrawlCheckpoint.from_wire(migrated.to_wire()) == migrated
+
+
+def test_sealed_empty_ledger_round_trips():
+    checkpoint = _checkpoint().mark_enumeration_complete(discovered_count=0)
+    assert checkpoint.expected_ids_state == "sealed"
+    assert checkpoint.expected_unique_count == 0
+    assert CrawlCheckpoint.from_wire(checkpoint.to_wire()) == checkpoint
+
+
+@pytest.mark.parametrize("field,value", [
+    ("checkpointFormatVersion", 99), ("checkpointFormatVersion", True),
+    ("expectedIdsState", "invalid"), ("expectedIdsState", []),
+    ("enqueuedIds", "a"), ("enqueuedIds", {}), ("enqueuedIds", None),
+    ("enqueuedIds", [""]), ("enqueuedIds", [" "]), ("enqueuedIds", [1]),
+    ("enqueuedIds", [["a"]]), ("enqueuedIds", ["a", "a"]),
+    ("outcomes", []), ("outcomes", None), ("outcomes", {"": "accepted"}),
+    ("outcomes", {"a": "pending"}), ("outcomes", {"a": []}),
+    ("expectedUniqueCount", -1), ("expectedUniqueCount", True),
+    ("discoveredCount", -1), ("submittedRecordCount", "1"),
+    ("deadLetteredCount", -1), ("nextPage", True),
+    ("clientRunId", 7), ("runStartedAt", []), ("pendingEnqueues", []),
+    ("pendingEnqueues", {"a": "invalid"}),
+])
+def test_malformed_checkpoint_fields_raise_checkpoint_error(field, value):
+    wire = _checkpoint().to_wire()
+    wire[field] = value
+    with pytest.raises(CheckpointError):
+        CrawlCheckpoint.from_wire(wire)
+
+
+@pytest.mark.parametrize("patch", [
+    {"expectedUniqueCount": 1}, {"enumerationComplete": False},
+    {"enqueuedIds": ["unexpected"]},
+])
+def test_sealed_checkpoint_rejects_inconsistent_count_or_enumeration(patch):
+    wire = _checkpoint().mark_enumeration_complete().to_wire()
+    wire.update(patch)
+    with pytest.raises(CheckpointError):
+        CrawlCheckpoint.from_wire(wire)
+
+
+def test_absent_ledger_cannot_be_sealed():
+    wire = _checkpoint().mark_enumeration_complete().to_wire()
+    del wire["enqueuedIds"]
+    with pytest.raises(CheckpointError):
+        CrawlCheckpoint.from_wire(wire)
+
+
+def test_checkpoint_requires_object():
+    with pytest.raises(CheckpointError):
+        CrawlCheckpoint.from_wire([])
+
+
+def test_legacy_unknown_ledger_can_be_cancelled_without_outcomes():
+    wire = _checkpoint().to_wire()
+    for key in ("checkpointFormatVersion", "expectedIdsState", "expectedUniqueCount", "enqueuedIds"):
+        del wire[key]
+    wire.update(discoveredCount=4, enumerationComplete=True)
+    cancelled = CrawlCheckpoint.from_wire(wire).request_cancellation().mark_cancelled()
+    restored = CrawlCheckpoint.from_wire(cancelled.to_wire())
+    assert restored.status == "cancelled"
+    assert restored.expected_ids_state == "unknown"
+    assert restored.expected_unique_count is None
+    assert restored.outcomes == {}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("backendCancellationConfirmed", "false"),
+    ("discoveryProgressAt", []), ("processingProgressAt", {}),
+    ("cancellationReason", 1), ("cancellationRequestedAt", False),
+    ("deadLetteredCount", None), ("lastCompletedPage", 1),
+])
+def test_invalid_recovery_fields_raise_checkpoint_error(field, value):
+    wire = _checkpoint().to_wire()
+    wire[field] = value
+    with pytest.raises(CheckpointError):
+        CrawlCheckpoint.from_wire(wire)

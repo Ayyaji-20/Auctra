@@ -44,7 +44,7 @@ def drain_trailing_batches(
     trailing = batch_buffer.flush()
     if trailing:
         for batch, meta in trailing:
-            handoff.submit_batch(
+            accept_result = handoff.submit_batch(
                 batch_sink,
                 batch,
                 meta,
@@ -53,12 +53,7 @@ def drain_trailing_batches(
             )
             batch_buffer.commit_accepted(meta)
             if queue_processor is not None:
-                record_keys = [
-                    record["recordKey"]
-                    for record in batch.get("records", [])
-                    if isinstance(record.get("recordKey"), str)
-                ]
-                queue_processor.complete_batch(record_keys)
+                queue_processor.complete_batch(accept_result)
     if checkpoint_store is not None and client_run_id is not None:
         scraper._sync_checkpoint_batch_sequence(
             checkpoint_store,
@@ -171,15 +166,7 @@ def resolve_queue_aware_is_complete(
     scrape_error: ScrapeError | None,
     run_aborted: bool,
 ) -> bool:
-    """Combine discovery completeness with queue-processing success for run-complete.
-
-    Three distinct questions:
-    1. Discovery complete — inventory / resolve_is_complete(inventory)
-    2. Queue processing complete — processor state has no DLQ/timeout/breaker abort
-    3. Run complete — both (1) and (2), and no scrape error / abort
-
-    This helper only answers (3) for the isComplete flag on run-complete reporting.
-    """
+    """Combine discovery completeness with queue-processing success for run-complete."""
     discovery_complete = resolve_is_complete(inventory)
     if not discovery_complete:
         return False

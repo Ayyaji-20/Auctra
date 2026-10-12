@@ -5,9 +5,28 @@ import time
 from typing import Callable
 
 from scrapers.workqueue.base import PropertyWorkQueue
+from scrapers.workqueue.lease import OwnershipUncertainError
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+class WorkerControl:
+    """Sticky worker-wide pause; the heartbeat thread only sets this event."""
+
+    def __init__(self) -> None:
+        self._uncertain = threading.Event()
+
+    @property
+    def ownership_uncertain(self) -> bool:
+        return self._uncertain.is_set()
+
+    def signal_ownership_uncertain(self) -> None:
+        self._uncertain.set()
+
+    def check(self) -> None:
+        if self.ownership_uncertain:
+            raise OwnershipUncertainError("Heartbeat failed persistently; ownership requires recovery")
 
 
 class VisibilityHeartbeat:

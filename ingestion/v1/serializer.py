@@ -2,15 +2,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from models.auction import Address, AreaMeasure, AuctionSubmission, DocumentRef, StoredAssetRef
-
-from ingestion.v1.constants import (
-    INTERNAL_TO_WIRE_AREA_UNIT,
-    INTERNAL_TO_WIRE_PROPERTY_TYPE,
-)
+from ingestion.v1.constants import INTERNAL_TO_WIRE_AREA_UNIT, INTERNAL_TO_WIRE_PROPERTY_TYPE
 from ingestion.v1.formats import decimal_string, to_utc_z
 from ingestion.v1.hashes import record_hashes
 from ingestion.v1.identity import resolve_listing_identity
+from models.auction import Address, AreaMeasure, AuctionSubmission, DocumentRef, StoredAssetRef
 from utils.json_types import JsonObject, JsonValue
 
 
@@ -237,6 +233,7 @@ def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> JsonOb
     _put(block, "waterAvailability", prop.water_availability)
     _put(block, "electricityStatus", prop.electricity_status)
     _put(block, "highlights", prop.highlights)
+    # Contract: currency amount per square foot; omit missing optional values.
     if prop.price_per_sq_feet is not None:
         block["pricePerSqFeet"] = _money(prop.price_per_sq_feet, auction.currency)
     _put(block, "ownershipOfProperty", prop.ownership_of_property)

@@ -15,12 +15,20 @@ from models.auction import (
     PropertySubmission,
     StoredAssetRef,
 )
+from scrapers.sources.baank_net import BaankNetScraper
+from tests.scrapers.sources.baank_net.helpers import (
+    load_fixture,
+    make_settings,
+    make_source_config,
+    no_detail_http,
+)
+from utils.http_client import HttpResponse
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 # Pinned so a normalization change fails the test.
-EXPECTED_LISTING_HASH = "22aaac462c4b7db9f8da1ef1f1106d60a2a92760b90e02812fbcf454031543da"
+EXPECTED_LISTING_HASH = "a5fbfde92e159b38515a5fb6d1ee718840da413ef00d3aa7947edf1107a87bbe"
 EXPECTED_AUCTION_HASH = "5408e31ac3b36e911feed9b9e899fc2ddadb5bf8171066cfd3cee355d87eb684"
 
 
@@ -186,14 +194,6 @@ def test_hash_rounding_agrees_with_serialized_amount():
 
 
 def test_baanknet_fixture_maps_auction_fields_for_hash(tmp_path):
-    from scrapers.sources.baank_net import BaankNetScraper
-    from tests.scrapers.sources.baank_net.helpers import (
-        load_fixture,
-        make_settings,
-        make_source_config,
-        no_detail_http,
-    )
-    from utils.http_client import HttpResponse
 
     scraper = BaankNetScraper(
         make_settings(),
@@ -338,3 +338,77 @@ def test_serialized_record_hash_detects_enrichment_only_change(auction):
     assert baseline["hashes"]["listingHash"] != updated["hashes"]["listingHash"]
     assert baseline["hashes"]["auctionHash"] == updated["hashes"]["auctionHash"]
     assert baseline["recordKey"] == updated["recordKey"]
+
+
+def test_ownership_of_property_change_changes_only_listing_hash(auction):
+    changed = replace(
+        auction,
+        property=replace(auction.property, ownership_of_property="Freehold"),
+    )
+
+    assert listing_hash(changed) != listing_hash(auction)
+    assert auction_hash(changed) == auction_hash(auction)
+
+
+def test_ownership_of_property_whitespace_normalization_invariance(auction):
+    clean = replace(
+        auction,
+        property=replace(auction.property, ownership_of_property="Freehold"),
+    )
+    spaced = replace(
+        auction,
+        property=replace(auction.property, ownership_of_property="   Freehold   "),
+    )
+
+    assert listing_hash(clean) == listing_hash(spaced)
+
+
+def test_price_per_sq_feet_change_changes_only_listing_hash(auction):
+    priced = replace(
+        auction,
+        property=replace(auction.property, price_per_sq_feet=5250.0),
+    )
+
+    assert listing_hash(priced) != listing_hash(auction)
+    assert auction_hash(priced) == auction_hash(auction)
+
+
+def test_price_per_sq_feet_numeric_and_currency_formatting_invariance(auction):
+    p_float = replace(
+        auction,
+        property=replace(auction.property, price_per_sq_feet=5250.0),
+    )
+    p_int = replace(
+        auction,
+        property=replace(auction.property, price_per_sq_feet=5250),
+    )
+    p_float2 = replace(
+        auction,
+        property=replace(auction.property, price_per_sq_feet=5250.00),
+    )
+
+    assert listing_hash(p_float) == listing_hash(p_int) == listing_hash(p_float2)
+
+    different_currency = replace(p_float, currency="USD")
+    assert listing_hash(different_currency) != listing_hash(p_float)
+    assert auction_hash(different_currency) == auction_hash(p_float)
+
+
+def test_indicative_market_value_change_changes_only_listing_hash(auction):
+    priced = replace(auction, indicative_market_value=7500000.0)
+
+    assert listing_hash(priced) != listing_hash(auction)
+    assert auction_hash(priced) == auction_hash(auction)
+
+
+def test_indicative_market_value_numeric_and_currency_formatting_invariance(auction):
+    v_float = replace(auction, indicative_market_value=7500000.0)
+    v_int = replace(auction, indicative_market_value=7500000)
+    v_float2 = replace(auction, indicative_market_value=7500000.00)
+
+    assert listing_hash(v_float) == listing_hash(v_int) == listing_hash(v_float2)
+
+    different_currency = replace(v_float, currency="EUR")
+    assert listing_hash(different_currency) != listing_hash(v_float)
+    assert auction_hash(different_currency) == auction_hash(v_float)
+

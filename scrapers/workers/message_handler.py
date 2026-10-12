@@ -1,7 +1,8 @@
-#Process one property work-queue message into batches, leases, or failures.
+# Process one property work-queue message into batches, leases, or failures.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -19,20 +20,28 @@ from scrapers.crawl.run_metrics import (
 )
 from scrapers.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
-from scrapers.workqueue.backoff import release_delay_seconds
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.lease import LeaseResolution, MessageLease
-from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from scrapers.workers.failure_policy import (
     WorkFailureAction,
     classify_work_failure,
     parse_poison_body,
 )
+from scrapers.workers.stores import OutcomeType
+from scrapers.workers.types import PendingLease, RunFailureContext
+from scrapers.workqueue.backoff import release_delay_seconds
+from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.workqueue.lease import (
+    LeaseResolution,
+    MessageLease,
+    OwnershipUncertainError,
+    ReceiptStage,
+)
+from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
+from services.auctra_api.models import BatchAcceptResult, RecordResult
 from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
 if TYPE_CHECKING:
-    from scrapers.workers.processor import PendingLease, PropertyWorkQueueProcessor
+    from scrapers.workers.processor import PropertyWorkQueueProcessor
 
 
 def process_one(
@@ -48,9 +57,21 @@ def process_one(
     submit_incomplete_records: bool,
     page: int | None = None,
 ) -> None:
+    check_worker_control(processor)
     if processor._shutdown.requested:
         heartbeat.deregister(received.receipt_handle)
         processor._queue.release(received.receipt_handle, delay_seconds=0)
+        return
+    if processor.is_run_cancelled() is True:
+        processor._logger.warning(
+            "Run %s is cancelled; discarding message and clearing unsubmitted buffers",
+            processor._client_run_id,
+        )
+        batch_buffer.clear_unsubmitted()
+        heartbeat.deregister(received.receipt_handle)
+        processor._queue.delete([received.receipt_handle])
+        if received.item and received.item.property_detail_id:
+            processor._state.in_flight_ids.discard(received.item.property_detail_id)
         return
     if (
         processor._state.circuit_breaker_tripped
@@ -75,25 +96,72 @@ def process_one(
 
 def complete_batch(
     processor: PropertyWorkQueueProcessor,
-    record_keys: list[str],
+    records: list[str] | list[RecordResult] | BatchAcceptResult,
 ) -> None:
-    #Persist markers first, then delete SQS messages.
-    pending_complete: list[PendingLease] = []
-    for record_key in record_keys:
-        pending = processor._state.pending_leases.pop(record_key, None)
+    if isinstance(records, BatchAcceptResult):
+        results_map = {res.record_key: res for res in records.results}
+    elif isinstance(records, list):
+        results_map = {}
+        for item in records:
+            if isinstance(item, RecordResult):
+                results_map[item.record_key] = item
+            elif isinstance(item, str):
+                results_map[item] = RecordResult(record_key=item, status="VALID")
+            elif isinstance(item, dict):
+                results_map[str(item.get("recordKey", ""))] = RecordResult(
+                    record_key=str(item.get("recordKey", "")),
+                    status=str(item.get("status", "VALID")),
+                    errors=list(item.get("errors", [])),
+                )
+    else:
+        results_map = {}
+
+    # 1. Look up pending leases without removing them.
+    pending_leases_to_complete: list[tuple[str, PendingLease, OutcomeType]] = []
+    for record_key, res in results_map.items():
+        pending = processor._state.pending_leases.get(record_key)
         if pending is None:
             continue
-        processor._processed_store.mark(pending.property_detail_id, "accepted")
-        pending_complete.append(pending)
-    if not pending_complete:
+        if hasattr(pending.lease, "set_stage"):
+            pending.lease.set_stage(ReceiptStage.ACCEPTED_AWAITING_ACK)
+        outcome: OutcomeType = "failed" if res.invalid else "accepted"
+        if res.invalid:
+            processor._logger.warning(
+                "Record key %s (propertyDetailId=%s) rejected by sink: %s",
+                record_key,
+                pending.property_detail_id,
+                res.errors,
+            )
+        pending_leases_to_complete.append((record_key, pending, outcome))
+
+    if not pending_leases_to_complete:
         return
+
+    # 2. Persist confirmed outcomes. If flush fails, leases remain in pending_leases.
+    for _key, pending, outcome in pending_leases_to_complete:
+        processor._processed_store.mark(pending.property_detail_id, outcome)
+
     processor._processed_store.flush()
-    for pending in pending_complete:
-        pending.lease.resolve(LeaseResolution.COMPLETE)
+
+    # Keep each lease until its receipt is resolved successfully.
+    for record_key, pending, outcome in pending_leases_to_complete:
+        try:
+            pending.lease.resolve(LeaseResolution.COMPLETE)
+        except Exception as exc:
+            processor._logger.error(
+                "Failed to resolve receipt %s for recordKey=%s propertyId=%s: %s; retaining for retry",
+                pending.lease.receipt_handle,
+                record_key,
+                pending.property_detail_id,
+                exc,
+            )
+            continue
+
+        processor._state.pending_leases.pop(record_key, None)
         in_flight_remove(processor, pending.property_detail_id)
         record_queue_processed(processor._metrics)
         if processor._on_outcome:
-            processor._on_outcome(pending.property_detail_id, "accepted")
+            processor._on_outcome(pending.property_detail_id, outcome)
 
 
 def handle_message(
@@ -109,7 +177,7 @@ def handle_message(
     crawl_run_id: str | None,
     submit_incomplete_records: bool,
 ) -> None:
-    #Flush aged partial batches before starting more detail work.
+    # Flush aged partial batches before starting more detail work.
     flush_due_batches(
         processor,
         batch_buffer=batch_buffer,
@@ -120,10 +188,15 @@ def handle_message(
     )
 
     def on_resolve(handle: str, resolution: LeaseResolution) -> None:
+        check_worker_control(processor)
         heartbeat.deregister(handle)
         apply_resolution(processor, received, resolution)
 
-    lease = MessageLease(received.receipt_handle, on_resolve=on_resolve)
+    lease = MessageLease(
+        received.receipt_handle,
+        on_resolve=on_resolve,
+        tracker=getattr(processor, "ownership_tracker", None),
+    )
     heartbeat.register(received.receipt_handle)
 
     if received.item is None:
@@ -133,15 +206,14 @@ def handle_message(
             received.receive_count,
             error,
         )
-        if processor._on_dead_lettered is not None:
-            processor._on_dead_lettered()
-        record_queue_dead_letter(processor._metrics, poison=True)
-        lease.resolve(LeaseResolution.DEAD_LETTER)
-        processor._queue.dead_letter(
+        dispose_terminal_failure(
+            processor,
             received,
+            lease,
             reason="POISON_MESSAGE",
             error_code="POISON",
-            error_message=error or "invalid message body",
+            message=error or "invalid message body",
+            property_detail_id=None,
         )
         return
 
@@ -158,6 +230,15 @@ def handle_message(
 
     property_id = item.property_detail_id
     if item.client_run_id != processor._client_run_id:
+        if processor.is_run_cancelled(item.client_run_id) is True:
+            processor._logger.warning(
+                "Deleting SQS message for cancelled other run propertyDetailId=%s clientRunId=%s",
+                property_id,
+                item.client_run_id,
+            )
+            lease.resolve(LeaseResolution.COMPLETE)
+            in_flight_remove(processor, property_id)
+            return
         processor._logger.warning(
             "Releasing SQS message for other run propertyDetailId=%s clientRunId=%s",
             property_id,
@@ -166,9 +247,22 @@ def handle_message(
         lease.resolve(LeaseResolution.ABANDON)
         return
 
+    if processor.is_run_cancelled() is True:
+        processor._logger.warning(
+            "Deleting SQS message for cancelled active run propertyDetailId=%s clientRunId=%s",
+            property_id,
+            processor._client_run_id,
+        )
+        batch_buffer.clear_unsubmitted()
+        in_flight_remove(processor, property_id)
+        lease.resolve(LeaseResolution.COMPLETE)
+        return
+
     if processor._processed_store.is_processed(property_id):
+        outcome = processor._processed_store.get_outcome(property_id) or "processed"
         processor._logger.info(
-            "Skipping already accepted propertyDetailId=%s clientRunId=%s",
+            "Skipping already recorded (%s) propertyDetailId=%s clientRunId=%s",
+            outcome,
             property_id,
             processor._client_run_id,
         )
@@ -214,6 +308,7 @@ def handle_message(
             property_id,
             item.discovered_on_page,
         )
+        check_worker_control(processor)
         if auction is None:
             ownership_transferred = True
             resolve_permanent(
@@ -250,15 +345,19 @@ def handle_message(
         )
         pending_batches = batch_buffer.add(wire)
 
-        from scrapers.workers.processor import PendingLease
 
         processor._state.pending_leases[record_key] = PendingLease(
             lease=lease,
             property_detail_id=property_id,
         )
+        if hasattr(lease, "set_stage"):
+            lease.set_stage(ReceiptStage.PENDING_BATCH)
         ownership_transferred = True
 
+    except OwnershipUncertainError:
+        raise
     except Exception as exc:
+        check_worker_control(processor)
         if not ownership_transferred:
             resolve_failure(processor, received, lease, exc)
             return
@@ -277,6 +376,13 @@ def handle_message(
             crawl_run_id=crawl_run_id,
         )
 
+
+def check_worker_control(processor: PropertyWorkQueueProcessor) -> None:
+    check = getattr(processor, "_check_worker_control", None)
+    if check is not None:
+        check()
+
+
 def flush_due_batches(
     processor: PropertyWorkQueueProcessor,
     *,
@@ -286,6 +392,7 @@ def flush_due_batches(
     page: int | None,
     crawl_run_id: str | None,
 ) -> None:
+    check_worker_control(processor)
     age = batch_buffer.pending_age_seconds()
     pending_batches = batch_buffer.flush_due(
         processor._settings.ingestion_batch_max_wait_seconds,
@@ -321,25 +428,25 @@ def submit_pending(
 ) -> None:
     for batch, meta in pending_batches:
         try:
-            handoff.submit_batch(
+            check_worker_control(processor)
+            accept_result = handoff.submit_batch(
                 batch_sink,
                 batch,
                 meta,
                 page=page,
                 crawl_run_id=crawl_run_id,
             )
-        except HandoffError:
+        except (HandoffError, OwnershipUncertainError):
             batch_buffer.park_unconfirmed(meta, batch)
             raise
         if processor._on_batch_committed is not None:
             processor._on_batch_committed(meta)
         batch_buffer.commit_accepted(meta)
-        record_keys = [
+        complete_batch(processor, accept_result if accept_result is not None else [
             record["recordKey"]
             for record in batch.get("records", [])
             if isinstance(record.get("recordKey"), str)
-        ]
-        complete_batch(processor, record_keys)
+        ])
 
 
 def resolve_failure(
@@ -416,6 +523,153 @@ def resolve_failure(
     processor._queue.release(received.receipt_handle, delay_seconds=delay)
 
 
+def validate_identity(
+    processor: PropertyWorkQueueProcessor,
+    received: ReceivedWorkItem,
+    property_detail_id: str | None = None,
+) -> str | None:
+    """Validate clientRunId and propertyDetailId against processor and ledger."""
+    if received.item is None:
+        return None
+    item = received.item
+    if not item.client_run_id or item.client_run_id != processor._client_run_id:
+        return None
+    prop_id = property_detail_id or item.property_detail_id
+    if not prop_id or prop_id == "?":
+        return None
+    expected_ids = processor.get_expected_ids()
+    if expected_ids is not None and prop_id not in expected_ids:
+        return None
+    return prop_id
+
+
+def extract_dlq_identity(raw_body: str) -> tuple[str | None, str | None]:
+    """Extract (client_run_id, property_detail_id) from DLQ body if valid."""
+    try:
+        data = json.loads(raw_body)
+    except Exception:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    # 1. Could be our DLQ envelope:
+    if "originalMessage" in data:
+        orig = data["originalMessage"]
+        if isinstance(orig, dict):
+            client_run_id = orig.get("clientRunId") or data.get("clientRunId")
+            prop_id = orig.get("propertyDetailId")
+            if isinstance(client_run_id, str) and isinstance(prop_id, str) and client_run_id and prop_id:
+                return client_run_id, prop_id
+    # 2. Or an automatic SQS redrive of the original wire message:
+    client_run_id = data.get("clientRunId")
+    prop_id = data.get("propertyDetailId")
+    if isinstance(client_run_id, str) and isinstance(prop_id, str) and client_run_id and prop_id:
+        return client_run_id, prop_id
+    return None, None
+
+
+def handle_disposition_failure(
+    processor: PropertyWorkQueueProcessor,
+    received: ReceivedWorkItem,
+    lease: MessageLease,
+    *,
+    property_detail_id: str | None,
+    error: BaseException,
+    backoff_seconds: int = 15,
+) -> None:
+    processor._logger.error(
+        "Disposition failed for receipt=%s propertyId=%s: %s; releasing with backoff",
+        received.receipt_handle,
+        property_detail_id,
+        error,
+        exc_info=True,
+    )
+    if property_detail_id:
+        in_flight_remove(processor, property_detail_id)
+
+    lease.resolve(LeaseResolution.RETRY)
+
+    try:
+        processor._queue.release(received.receipt_handle, delay_seconds=backoff_seconds)
+    except Exception as rel_err:
+        processor._logger.error(
+            "Failed to release receipt=%s after disposition failure: %s",
+            received.receipt_handle,
+            rel_err,
+            exc_info=True,
+        )
+        raise
+
+
+def dispose_terminal_failure(
+    processor: PropertyWorkQueueProcessor,
+    received: ReceivedWorkItem,
+    lease: MessageLease,
+    *,
+    reason: str,
+    error_code: str,
+    message: str,
+    property_detail_id: str | None = None,
+) -> None:
+    prop_id = validate_identity(processor, received, property_detail_id)
+
+    # Idempotent resolution: if already recorded as failed in durable store,
+    if prop_id and processor._processed_store.get_outcome(prop_id) == "failed":
+        processor._logger.info(
+            "Idempotent resolution for already-failed propertyDetailId=%s",
+            prop_id,
+        )
+        try:
+            processor._queue.delete([received.receipt_handle])
+            lease.resolve(LeaseResolution.DEAD_LETTER)
+            in_flight_remove(processor, prop_id)
+            return
+        except Exception as exc:
+            handle_disposition_failure(
+                processor,
+                received,
+                lease,
+                property_detail_id=prop_id,
+                error=exc,
+            )
+            raise
+
+    try:
+        # 1. Confirm DLQ publication (if this fails, receipt remains protected in SQS)
+        processor._queue.publish_dead_letter(
+            received,
+            reason=reason,
+            error_code=error_code,
+            error_message=message,
+        )
+
+        # 2. Persist failed outcome (if this fails, receipt remains protected in SQS)
+        if prop_id:
+            processor._processed_store.write_outcome(prop_id, "failed")
+            if processor._on_outcome:
+                processor._on_outcome(prop_id, "failed")
+
+        # 3. Delete original SQS message (only after durable outcome persistence)
+        processor._queue.delete([received.receipt_handle])
+
+        # 4. Remove heartbeat and in-flight ownership
+        lease.resolve(LeaseResolution.DEAD_LETTER)
+        if prop_id:
+            in_flight_remove(processor, prop_id)
+        if processor._on_dead_lettered is not None:
+            processor._on_dead_lettered()
+        record_queue_dead_letter(processor._metrics, poison=(received.item is None))
+
+    except Exception as exc:
+        handle_disposition_failure(
+            processor,
+            received,
+            lease,
+            property_detail_id=prop_id,
+            error=exc,
+        )
+        raise
+
+
 def resolve_permanent(
     processor: PropertyWorkQueueProcessor,
     received: ReceivedWorkItem,
@@ -426,7 +680,9 @@ def resolve_permanent(
     message: str,
     mapping_failure: bool,
 ) -> None:
-    in_flight_remove(processor, received.item.property_detail_id)
+    property_id = (
+        received.item.property_detail_id if received.item is not None else "?"
+    )
     trip_mapping_breaker = False
     if mapping_failure:
         processor._state.consecutive_mapping_failures += 1
@@ -440,9 +696,6 @@ def resolve_permanent(
     else:
         processor._state.consecutive_mapping_failures = 0
 
-    property_id = (
-        received.item.property_detail_id if received.item is not None else "?"
-    )
     processor._logger.error(
         "Dead-letter propertyDetailId=%s clientRunId=%s reason=%s error=%s",
         property_id,
@@ -450,18 +703,17 @@ def resolve_permanent(
         reason,
         redact_secrets(message),
     )
-    if processor._on_outcome and property_id != "?":
-        processor._on_outcome(property_id, "failed")
-    if processor._on_dead_lettered is not None:
-        processor._on_dead_lettered()
-    record_queue_dead_letter(processor._metrics)
-    lease.resolve(LeaseResolution.DEAD_LETTER)
-    processor._queue.dead_letter(
+
+    dispose_terminal_failure(
+        processor,
         received,
+        lease,
         reason=reason,
         error_code=error_code,
-        error_message=message,
+        message=message,
+        property_detail_id=property_id if property_id != "?" else None,
     )
+
     if trip_mapping_breaker:
         notify_run_failure(
             processor,
@@ -482,7 +734,6 @@ def notify_run_failure(
 ) -> None:
     if processor._on_run_failure is None:
         return
-    from scrapers.workers.processor import RunFailureContext
 
     processor._on_run_failure(
         RunFailureContext(

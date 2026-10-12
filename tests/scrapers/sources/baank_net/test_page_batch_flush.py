@@ -10,9 +10,11 @@ import pytest
 
 from config.settings import Settings
 from ingestion.v1.batching import BatchMeta
+from ingestion.v1.constants import CONTRACT_VERSION
+from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from utils.json_types import JsonObject
+from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,
@@ -20,6 +22,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     mock_urlopen_response,
     urlopen_side_effect_for_scrape,
 )
+from utils.json_types import JsonObject
 
 
 class RecordingBatchSink:
@@ -39,6 +42,10 @@ class RecordingBatchSink:
     @property
     def server_last_accepted_sequence(self) -> int:
         return self._server_last_accepted_sequence
+
+    @property
+    def max_body_bytes(self) -> int:
+        return 1_048_576
 
     def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> None:
         self.sequences.append(meta.sequence)
@@ -134,9 +141,6 @@ def test_resume_aligns_starting_sequence_with_server(
     )
     page2 = load_fixture("listing_last_short_page.json")
 
-    from ingestion.v1.constants import CONTRACT_VERSION
-    from scrapers.crawl.checkpoint import CrawlCheckpoint
-    from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 
     resume_source_config = make_source_config(
         page_size=2,
@@ -159,6 +163,10 @@ def test_resume_aligns_starting_sequence_with_server(
             status="active",
             updated_at="2026-08-31T00:00:00+00:00",
             crawl_run_id="00000000-0000-4000-8000-000000000099",
+            expected_ids_state="building",
+            enqueued_ids={"1001", "1002"},
+            outcomes={"1001": "accepted", "1002": "accepted"},
+            discovered_count=2,
         )
     )
 

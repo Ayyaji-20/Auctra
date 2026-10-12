@@ -1,4 +1,4 @@
-#Dependency construction for BaankNet crawl runs (sinks, queues, checkpoints).
+# Dependency construction for BaankNet crawl runs (sinks, queues, checkpoints).
 
 from __future__ import annotations
 
@@ -19,10 +19,10 @@ from scrapers.sinks.local_json import LocalJsonBatchSink, max_accepted_batch_seq
 from scrapers.sources.baank_net import request_builder
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import CrawlRunIdentity
-from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workers.session import WorkerSessionRegistry
 from scrapers.workers.stores import RunOutcomeStore
+from scrapers.workqueue.base import PropertyWorkQueue
+from scrapers.workqueue.factory import create_property_work_queue
 from services.auctra_api import AuctraApiError
 
 if TYPE_CHECKING:
@@ -78,9 +78,10 @@ def create_batch_buffer(
 
 def effective_batch_size(scraper: BaankNetScraper, batch_sink: BatchSink) -> int:
     configured = scraper.settings.resolve_batch_size(scraper.source_config.batch_size)
-    if not isinstance(batch_sink, ServerBoundSink):
+    max_records = getattr(batch_sink, "max_batch_records", None)
+    if not isinstance(max_records, int):
         return configured
-    negotiated = min(configured, batch_sink.max_batch_records)
+    negotiated = min(configured, max_records)
     if negotiated != configured:
         scraper.logger.info(
             "Batch size reduced from %d to %d by server limits",
@@ -139,6 +140,8 @@ def create_asset_uploader(
         batch_sink.ingestion_service,
         batch_sink.crawl_run_id,
         source_headers=request_builder.cdn_binary_headers(),
+        download_max_bytes=scraper.settings.asset_download_max_bytes,
+        diagnostic_max_bytes=scraper.settings.http_diagnostic_max_bytes,
         logger=scraper.logger,
     )
 

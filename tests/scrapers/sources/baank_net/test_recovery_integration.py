@@ -17,8 +17,8 @@ from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
-from utils.json_types import JsonObject
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
+from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 from services.auctra_api import ApiTransportError
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
@@ -27,6 +27,7 @@ from tests.scrapers.sources.baank_net.helpers import (
     mock_urlopen_response,
     urlopen_side_effect_for_scrape,
 )
+from utils.json_types import JsonObject
 
 
 class IdempotencyRecordingSink:
@@ -62,6 +63,10 @@ class _ServerSequenceSink(IdempotencyRecordingSink):
     @property
     def server_last_accepted_sequence(self) -> int:
         return self._server_last_accepted_sequence
+
+    @property
+    def max_body_bytes(self) -> int:
+        return 1_048_576
 
 
 class Flaky503BatchSink:
@@ -149,6 +154,8 @@ def _page_with_listing_count(count: int) -> JsonObject:
         item["_source"]["propertyUniqueId"] = f"TEST-{detail_id}"
         listings.append(item)
     page["data"]["data"] = listings
+    page["data"]["total"] = count
+    page["data"]["totalPages"] = 1
     return page
 
 
@@ -376,7 +383,6 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
 def test_resume_after_handoff_failure_retries_same_idempotency_key(
     recovery_settings, recovery_source_config, tmp_path
 ):
-    from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 
     settings = recovery_settings.model_copy(update={"ingestion_handoff_max_attempts": 1})
     page1 = load_fixture("listing_page1_envelope.json")
@@ -459,6 +465,8 @@ def test_scrape_skips_duplicate_listing_in_one_run(
     recovery_settings, recovery_source_config, tmp_path
 ):
     page = load_fixture("listing_page1_duplicate_hit.json")
+    page["data"]["totalPages"] = 1
+    page["data"]["total"] = len(page["data"]["data"])
     sink = IdempotencyRecordingSink()
     source_config = make_source_config(
         page_size=10,
@@ -540,9 +548,12 @@ def test_restart_from_checkpoint_skips_completed_page(
             next_page=2,
             last_completed_page=1,
             last_accepted_batch_sequence=2,
-            contract_version=CONTRACT_VERSION,
+            enqueued_ids={"1001", "1002"},
+            outcomes={"1001": "accepted", "1002": "accepted"},
+            discovered_count=2,            contract_version=CONTRACT_VERSION,
             status="active",
             updated_at="2026-08-30T00:00:00+00:00",
+            expected_ids_state="building",
         )
     )
 
@@ -597,6 +608,7 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
             contract_version=CONTRACT_VERSION,
             status="active",
             updated_at="2026-08-30T00:00:00+00:00",
+            expected_ids_state="building",
         )
     )
 

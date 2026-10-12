@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from scrapers.workqueue.base import PropertyWorkQueue
+from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "baanknet"
 
@@ -31,9 +34,14 @@ def no_detail_http(scraper: BaankNetScraper) -> Iterator[None]:
 def mock_urlopen_response(status: int = 200, body: bytes = b"{}") -> MagicMock:
     response = MagicMock()
     response.status = status
-    response.read.return_value = body
+    def enter_response(*_args):
+        # Each urlopen context represents a fresh response, even when this fake is reused.
+        response.read.side_effect = BytesIO(body).read
+        return response
+
+    response.read.side_effect = BytesIO(body).read
+    response.__enter__ = enter_response
     response.headers = {"Content-Type": "application/json"}
-    response.__enter__ = lambda self: self
     response.__exit__ = lambda self, *args: False
     return response
 
@@ -49,14 +57,107 @@ def mock_detail_urlopen_response() -> MagicMock:
     return mock_urlopen_response(body=stub)
 
 
-def urlopen_side_effect_for_scrape(*page_bodies: bytes) -> list[MagicMock]:
-    """Listing responses plus two no-op detail stubs per admitted listing."""
-    side_effect: list[MagicMock] = []
-    for body in page_bodies:
-        side_effect.append(mock_urlopen_response(body=body))
-        detail_stubs = listing_count_in_page_body(body) * 2
-        side_effect.extend(mock_detail_urlopen_response() for _ in range(detail_stubs))
-    return side_effect
+class BaankNetMockDispatcher:
+    """Request-aware mock dispatcher for BaankNet HTTP calls."""
+
+    def __init__(
+        self,
+        *page_bodies: bytes | dict,
+        detail_responses: dict[str, bytes | dict] | None = None,
+        extra_responses: list[MagicMock] | None = None,
+    ) -> None:
+        self.page_bodies_by_page: dict[int, bytes] = {}
+        self.raw_page_bodies: list[bytes] = []
+        for idx, body in enumerate(page_bodies, start=1):
+            encoded = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+            self.raw_page_bodies.append(encoded)
+            try:
+                payload = json.loads(encoded)
+                current_page = payload.get("data", {}).get("currentPage", idx)
+                self.page_bodies_by_page[int(current_page)] = encoded
+            except Exception:
+                self.page_bodies_by_page[idx] = encoded
+
+        self.detail_responses = detail_responses or {}
+        self.extra_responses = list(extra_responses or [])
+        self._flat_list: list[MagicMock] | None = None
+
+    def _build_flat_list(self) -> list[MagicMock]:
+        items: list[MagicMock] = []
+        for body in self.raw_page_bodies:
+            items.append(mock_urlopen_response(body=body))
+            detail_stubs = listing_count_in_page_body(body) * 2
+            items.extend(mock_detail_urlopen_response() for _ in range(detail_stubs))
+        items.extend(self.extra_responses)
+        return items
+
+    def __iter__(self):
+        if self._flat_list is None:
+            self._flat_list = self._build_flat_list()
+        return iter(self._flat_list)
+
+    def __getitem__(self, index):
+        if self._flat_list is None:
+            self._flat_list = self._build_flat_list()
+        return self._flat_list[index]
+
+    def __len__(self):
+        if self._flat_list is None:
+            self._flat_list = self._build_flat_list()
+        return len(self._flat_list)
+
+    def __add__(self, other):
+        extras = list(self.extra_responses)
+        if isinstance(other, list):
+            extras.extend(other)
+        elif isinstance(other, BaankNetMockDispatcher):
+            extras.extend(other.extra_responses)
+        return BaankNetMockDispatcher(
+            *self.raw_page_bodies,
+            detail_responses=self.detail_responses,
+            extra_responses=extras,
+        )
+
+    def __call__(self, request, *args, **kwargs) -> MagicMock:
+        url = getattr(request, "full_url", None) or str(request)
+        data = getattr(request, "data", None)
+
+        if "property-filter" in url:
+            page = 1
+            if data:
+                try:
+                    payload = json.loads(
+                        data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else data
+                    )
+                    page = int(payload.get("page", 1))
+                except Exception:
+                    page = 1
+            if page in self.page_bodies_by_page:
+                return mock_urlopen_response(body=self.page_bodies_by_page[page])
+            if self.raw_page_bodies:
+                idx = min(page - 1, len(self.raw_page_bodies) - 1)
+                return mock_urlopen_response(body=self.raw_page_bodies[max(0, idx)])
+            if self.extra_responses:
+                return self.extra_responses.pop(0)
+            return mock_urlopen_response(body=b"{}")
+
+        if "/detail/" in url:
+            parts = url.rstrip("/").split("/")
+            property_id = parts[-1]
+            if property_id in self.detail_responses:
+                body = self.detail_responses[property_id]
+                encoded = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+                return mock_urlopen_response(body=encoded)
+            return mock_detail_urlopen_response()
+
+        if self.extra_responses:
+            return self.extra_responses.pop(0)
+        return mock_urlopen_response(body=b"{}")
+
+
+def urlopen_side_effect_for_scrape(*page_bodies: bytes | dict) -> BaankNetMockDispatcher:
+    """Request-aware mock dispatcher for listing and detail scrape calls."""
+    return BaankNetMockDispatcher(*page_bodies)
 
 
 def make_settings(**overrides: object) -> Settings:
@@ -70,6 +171,7 @@ FAST_PACING: dict[str, object] = {
     "jitter_min_seconds": 0.0,
     "jitter_max_seconds": 0.0,
     "max_pages": None,
+    "anomaly_retry_delay_seconds": 0.0,
 }
 
 
@@ -97,10 +199,6 @@ class LocalOnlySink:
 
     def write_run_summary(self, summary) -> None:  # pragma: no cover - not called
         raise AssertionError("write_run_summary should not be called")
-
-
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
-from scrapers.workqueue.base import PropertyWorkQueue
 
 
 def in_memory_work_queue_factory() -> PropertyWorkQueue:

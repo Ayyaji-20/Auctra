@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -18,8 +20,6 @@ OBSERVED_AT = datetime(2026, 8, 15, 8, 31, 0, tzinfo=timezone.utc)
 
 
 def _auction_from_listing_fixture(name: str):
-    import json
-    from pathlib import Path
 
     path = Path(__file__).resolve().parents[2] / "fixtures" / "baanknet" / name
     body = json.loads(path.read_text(encoding="utf-8"))
@@ -113,7 +113,6 @@ def test_lenient_serialize_omits_missing_line1():
 
 
 def test_serialize_asset_class_vehicle_fixture(record_schema, contracts_root):
-    import json
 
     fixture_path = contracts_root / "fixtures" / "record.valid-asset-class-vehicle.json"
     if not fixture_path.is_file():
@@ -234,3 +233,19 @@ def test_run_complete_fail_envelopes_validate(
         retryable=False,
     )
     validate_against_schema(fail, fail_request_schema)
+
+
+def test_local_backend_contract_accepts_enrichment_money_and_ownership(record_schema):
+    auction = _auction_from_listing_fixture("listing_normal.json")
+    auction.property.ownership_of_property = "Joint ownership"
+    auction.property.price_per_sq_feet = 5250.5
+    auction.indicative_market_value = 7500000.0
+    wire = serialize_record(auction, observed_at=OBSERVED_AT)
+    assert wire["property"]["ownershipOfProperty"] == "Joint ownership"
+    assert wire["property"]["pricePerSqFeet"] == {"amount": "5250.50", "currency": "INR"}
+    assert wire["auction"]["indicativeMarketValue"] == {"amount": "7500000.00", "currency": "INR"}
+    validate_against_schema(wire, record_schema)
+    for field in ("ownershipOfProperty", "pricePerSqFeet"):
+        wire["property"][field] = None
+    wire["auction"]["indicativeMarketValue"] = None
+    validate_against_schema(wire, record_schema)

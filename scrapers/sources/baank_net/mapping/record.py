@@ -17,7 +17,6 @@ from scrapers.sources.baank_net.asset_kind import (
     wire_asset_class,
 )
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from scrapers.sources.baank_net.urls import source_detail_url
 from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
 from scrapers.sources.baank_net.mapping.fields import (
     SourceMaps,
@@ -26,12 +25,13 @@ from scrapers.sources.baank_net.mapping.fields import (
     map_images,
     map_indian_state,
     map_ownership_type,
-    map_property_facing,
     map_possession_status,
+    map_property_facing,
     map_property_type_from_sources,
-    normalize_name,
     non_empty_str,
+    normalize_name,
     optional_id,
+    pick_area_unit,
     pick_bool,
     pick_coord,
     pick_date,
@@ -42,10 +42,10 @@ from scrapers.sources.baank_net.mapping.fields import (
     pick_raw,
     pick_str,
     pick_string_list,
-    pick_area_unit,
     reserve_price_from_values,
     usable_locality,
 )
+from scrapers.sources.baank_net.urls import source_detail_url
 from utils.json_types import JsonValue
 
 REQUIRED_FIELD_LABELS: tuple[tuple[str, str], ...] = (
@@ -248,11 +248,7 @@ _DESCRIPTION_KEYS = ("propertyTitle", "propertyAddress")
 
 
 def _description(sources: SourceMaps, *, line1: str | None) -> str | None:
-    """Longest legal text across every source.
-
-    Detail payloads often carry a short propertyTitle. The listing propertyTitle
-    is the full description, so the first non-empty value is the wrong one.
-    """
+    """Longest legal text across every source."""
     texts: list[str] = []
     for source in sources:
         if not source:
@@ -317,9 +313,7 @@ def _auction_from_sources(
             bool(is_available) if isinstance(is_available, bool) else None
         ),
         currency="INR",
-        indicative_market_value=pick_positive_float(
-            sources, "indicativePrice", "propertyPrice"
-        ),
+        indicative_market_value=pick_positive_float(sources, "indicativePrice"),
         source_url=source_detail_url(property_detail_id),
         auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
         auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),
@@ -330,8 +324,30 @@ def _auction_from_sources(
         inspection_ends_at=pick_datetime(sources, "inspectionEnd", "inspectionEndsAt"),
         legal_action=pick_str(sources, "legalAction", "propTypeOfAction"),
         possession_status=possession,
-        contact_name=pick_str(sources, "inspectionName", "contactName", "officerName", "officerDesignation"),
-        contact_phone=pick_str(sources, "inspectionMobileNo", "contactPhone", "mobileNo"),
+        contact_name=pick_str(
+            sources,
+            "inspectionName",
+            "contactName",
+            "officerName",
+            "officersName",
+            "authorizedOfficer",
+            "authorizedOfficerName",
+            "contactPerson",
+            "officerDesignation",
+        ),
+        contact_phone=pick_str(
+            sources,
+            "inspectionMobileNo",
+            "contactPhone",
+            "mobileNo",
+            "phoneNo",
+            "phoneNumber",
+            "contactNo",
+            "contactNumber",
+            "officerPhone",
+            "officerMobile",
+            "officersPhone",
+        ),
         documents=documents_from_property_detail(
             property_detail,
             property_detail_id=property_detail_id,
