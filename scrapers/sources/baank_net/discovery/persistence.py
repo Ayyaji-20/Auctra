@@ -27,6 +27,8 @@ def build_discovery_result(
     crawl_run: CrawlRunState | None = None,
     start_page: int | None = None,
     discovered_count: int | None = None,
+    page_hits: int = 0,
+    enqueued_count: int = 0,
 ) -> DiscoveryRunResult:
     count = (
         discovered_count
@@ -55,4 +57,6 @@ def build_discovery_result(
         pagination_loop_detected=(
             crawl_run.pagination_loop_detected if crawl_run is not None else False
         ),
+        page_hits=page_hits,
+        enqueued_count=enqueued_count,
     )

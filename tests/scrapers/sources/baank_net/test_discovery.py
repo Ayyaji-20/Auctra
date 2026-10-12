@@ -274,3 +274,98 @@ def test_scrape_keeps_failed_discovery_in_memory_on_http_error(mock_urlopen):
     assert discovery.discovered_count == 0
     assert discovery.duration_seconds >= 0
     assert discovery.error
+
+
+@patch("utils.http_client.urlopen")
+def test_discovery_metrics_separate_page_hits_unique_ids_and_enqueued_ids(
+    mock_urlopen, discovery_settings, discovery_source_config, tmp_path
+):
+    page1 = load_fixture("listing_page1_envelope.json")
+    # page2 has 1 overlapping property ("1000") and 1 new property ("9999")
+    page2 = {
+        "status": 200,
+        "message": "success",
+        "data": {
+            "total": 3,
+            "totalPages": 2,
+            "currentPage": 2,
+            "pageSize": 2,
+            "data": [
+                {
+                    "_id": "1001",
+                    "_source": {
+                        "propertyDetailId": 1001,
+                        "propertyTitle": "Overlap Property",
+                    },
+                },
+                {
+                    "_id": "9999",
+                    "_source": {
+                        "propertyDetailId": 9999,
+                        "propertyTitle": "Brand New Property",
+                    },
+                },
+            ],
+        },
+    }
+    mock_urlopen.side_effect = urlopen_side_effect_for_scrape(page1, page2)
+
+    scraper = BaankNetScraper(discovery_settings, source_config=discovery_source_config)
+    result = scraper.discover()
+
+    assert result.pages_visited == 2
+    # page1 had 2 hits, page2 had 2 hits -> total 4 hits
+    assert result.page_hits == 4
+    # page1 had 2 unique IDs (1000, 1001), page2 had 1 new unique ID (9999) -> 3 unique
+    assert result.discovered_count == 3
+    assert result.enqueued_count == 0
+
+
+@patch("utils.http_client.urlopen")
+def test_scrape_inline_memory_retention_disabled(
+    mock_urlopen, discovery_settings, tmp_path
+):
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
+    mock_urlopen.side_effect = urlopen_side_effect_for_scrape(page1, page2)
+
+    source_config = make_source_config(
+        page_size=2,
+        max_pages=None,
+        output_dir=str(tmp_path / "baank_net"),
+        retain_inline_submissions=False,
+    )
+    scraper = BaankNetScraper(discovery_settings, source_config=source_config)
+    auctions = scraper.scrape()
+
+    # Memory retention is disabled; returned list is empty
+    assert len(auctions) == 0
+    assert len(scraper._drained_auctions) == 0
+    assert scraper.last_discovery is not None
+    assert scraper.last_discovery.discovered_count == 4
+    assert scraper.last_discovery.page_hits == 4
+
+
+@patch("utils.http_client.urlopen")
+def test_scrape_inline_memory_retention_capped(
+    mock_urlopen, discovery_settings, tmp_path
+):
+    page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
+    page2 = json.dumps(load_fixture("listing_last_short_page.json")).encode()
+    mock_urlopen.side_effect = urlopen_side_effect_for_scrape(page1, page2)
+
+    source_config = make_source_config(
+        page_size=2,
+        max_pages=None,
+        output_dir=str(tmp_path / "baank_net"),
+        max_inline_submissions=2,
+    )
+    scraper = BaankNetScraper(discovery_settings, source_config=source_config)
+    auctions = scraper.scrape()
+
+    # Memory retention is capped at 2
+    assert len(auctions) == 2
+    assert len(scraper._drained_auctions) == 0
+    assert scraper.last_discovery is not None
+    assert scraper.last_discovery.discovered_count == 4
+    assert scraper.last_discovery.page_hits == 4

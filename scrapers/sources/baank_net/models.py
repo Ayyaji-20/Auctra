@@ -67,3 +67,5 @@ class DiscoveryRunResult:
     duplicates_skipped: int = 0
     visited_discovery_states: list[int] = field(default_factory=list)
     pagination_loop_detected: bool = False
+    page_hits: int = 0
+    enqueued_count: int = 0

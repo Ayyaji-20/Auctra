@@ -299,17 +299,22 @@ class BaankNetScraper(BaseScraper):
         return self._execute_crawl(
             should_continue=should_continue,
             drain_queue=False,
+            collect=False,
         )
 
     def scrape(
         self,
         *,
         should_continue: Callable[[], bool] | None = None,
+        collect: bool = True,
+        max_collected: int | None = None,
     ) -> list[AuctionSubmission]:
         """Discover listings and drain the queue in this process (local/tests)."""
         return self._execute_crawl(
             should_continue=should_continue,
             drain_queue=True,
+            collect=collect,
+            max_collected=max_collected,
         )
 
     def _execute_crawl(
@@ -317,12 +322,16 @@ class BaankNetScraper(BaseScraper):
         *,
         should_continue: Callable[[], bool] | None = None,
         drain_queue: bool,
+        collect: bool = True,
+        max_collected: int | None = None,
     ) -> list[AuctionSubmission]:
 
         return lifecycle.execute_crawl(
             self,
             should_continue=should_continue,
             drain_queue=drain_queue,
+            collect=collect,
+            max_collected=max_collected,
         )
 
     def _create_checkpoint_store(self) -> CheckpointStore:
@@ -857,6 +866,8 @@ class BaankNetScraper(BaseScraper):
         crawl_run: CrawlRunState | None = None,
         start_page: int | None = None,
         discovered_count: int | None = None,
+        page_hits: int = 0,
+        enqueued_count: int = 0,
     ) -> DiscoveryRunResult:
         return discovery_persistence.build_discovery_result(
             filters=self._discovery_filters(),
@@ -877,6 +888,8 @@ class BaankNetScraper(BaseScraper):
             error=error,
             crawl_run=crawl_run or self.crawl_run,
             start_page=start_page,
+            page_hits=page_hits,
+            enqueued_count=enqueued_count,
         )
 
     def _parse_discovery_page(

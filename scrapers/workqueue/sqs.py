@@ -180,17 +180,7 @@ class SqsPropertyWorkQueue:
         )
         time.sleep(delay)
 
-    def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]:
-        try:
-            response = self._client.receive_message(
-                QueueUrl=self.queue_url,
-                MaxNumberOfMessages=min(max_messages, 10),
-                WaitTimeSeconds=self._wait_time_seconds,
-                VisibilityTimeout=self._visibility_timeout_seconds,
-                AttributeNames=["ApproximateReceiveCount"],
-            )
-        except Exception as exc:
-            raise _map_sqs_error(exc) from exc
+    def _to_received_items(self, response: dict) -> list[ReceivedWorkItem]:
         messages = response.get("Messages") or []
         received: list[ReceivedWorkItem] = []
         for message in messages:
@@ -217,6 +207,19 @@ class SqsPropertyWorkQueue:
                 )
             )
         return received
+
+    def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]:
+        try:
+            response = self._client.receive_message(
+                QueueUrl=self.queue_url,
+                MaxNumberOfMessages=min(max_messages, 10),
+                WaitTimeSeconds=self._wait_time_seconds,
+                VisibilityTimeout=self._visibility_timeout_seconds,
+                AttributeNames=["ApproximateReceiveCount"],
+            )
+        except Exception as exc:
+            raise _map_sqs_error(exc) from exc
+        return self._to_received_items(response)
 
     def delete(self, receipt_handles: list[str]) -> None:
         if not receipt_handles:
@@ -317,12 +320,15 @@ class SqsPropertyWorkQueue:
     def receive_dead_letter(
         self, *, max_messages: int = 10
     ) -> list[ReceivedWorkItem]:
-        response = self._client.receive_message(
-            QueueUrl=self.dlq_url,
-            MaxNumberOfMessages=min(max(1, max_messages), 10),
-            WaitTimeSeconds=0,
-            AttributeNames=["ApproximateReceiveCount"],
-        )
+        try:
+            response = self._client.receive_message(
+                QueueUrl=self.dlq_url,
+                MaxNumberOfMessages=min(max(1, max_messages), 10),
+                WaitTimeSeconds=0,
+                AttributeNames=["ApproximateReceiveCount"],
+            )
+        except Exception as exc:
+            raise _map_sqs_error(exc) from exc
         return self._to_received_items(response)
 
     def delete_dead_letter(self, receipt_handles: list[str]) -> None:

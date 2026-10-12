@@ -37,10 +37,14 @@ def start_discovery_progress(
     scraper.local_skip_count = 0
     checkpoint = scraper.last_checkpoint
     if checkpoint is not None and checkpoint.discovered_count is not None:
+        unique_ids = set(checkpoint.enqueued_ids) if checkpoint.enqueued_ids else set()
+        enqueued_count = len(checkpoint.enqueued_ids) if checkpoint.enqueued_ids else 0
         return DiscoveryProgress(
             discovered_count=checkpoint.discovered_count,
             pages_visited=checkpoint.last_completed_page or 0,
             start_page=checkpoint.next_page,
+            unique_ids=unique_ids,
+            enqueued_count=enqueued_count,
         )
     return DiscoveryProgress(start_page=initial_page)
 
@@ -68,6 +72,8 @@ def publish_discovery(
         error=error,
         crawl_run=crawl_run,
         start_page=progress.start_page,
+        page_hits=progress.page_hits,
+        enqueued_count=progress.enqueued_count,
     )
     scraper.last_discovery = result
     return result
@@ -121,21 +127,39 @@ def absorb_discovery_page(
 ) -> None:
     admitted = scraper._admit_listing_refs(crawl_run, page_result.listing_refs)
     if on_page_listings is not None:
-        on_page_listings(admitted, page)
+        enqueued = on_page_listings(admitted, page)
         rejected = scraper._last_page_map_skips
+        if isinstance(enqueued, int):
+            progress.enqueued_count += enqueued
     else:
         rejected = 0
 
     progress.pages_visited += 1
-    progress.discovered_count += len(admitted)
+    progress.page_hits += page_result.hit_count
+
+    # Track newly discovered unique IDs separately from page hits and enqueued count
+    newly_discovered = [
+        ref for ref in admitted if ref.property_detail_id not in progress.unique_ids
+    ]
+    for ref in newly_discovered:
+        progress.unique_ids.add(ref.property_detail_id)
+    progress.discovered_count += len(newly_discovered)
+
+    current_chk = getattr(scraper, "last_checkpoint", None)
+    if current_chk is not None and current_chk.enqueued_ids:
+        progress.enqueued_count = len(current_chk.enqueued_ids)
+
     scraper.logger.info(
-        "Page %s: hits=%d validIds=%d admitted=%d duplicates=%d locallyRejected=%d",
+        "Page %s: hits=%d totalPageHits=%d validIds=%d admitted=%d newlyDiscovered=%d duplicates=%d locallyRejected=%d enqueued=%d",
         page,
         page_result.hit_count,
+        progress.page_hits,
         page_result.valid_id_count,
         len(admitted),
+        len(newly_discovered),
         page_result.valid_id_count - len(admitted),
         rejected,
+        progress.enqueued_count,
     )
 
 
@@ -253,10 +277,12 @@ def log_discovery_finished(
     result: DiscoveryRunResult,
 ) -> None:
     scraper.logger.info(
-        "Discovery finished: state=%s pages=%s discovered=%s reason=%s duration=%.3fs",
+        "Discovery finished: state=%s pages=%s hits=%s discovered=%s enqueued=%s reason=%s duration=%.3fs",
         result.run_state,
         result.pages_visited,
+        result.page_hits,
         result.discovered_count,
+        result.enqueued_count,
         result.stop_reason,
         result.duration_seconds,
     )
@@ -283,10 +309,14 @@ def seed_progress_from_resume(scraper: BaankNetScraper) -> DiscoveryProgress | N
     checkpoint = scraper.last_checkpoint
     if checkpoint is None or not scraper._active_client_run_id:
         return None
+    unique_ids = set(checkpoint.enqueued_ids) if checkpoint.enqueued_ids else set()
+    enqueued_count = len(checkpoint.enqueued_ids) if checkpoint.enqueued_ids else 0
     return DiscoveryProgress(
-        discovered_count=checkpoint.discovered_count or 0,
+        discovered_count=checkpoint.discovered_count or len(unique_ids),
         pages_visited=checkpoint.last_completed_page or 0,
         start_page=checkpoint.next_page,
+        unique_ids=unique_ids,
+        enqueued_count=enqueued_count,
     )
 
 

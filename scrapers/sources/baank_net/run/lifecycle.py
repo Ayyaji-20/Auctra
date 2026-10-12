@@ -33,6 +33,7 @@ def open_crawl_run_context(
     scraper: BaankNetScraper,
     *,
     drain_queue: bool,
+    collect: bool = True,
 ) -> CrawlRunContext:
     checkpoint_store = scraper._create_checkpoint_store()
     identity = scraper._resolve_run_identity(checkpoint_store)
@@ -66,7 +67,7 @@ def open_crawl_run_context(
                 raw,
                 pid,
                 page,
-                collect=True,
+                collect=collect,
             ),
             shutdown=shutdown,
             checkpoint_store=checkpoint_store,
@@ -140,10 +141,10 @@ def on_page_listings(
     scraper: BaankNetScraper,
     ctx: CrawlRunContext,
     collected: list[AuctionSubmission],
-) -> Callable[[list[BaankNetListingRef], int], None]:
+) -> Callable[[list[BaankNetListingRef], int], int]:
     # Enqueue property IDs; listing payload travels with the SQS message.
 
-    def handler(refs: list[BaankNetListingRef], page: int) -> None:
+    def handler(refs: list[BaankNetListingRef], page: int) -> int:
         scraper._last_page_map_skips = 0
         _resolve_pending_enqueues(ctx)
         current = ctx.checkpoint_store.load(ctx.client_run_id)
@@ -167,7 +168,7 @@ def on_page_listings(
                 )
             )
         if not work_items:
-            return
+            return 0
 
         saved = ctx.checkpoint_store.update(
             ctx.client_run_id,
@@ -178,6 +179,7 @@ def on_page_listings(
         if saved is None:
             raise CheckpointError("Checkpoint disappeared before enqueue")
         _resolve_pending_enqueues(ctx)
+        scraper.last_checkpoint = ctx.checkpoint_store.load(ctx.client_run_id)
 
         record_queue_enqueued(scraper.run_metrics, len(work_items))
         scraper.logger.info(
@@ -186,6 +188,7 @@ def on_page_listings(
             ctx.client_run_id,
             page,
         )
+        return len(work_items)
 
     return handler
 
@@ -195,6 +198,9 @@ def on_page_accepted(
     ctx: CrawlRunContext,
     should_continue: Callable[[], bool] | None,
     collected: list[AuctionSubmission],
+    *,
+    collect: bool = True,
+    max_collected: int | None = None,
 ) -> Callable[[int], None]:
     # Checkpoint enumeration, drain SQS, and flush accepted batches.
 
@@ -225,7 +231,12 @@ def on_page_accepted(
                 crawl_run_id=scraper.last_crawl_run_id,
                 submit_incomplete_records=scraper.source_config.submit_incomplete_records,
             )
-            collected.extend(scraper._drained_auctions)
+            if collect:
+                if max_collected is None:
+                    collected.extend(scraper._drained_auctions)
+                elif len(collected) < max_collected:
+                    remaining = max_collected - len(collected)
+                    collected.extend(scraper._drained_auctions[:remaining])
             scraper._drained_auctions.clear()
             scraper._submit_pending_batches(
                 ctx.batch_buffer,
@@ -434,10 +445,26 @@ def execute_crawl(
     *,
     should_continue: Callable[[], bool] | None = None,
     drain_queue: bool,
+    collect: bool = True,
+    max_collected: int | None = None,
 ) -> list[AuctionSubmission]:
+    source_cfg = getattr(scraper, "source_config", None)
+    should_collect = (
+        collect
+        and (getattr(source_cfg, "retain_inline_submissions", True) if source_cfg is not None else True)
+    )
+    effective_max = (
+        max_collected
+        if max_collected is not None
+        else (getattr(source_cfg, "max_inline_submissions", None) if source_cfg is not None else None)
+    )
     started = time.monotonic()
     auctions: list[AuctionSubmission] = []
-    ctx = open_crawl_run_context(scraper, drain_queue=drain_queue)
+    ctx = open_crawl_run_context(
+        scraper,
+        drain_queue=drain_queue,
+        collect=should_collect,
+    )
     scraper._active_client_run_id = ctx.client_run_id
     scraper._active_checkpoint_store = ctx.checkpoint_store
     scrape_error: ScrapeError | None = None
@@ -445,10 +472,12 @@ def execute_crawl(
 
     scraper._begin_crawl_run()
     scraper.logger.info(
-        "Run started: clientRunId=%s source=%s resumed=%s",
+        "Run started: clientRunId=%s source=%s resumed=%s collect=%s maxCollected=%s",
         ctx.client_run_id,
         SOURCE_LISTING_PREFIX,
         ctx.identity.starting_batch_sequence > 1,
+        should_collect,
+        effective_max,
     )
     try:
         try:
@@ -457,7 +486,12 @@ def execute_crawl(
                 start_page=ctx.identity.start_page,
                 on_page_listings=on_page_listings(scraper, ctx, auctions),
                 on_page_accepted=on_page_accepted(
-                    scraper, ctx, should_continue, auctions
+                    scraper,
+                    ctx,
+                    should_continue,
+                    auctions,
+                    collect=should_collect,
+                    max_collected=effective_max,
                 ),
             )
         except ScrapeError as exc:

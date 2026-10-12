@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -124,3 +125,96 @@ def test_factory_uses_explicit_queue_name(settings):
         client=client,
     )
     assert queue._queue_name == "source-owned-queue"
+
+
+def test_receive_dead_letter_valid_message():
+    client = MagicMock()
+    valid_body = json.dumps(_item("2001").to_wire())
+    client.receive_message.return_value = {
+        "Messages": [
+            {
+                "Body": valid_body,
+                "ReceiptHandle": "dlq-handle-1",
+                "Attributes": {"ApproximateReceiveCount": "3"},
+            }
+        ]
+    }
+    queue = _queue(client)
+
+    items = queue.receive_dead_letter(max_messages=5)
+
+    client.receive_message.assert_called_once_with(
+        QueueUrl="https://sqs.example/q-dlq",
+        MaxNumberOfMessages=5,
+        WaitTimeSeconds=0,
+        AttributeNames=["ApproximateReceiveCount"],
+    )
+    assert len(items) == 1
+    item = items[0]
+    assert item.receipt_handle == "dlq-handle-1"
+    assert item.receive_count == 3
+    assert item.raw_body == valid_body
+    assert item.item is not None
+    assert item.item.property_detail_id == "2001"
+    assert item.item.client_run_id == "run-1"
+
+
+def test_receive_dead_letter_malformed_message_preserves_raw_fields():
+    client = MagicMock()
+    malformed_body = "{invalid-json"
+    client.receive_message.return_value = {
+        "Messages": [
+            {
+                "Body": malformed_body,
+                "ReceiptHandle": "dlq-handle-bad",
+                "Attributes": {"ApproximateReceiveCount": "5"},
+            }
+        ]
+    }
+    queue = _queue(client)
+
+    items = queue.receive_dead_letter()
+
+    assert len(items) == 1
+    item = items[0]
+    assert item.receipt_handle == "dlq-handle-bad"
+    assert item.receive_count == 5
+    assert item.raw_body == malformed_body
+    assert item.item is None
+
+
+def test_receive_dead_letter_mixed_messages():
+    client = MagicMock()
+    valid_body = json.dumps(_item("3001").to_wire())
+    client.receive_message.return_value = {
+        "Messages": [
+            {
+                "Body": valid_body,
+                "ReceiptHandle": "dlq-h1",
+                "Attributes": {"ApproximateReceiveCount": "2"},
+            },
+            {
+                "Body": "not json",
+                "ReceiptHandle": "dlq-h2",
+                "Attributes": {"ApproximateReceiveCount": "not-int"},
+            },
+            {
+                "Body": None,
+                "ReceiptHandle": "dlq-h3",
+            },
+        ]
+    }
+    queue = _queue(client)
+
+    items = queue.receive_dead_letter()
+
+    assert len(items) == 2
+    assert items[0].receipt_handle == "dlq-h1"
+    assert items[0].receive_count == 2
+    assert items[0].item is not None
+    assert items[0].item.property_detail_id == "3001"
+
+    assert items[1].receipt_handle == "dlq-h2"
+    assert items[1].receive_count == 1
+    assert items[1].raw_body == "not json"
+    assert items[1].item is None

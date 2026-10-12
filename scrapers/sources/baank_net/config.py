@@ -29,6 +29,8 @@ class BaankNetConfig(BaseModel):
     batch_size: int | None = None
     output_dir: str = "output/baank_net"
     sqs_queue_name: str = "auctra-baanknet-properties"
+    retain_inline_submissions: bool = True
+    max_inline_submissions: int | None = None
 
     @field_validator("city_id", "bank_id", mode="before")
     @classmethod
@@ -57,12 +59,20 @@ class BaankNetConfig(BaseModel):
         "batch_size",
         "city_name",
         "bank_name",
+        "max_inline_submissions",
         mode="before",
     )
     @classmethod
     def empty_is_none(cls, value: object) -> object:
         if value is None or value == "":
             return None
+        return value
+
+    @field_validator("max_inline_submissions")
+    @classmethod
+    def max_inline_submissions_positive_when_set(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("max_inline_submissions must be greater than 0 when set")
         return value
 
     @field_validator("sqs_queue_name")

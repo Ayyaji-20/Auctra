@@ -68,7 +68,8 @@ def test_discover_does_not_dedupe_across_pages(
     result = scraper.discover()
 
     assert result.pages_visited == 2
-    assert result.discovered_count == 4
+    assert result.page_hits == 4
+    assert result.discovered_count == 2
     assert result.duplicates_skipped == 0
     assert result.visited_discovery_states == [1, 2]
 
@@ -141,7 +142,8 @@ def test_duplicate_content_followed_by_new_content_continues_crawl(
     result = scraper.discover()
 
     assert result.pages_visited == 3
-    assert result.discovered_count == 6
+    assert result.page_hits == 6
+    assert result.discovered_count == 4
     assert result.is_complete is True
     assert result.run_state == "complete"
 

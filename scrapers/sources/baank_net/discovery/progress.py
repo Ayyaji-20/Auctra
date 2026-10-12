@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from scrapers.sources.baank_net.models import RunState
 
@@ -12,6 +12,9 @@ class DiscoveryProgress:
     discovered_count: int = 0
     pages_visited: int = 0
     start_page: int = 1
+    page_hits: int = 0
+    unique_ids: set[str] = field(default_factory=set)
+    enqueued_count: int = 0
 
 
 @dataclass(frozen=True)
