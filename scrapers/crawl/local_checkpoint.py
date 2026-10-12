@@ -15,6 +15,7 @@ from scrapers.crawl.checkpoint import (
 )
 from utils.atomic_json import atomic_write_json
 from utils.file_lock import InterProcessFileLock
+from utils.identifiers import run_artifact_path
 
 
 class LocalFileCheckpointStore:
@@ -35,11 +36,11 @@ class LocalFileCheckpointStore:
         return self._checkpoint_dir
 
     def path_for(self, client_run_id: str) -> Path:
-        return self._checkpoint_dir / f"{client_run_id}.json"
+        return run_artifact_path(self._checkpoint_dir, client_run_id, ".json")
 
     def lock_path_for(self, client_run_id: str) -> Path:
         # Lock file stays separate from the checkpoint JSON path.
-        return self._checkpoint_dir / f"{client_run_id}.json.lock"
+        return run_artifact_path(self._checkpoint_dir, client_run_id, ".json.lock")
 
     def load(self, client_run_id: str) -> CrawlCheckpoint | None:
         path = self.path_for(client_run_id)
@@ -53,7 +54,10 @@ class LocalFileCheckpointStore:
             ) from exc
         if not isinstance(payload, dict):
             raise CheckpointError(f"Checkpoint file {path} must contain a JSON object")
-        return CrawlCheckpoint.from_wire(payload)
+        checkpoint = CrawlCheckpoint.from_wire(payload)
+        if checkpoint.client_run_id != client_run_id:
+            raise CheckpointError("Checkpoint identity differs from its filename")
+        return checkpoint
 
     def create(self, checkpoint: CrawlCheckpoint) -> CrawlCheckpoint:
         # Create-only; refuse if the run file already exists.

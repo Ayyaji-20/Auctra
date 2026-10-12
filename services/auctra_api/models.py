@@ -84,6 +84,18 @@ class BatchAcceptResult:
     results: list[RecordResult]
     created: bool
 
+    def validate_for(self, crawl_run_id: str, batch: JsonObject) -> None:
+        expected = [record["recordKey"] for record in batch["records"]]
+        actual = [record.record_key for record in self.results]
+        invalid = sum(record.invalid for record in self.results)
+        if (self.crawl_run_id != crawl_run_id or self.batch_id != batch["batchId"]
+                or self.sequence != batch["sequence"] or self.status != "ACCEPTED"
+                or len(expected) != len(set(expected)) or len(actual) != len(set(actual))
+                or set(actual) != set(expected) or self.record_count != len(expected)
+                or self.invalid_count != invalid or self.valid_count != len(actual) - invalid
+                or any(record.status not in ("VALID", "INVALID") for record in self.results)):
+            raise ApiResponseError("Batch acknowledgement does not match submitted identities/counts")
+
     @property
     def is_replay(self) -> bool:
         return not self.created

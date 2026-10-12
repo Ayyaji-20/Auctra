@@ -39,6 +39,7 @@ def drain_until_idle(
     try:
         empty_streak = 0
         while empty_streak < processor._settings.sqs_empty_receive_streak:
+            processor.ownership_tracker.forget_resolved()
             processor._check_worker_control()
             if processor._shutdown.requested:
                 break
@@ -91,7 +92,7 @@ def drain_until_idle(
                         submit_incomplete_records=submit_incomplete_records,
                     )
                 except HandoffError:
-                    message_handler.abandon_pending_leases(processor)
+                    processor.preserve_uncertain_submission(batch_buffer, crawl_run_id)
                     release_remaining_in_receive_batch(
                         processor,
                         received,
@@ -99,6 +100,12 @@ def drain_until_idle(
                         heartbeat=heartbeat,
                     )
                     raise
+        if not processor._shutdown.requested and not (
+            processor._state.circuit_breaker_tripped or processor._state.mapping_breaker_tripped
+        ):
+            message_handler.submit_pending(
+                processor, batch_buffer.flush(), batch_buffer=batch_buffer,
+                batch_sink=batch_sink, handoff=handoff, page=page, crawl_run_id=crawl_run_id)
     finally:
         heartbeat.stop()
         if processor._worker_control.ownership_uncertain:

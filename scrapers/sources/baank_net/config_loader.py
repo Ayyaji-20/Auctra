@@ -13,7 +13,7 @@ def load_baank_net_config(settings: Settings | None = None) -> BaankNetConfig:
     config = BaankNetConfig()
     override = _sqs_queue_override(settings)
     if override is not None:
-        return config.model_copy(update={"sqs_queue_name": override})
+        return BaankNetConfig.model_validate({**config.model_dump(), "sqs_queue_name": override})
     return config
 
 

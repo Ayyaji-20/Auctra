@@ -130,10 +130,10 @@ def test_should_continue_follows_active_status():
     assert build_should_continue(client)() is False
 
 
-def test_should_continue_keeps_crawling_when_config_unavailable():
+def test_should_continue_pauses_when_config_unavailable():
     client = MagicMock()
     client.fetch.side_effect = ValueError("unparseable /me payload")
-    assert build_should_continue(client)() is True
+    assert build_should_continue(client)() is False
 
 
 @patch("scrapers.sources.baank_net.daemon.BaankNetScraper")

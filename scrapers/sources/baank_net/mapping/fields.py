@@ -5,6 +5,7 @@ from datetime import date, datetime
 
 from models.auction import AreaUnit, ImageRef
 from utils.datetime_utils import parse_iso_datetime
+from utils.identifiers import source_id
 from utils.json_types import JsonValue
 
 SourceMaps = tuple[dict[str, JsonValue] | None, ...]
@@ -49,11 +50,7 @@ _LEADING_NUMBER_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)")
 
 
 def optional_id(value: JsonValue) -> str | None:
-    if value is None or value == "":
-        return None
-    if isinstance(value, dict):
-        return None
-    return str(value)
+    return source_id(value)
 
 
 def label_from_value(

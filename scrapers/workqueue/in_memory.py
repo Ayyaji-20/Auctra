@@ -160,12 +160,16 @@ class InMemoryPropertyWorkQueue:
         })
 
     def pending_count(self) -> int:
-        now = time.monotonic()
-        return sum(1 for message in self._messages if message.visible_at <= now)
+        return self.depth_snapshot()[0]
 
     def not_visible_count(self) -> int:
+        return self.depth_snapshot()[1]
+
+    def depth_snapshot(self) -> tuple[int, int]:
         now = time.monotonic()
-        return sum(1 for message in self._messages if message.visible_at > now)
+        pending = sum(1 for message in self._messages if message.visible_at <= now)
+        in_flight = sum(1 for message in self._messages if message.visible_at > now)
+        return pending, in_flight
 
     def peek_foreign_client_run_ids(
         self,

@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from typing import Literal
 
+import math
+
 from pydantic import Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -80,28 +82,28 @@ class Settings(BaseSettings):
     @field_validator("scraper_request_delay_seconds")
     @classmethod
     def scraper_request_delay_seconds_must_be_positive(cls, value: float) -> float:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("scraper_request_delay_seconds must be greater than 0")
         return value
 
     @field_validator("http_timeout")
     @classmethod
     def http_timeout_must_be_positive(cls, value: float) -> float:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("http_timeout must be greater than 0")
         return value
 
     @field_validator("http_retries")
     @classmethod
     def http_retries_must_be_non_negative(cls, value: int) -> int:
-        if value < 0:
+        if not math.isfinite(value) or value < 0:
             raise ValueError("http_retries must be >= 0")
         return value
 
     @field_validator("ingestion_batch_size")
     @classmethod
     def ingestion_batch_size_must_be_positive(cls, value: int) -> int:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("ingestion_batch_size must be greater than 0")
         return value
 
@@ -111,14 +113,14 @@ class Settings(BaseSettings):
         cls,
         value: float,
     ) -> float:
-        if value < 0:
+        if not math.isfinite(value) or value < 0:
             raise ValueError("ingestion_batch_max_wait_seconds must be >= 0")
         return value
 
     @field_validator("ingestion_handoff_max_attempts")
     @classmethod
     def ingestion_handoff_max_attempts_must_be_positive(cls, value: int) -> int:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("ingestion_handoff_max_attempts must be greater than 0")
         return value
 
@@ -144,8 +146,22 @@ class Settings(BaseSettings):
     )
     @classmethod
     def positive_int_settings(cls, value: int) -> int:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("setting must be greater than 0")
+        return value
+
+    @field_validator("sqs_wait_time_seconds")
+    @classmethod
+    def sqs_wait_cap(cls, value: int) -> int:
+        if value > 20:
+            raise ValueError("sqs_wait_time_seconds must be <= 20")
+        return value
+
+    @field_validator("sqs_visibility_timeout_seconds", "sqs_max_backoff_seconds")
+    @classmethod
+    def sqs_visibility_cap(cls, value: int) -> int:
+        if value > 43200:
+            raise ValueError("SQS visibility duration must be <= 43200")
         return value
 
     @field_validator("sqs_max_messages_per_receive")
@@ -205,7 +221,7 @@ class Settings(BaseSettings):
     )
     @classmethod
     def ingestion_handoff_delay_must_be_positive(cls, value: float) -> float:
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError("ingestion handoff delay must be greater than 0")
         return value
 
@@ -261,7 +277,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"Invalid request delay for scraper '{scraper_name}': {raw!r}"
             ) from exc
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             raise ValueError(
                 f"Request delay for scraper '{scraper_name}' must be > 0, got {value}"
             )

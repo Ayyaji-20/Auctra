@@ -11,7 +11,6 @@ from scrapers.sources.baank_net.constants import DETAIL_PATH, PROPERTY_DETAIL_PA
 from scrapers.sources.baank_net.detail_enrichment import detail_record
 from utils.http_client import HttpError, HttpResponse
 from utils.json_types import JsonValue
-from utils.http_client import HttpError
 
 FetchFn = Callable[..., HttpResponse]
 

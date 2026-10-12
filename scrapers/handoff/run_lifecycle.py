@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import json
+from pathlib import Path
 import random
 import time
 from collections.abc import Callable
@@ -14,6 +16,8 @@ from scrapers.handoff.policy import HandoffAction, classify_handoff_error
 from scrapers.sinks.http_batch import HttpBatchSink
 from services.auctra_api.errors import ApiEnvelopeError
 from services.auctra_api.models import CrawlRunStatus
+from utils.atomic_json import atomic_write_json
+from utils.file_lock import InterProcessFileLock
 from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
@@ -68,11 +72,28 @@ def report_run_complete_with_retry(
     logger: logging.Logger,
     max_attempts: int = 3,
     sleep: SleepFn = time.sleep,
+    request_path: Path | None = None,
 ) -> JsonObject | None:
     if max_attempts <= 0:
         raise ValueError("max_attempts must be greater than 0")
 
-    request = _align_complete_request(sink, request, logger)
+    if request_path is None:
+        request = _align_complete_request(sink, request, logger)
+    else:
+        with InterProcessFileLock(request_path.with_suffix(request_path.suffix + ".lock")):
+            if request_path.exists():
+                saved = json.loads(request_path.read_text(encoding="utf-8"))
+                if (not isinstance(saved, dict) or saved.get("formatVersion") != 1
+                        or saved.get("clientRunId") != client_run_id
+                        or saved.get("idempotencyKey") != idempotency_key
+                        or not isinstance(saved.get("request"), dict)):
+                    raise ValueError("Invalid persisted completion request")
+                request = saved["request"]
+            else:
+                request = _align_complete_request(sink, request, logger)
+                atomic_write_json(request_path, {"formatVersion": 1,
+                    "clientRunId": client_run_id, "idempotencyKey": idempotency_key,
+                    "request": request})
     last_error: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         try:
@@ -144,7 +165,7 @@ def apply_accepted_complete_request(
         summary.run_state = "complete" if is_complete else "limited"
 
 
-# Fetches run status from the server using the sink’s ingestion service.
+# Fetches run status from the server using the sinkÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s ingestion service.
 def _server_status(
     sink: HttpBatchSink, logger: logging.Logger
 ) -> CrawlRunStatus | None:
@@ -183,7 +204,7 @@ def _acknowledged_sequence(
     return status.last_accepted_sequence
 
 
-# Make sure the local completion request matches the server’s real totals
+# Make sure the local completion request matches the serverÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s real totals
 def _align_complete_request(
     sink: HttpBatchSink,
     request: JsonObject,

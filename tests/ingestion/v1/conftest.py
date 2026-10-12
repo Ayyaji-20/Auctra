@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import jsonschema
 import pytest
 
-from ingestion.v1.paths import api_contracts_root, schema_path
+from ingestion.v1.paths import api_contracts_root
 
 
 @pytest.fixture(scope="session")
 def contracts_root() -> Path:
     root = api_contracts_root()
     if not (root / "manifest.json").is_file():
+        if os.environ.get("CI", "").lower() in {"1", "true"}:
+            pytest.fail("CI requires API contracts; set AUCTRA_API_CONTRACTS")
         pytest.skip(
             "API contracts not found; set AUCTRA_API_CONTRACTS or clone auctra-api "
             "alongside auctra-scrapers."

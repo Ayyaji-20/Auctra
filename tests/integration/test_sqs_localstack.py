@@ -10,6 +10,7 @@ import pytest
 from config.settings import Settings
 from scrapers.workqueue.factory import create_property_work_queue
 from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.workqueue.sqs import create_sqs_client
 
 
 def _localstack_available() -> bool:
@@ -20,10 +21,9 @@ def _localstack_available() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(
-    not _localstack_available(),
-    reason="LocalStack is not running on localhost:4566",
-)
+pytestmark = [pytest.mark.integration, pytest.mark.skipif(
+    not _localstack_available(), reason="LocalStack is not running on localhost:4566")]
+
 
 
 @pytest.fixture
@@ -36,15 +36,29 @@ def localstack_settings() -> Settings:
         aws_secret_access_key="test",
         sqs_wait_time_seconds=1,
         sqs_visibility_timeout_seconds=30,
+        sqs_heartbeat_interval_seconds=10,
         sqs_empty_receive_streak=1,
         _env_file=None,
     )
 
 
-def test_sqs_enqueue_receive_delete_round_trip(localstack_settings: Settings):
+@pytest.fixture
+def disposable_queue_name(localstack_settings):
+    client = create_sqs_client(localstack_settings)
+    name = f"auctra-test-{uuid.uuid4().hex}"
+    main = client.create_queue(QueueName=name)["QueueUrl"]
+    dead_letter = client.create_queue(QueueName=f"{name}-dlq")["QueueUrl"]
+    try:
+        yield name
+    finally:
+        client.delete_queue(QueueUrl=main)
+        client.delete_queue(QueueUrl=dead_letter)
+
+
+def test_sqs_enqueue_receive_delete_round_trip(localstack_settings: Settings, disposable_queue_name):
     queue = create_property_work_queue(
         localstack_settings,
-        queue_name="auctra-baanknet-properties",
+        queue_name=disposable_queue_name,
     )
     client_run_id = str(uuid.uuid4())
     item = PropertyWorkItem(
@@ -52,13 +66,6 @@ def test_sqs_enqueue_receive_delete_round_trip(localstack_settings: Settings):
         property_detail_id="297171",
         discovered_on_page=1,
     )
-
-    # Drain any lingering messages from prior test runs in LocalStack
-    while True:
-        stale = queue.receive(max_messages=10)
-        if not stale:
-            break
-        queue.delete([m.receipt_handle for m in stale])
 
     queue.enqueue_many([item])
     received = queue.receive(max_messages=1)

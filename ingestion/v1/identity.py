@@ -11,7 +11,6 @@ from ingestion.v1.constants import FINGERPRINT_VERSION
 from ingestion.v1.formats import decimal_string
 from ingestion.v1.normalize import normalize_text
 from utils.json_types import JsonObject
-from utils.json_types import JsonObject
 
 IdentityStrategy = Literal["SOURCE_ID", "FINGERPRINT"]
 

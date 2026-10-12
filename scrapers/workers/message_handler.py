@@ -99,6 +99,13 @@ def complete_batch(
     records: list[str] | list[RecordResult] | BatchAcceptResult,
 ) -> None:
     if isinstance(records, BatchAcceptResult):
+        keys = [result.record_key for result in records.results]
+        invalid = sum(result.invalid for result in records.results)
+        if (len(keys) != len(set(keys)) or records.record_count != len(keys)
+                or records.invalid_count != invalid or records.valid_count != len(keys) - invalid
+                or records.status != "ACCEPTED"
+                or any(result.status not in ("VALID", "INVALID") for result in records.results)):
+            raise ValueError("Invalid batch acknowledgement results/counts")
         results_map = {res.record_key: res for res in records.results}
     elif isinstance(records, list):
         results_map = {}
@@ -447,6 +454,7 @@ def submit_pending(
             for record in batch.get("records", [])
             if isinstance(record.get("recordKey"), str)
         ])
+        handoff.confirm_local_commit(meta)
 
 
 def resolve_failure(

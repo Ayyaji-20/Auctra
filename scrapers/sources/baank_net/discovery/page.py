@@ -41,11 +41,10 @@ def listing_ref_from_hit(
     if not isinstance(item, dict):
         logger.warning("Skipping BaankNet discovery hit that is not a dictionary")
         return None
-    external_id = item.get("propertyDetailId")
-    if external_id is None:
+    property_detail_id = optional_id(item.get("propertyDetailId"))
+    if property_detail_id is None:
         logger.warning("Skipping BaankNet discovery hit missing propertyDetailId")
         return None
-    property_detail_id = str(external_id)
     return BaankNetListingRef(
         property_detail_id=property_detail_id,
         source_url=source_detail_url(property_detail_id),

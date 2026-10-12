@@ -9,7 +9,6 @@ from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from scrapers.sources.baank_net.discovery.progress import DiscoveryProgress
 from scrapers.sources.baank_net.models import CrawlRunIdentity
 
 if TYPE_CHECKING:
@@ -123,7 +122,3 @@ def attach_worker_identity(
     )
 
 
-def seed_progress_from_resume(scraper: BaankNetScraper) -> DiscoveryProgress | None:
-    from scrapers.sources.baank_net.discovery import walk as discovery_walk
-
-    return discovery_walk.seed_progress_from_resume(scraper)

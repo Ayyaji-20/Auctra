@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import math
 import signal
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from scrapers.supervisor.jobs import ChildJob
 from scrapers.supervisor.paths import REPO_ROOT
 from utils.logger import get_logger
 
-_GRACEFUL_WAIT_SECONDS = 15.0
+_GRACEFUL_WAIT_SECONDS = 180.0
 _TERMINATE_WAIT_SECONDS = 5.0
 _POLL_SECONDS = 0.25
 
@@ -66,11 +67,15 @@ def wait_until_any_exits(
     return None
 
 
-def stop_children(children: tuple[ChildHandle, ...]) -> None:
+def stop_children(children: tuple[ChildHandle, ...], *, graceful_wait_seconds: float | None = None) -> None:
+    budget = (float(os.environ.get("SUPERVISOR_GRACEFUL_WAIT_SECONDS", _GRACEFUL_WAIT_SECONDS))
+              if graceful_wait_seconds is None else graceful_wait_seconds)
+    if not math.isfinite(budget) or budget <= 0:
+        raise ValueError("Supervisor graceful wait must be finite and positive")
     for child in children:
         if child.poll() is None:
             _request_stop(child)
-    _wait_all(children, _GRACEFUL_WAIT_SECONDS)
+    _wait_all(children, budget)
     for child in children:
         if child.poll() is not None:
             continue

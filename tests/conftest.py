@@ -14,8 +14,10 @@ def _isolate_cwd(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch):
+def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch, request):
     """Keep BaankNet tests offline unless a case opts into real SQS."""
+    if request.node.get_closest_marker("integration") is not None:
+        return
     from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
 
     def _default_queue():
@@ -33,8 +35,10 @@ def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch):
+def _clear_scraper_env(monkeypatch: pytest.MonkeyPatch, request):
     """Prevent local shell env vars from affecting tests."""
+    if request.node.get_closest_marker("integration") is not None:
+        return
     for key in list(os.environ):
         upper = key.upper()
         if upper.endswith("_API_KEY") or upper.endswith("_REQUEST_DELAY_SECONDS"):

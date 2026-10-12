@@ -37,8 +37,6 @@ def detail_headers(property_detail_id: str) -> dict[str, str]:
     }
 
 
-def launch_filters_active(config: BaankNetConfig) -> bool:
-    return config.city_id is not None or config.bank_id is not None
 
 
 def launch_scope_filters(config: BaankNetConfig) -> dict[str, JsonValue]:

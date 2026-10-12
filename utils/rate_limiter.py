@@ -1,3 +1,4 @@
+import math
 import random
 import time
 from collections.abc import Callable
@@ -18,11 +19,11 @@ class RateLimiter:
         jitter_min_seconds: float = 0.0,
         jitter_max_seconds: float = 0.0,
     ):
-        if base_delay_seconds <= 0:
+        if not math.isfinite(base_delay_seconds) or base_delay_seconds <= 0:
             raise ValueError("base_delay_seconds must be greater than 0")
-        if jitter_min_seconds < 0:
+        if not math.isfinite(jitter_min_seconds) or jitter_min_seconds < 0:
             raise ValueError("jitter_min_seconds must be >= 0")
-        if jitter_max_seconds < jitter_min_seconds:
+        if not math.isfinite(jitter_max_seconds) or jitter_max_seconds < jitter_min_seconds:
             raise ValueError("jitter_max_seconds must be >= jitter_min_seconds")
 
         self.base_delay_seconds = base_delay_seconds

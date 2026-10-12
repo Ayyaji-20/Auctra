@@ -96,7 +96,9 @@ class IngestionService:
         _validate_response(
             partial(validate_batch_response, validator=self._validator), response, label="batch response"
         )
-        return BatchAcceptResult.from_response(response)
+        accepted = BatchAcceptResult.from_response(response)
+        accepted.validate_for(crawl_run_id, batch)
+        return accepted
 
     def get_run(self, crawl_run_id: str) -> CrawlRunStatus:
         response = self._transport.get(

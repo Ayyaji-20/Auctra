@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -155,6 +156,10 @@ def _send_with_retry(
     max_bytes: int | None = None,
     diagnostic_max_bytes: int = DEFAULT_DIAGNOSTIC_MAX_BYTES,
 ) -> tuple[int, bytes, dict[str, str]]:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be greater than 0")
+    if not math.isfinite(retries) or retries < 0:
+        raise ValueError("retries must be >= 0")
     max_bytes = DEFAULT_ASSET_MAX_BYTES if max_bytes is None else max_bytes
     validate_byte_limit(max_bytes)
     validate_byte_limit(diagnostic_max_bytes)

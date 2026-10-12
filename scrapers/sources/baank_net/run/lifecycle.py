@@ -302,8 +302,9 @@ def close_crawl_run(
                 "Expected property identities lack durable terminal accounting"
             )
             scraper.logger.error("%s clientRunId=%s", scrape_error, ctx.client_run_id)
+    completion_confirmed = False
     if ctx.drain_queue:
-        scraper._finalize_batch_handoff(
+        completion_confirmed = scraper._finalize_batch_handoff(
             ctx.batch_buffer,
             ctx.batch_sink,
             handoff=ctx.handoff,
@@ -314,7 +315,7 @@ def close_crawl_run(
             queue_processor=queue_processor,
         )
     if scrape_error is None and not run_aborted:
-        if ctx.drain_queue:
+        if ctx.drain_queue and completion_confirmed:
             batch = scraper.last_batch_run
             completed = ctx.checkpoint_store.finalize(
                 ctx.client_run_id,

@@ -152,6 +152,7 @@ def test_submit_batch_reports_invalid_records(mock_urlopen, api_config, batch_re
     )
 
     batch = batch_request
+    batch["records"][0]["recordKey"] = "BAANKNET:BN124"
     result = service(api_config).submit_batch(
         CRAWL_RUN_ID, batch, idempotency_key=batch["batchId"]
     )

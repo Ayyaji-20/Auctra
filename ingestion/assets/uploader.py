@@ -283,7 +283,7 @@ class RecordAssetUploader:
         prepared: list[_PreparedDocument],
         *,
         record_key: str,
-    ) -> dict[tuple[str, str], AssetLookupFileResult]:
+    ) -> dict[tuple[str, str, str], AssetLookupFileResult]:
         seen: set[tuple[str, str, str]] = set()
         files = []
         for item in prepared:
@@ -309,7 +309,7 @@ class RecordAssetUploader:
             )
             return {}
 
-        reused: dict[tuple[str, str], AssetLookupFileResult] = {}
+        reused: dict[tuple[str, str, str], AssetLookupFileResult] = {}
         for offset, chunk in enumerate(_file_chunks(files, chunk_size=_LOOKUP_MAX_FILES)):
             lookup = self._service.lookup_assets(
                 {

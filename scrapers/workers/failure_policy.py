@@ -12,9 +12,7 @@ from scrapers.handoff.policy import (
 from scrapers.workqueue.models import PropertyWorkItem
 from services.auctra_api import (
     ApiContractError,
-    ApiEnvelopeError,
     ApiResponseError,
-    ApiTransportError,
     AuctraApiError,
 )
 from utils.http_client import HttpError
@@ -145,36 +143,10 @@ def classify_work_failure(exc: Exception) -> WorkFailureDecision:
             message=str(exc),
         )
 
-    if isinstance(exc, ApiTransportError) and exc.retryable:
-        return WorkFailureDecision(
-            action=WorkFailureAction.RETRY,
-            error_code="TRANSPORT_ERROR",
-            message=str(exc),
-        )
-
     if isinstance(exc, (ApiContractError, ApiResponseError, AuctraApiError)):
         return WorkFailureDecision(
             action=WorkFailureAction.DEAD_LETTER,
             error_code=type(exc).__name__,
-            message=str(exc),
-        )
-
-    if isinstance(exc, ApiEnvelopeError):
-        if exc.code in _RUN_LEVEL_CODES:
-            return WorkFailureDecision(
-                action=WorkFailureAction.ABORT_RUN,
-                error_code=exc.code,
-                message=str(exc),
-            )
-        if exc.retryable and exc.code not in _PERMANENT_VALIDATION_CODES:
-            return WorkFailureDecision(
-                action=WorkFailureAction.RETRY,
-                error_code=exc.code,
-                message=str(exc),
-            )
-        return WorkFailureDecision(
-            action=WorkFailureAction.DEAD_LETTER,
-            error_code=exc.code,
             message=str(exc),
         )
 

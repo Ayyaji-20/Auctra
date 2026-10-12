@@ -16,6 +16,8 @@ def resolve_exit_code(
     batch = scraper.last_batch_run
     if batch is not None and batch.run_state == "failed":
         return codes.RUNTIME_FAILURE
+    if batch is not None and batch.error == "Run completion is unconfirmed; retry from checkpoint":
+        return codes.PARTIAL
 
     discovery = scraper.last_discovery
     if discovery is None:

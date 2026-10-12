@@ -13,8 +13,6 @@ def api_contracts_root() -> Path:
     return SCRAPER_ROOT.parent / "auctra-api" / "contracts" / "ingestion" / "v1"
 
 
-def schema_path(name: str) -> Path:
-    return api_contracts_root() / "schemas" / name
 
 
 def manifest_pin_path() -> Path:

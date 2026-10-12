@@ -30,12 +30,17 @@ def _sync_directory(directory: Path) -> None:
         os.close(dir_fd)
 
 
+def durable_unlink(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    _sync_directory(path.parent)
+
+
 def atomic_write_json(path: Path, payload: JsonObject | Any) -> None:
     """Write JSON via a temp file, synchronize, then atomically replace."""
     content = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    tmp_path = path.with_name(f".{uuid.uuid4().hex[:8]}.tmp")
 
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -110,7 +113,13 @@ def log_runtime_policy(
 # Fetches scraper runtime policy from GET /api/v1/ingestion/me.
 class HttpRuntimeConfigClient:
 
-    def __init__(self, service: IngestionService) -> None:
+    def __init__(self, service: IngestionService, *, stale_ttl_seconds: float = 60.0,
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
+        if not math.isfinite(stale_ttl_seconds) or stale_ttl_seconds < 0:
+            raise ValueError("stale_ttl_seconds must be finite and nonnegative")
+        self._stale_ttl_seconds = stale_ttl_seconds
+        self._monotonic = monotonic
+        self._fetched_at: float | None = None
         self._service = service
         self._last: ScraperRuntimeConfig | None = None
 
@@ -143,12 +152,19 @@ class HttpRuntimeConfigClient:
     def fetch(self) -> ScraperRuntimeConfig:
         try:
             payload = self._service.whoami()
-        except AuctraApiError:
-            if self._last is not None:
+        except AuctraApiError as exc:
+            if not exc.retryable or getattr(exc, "status_code", None) in (401, 403):
+                self._last = None
+                self._fetched_at = None
+                raise
+            age = self._monotonic() - self._fetched_at if self._fetched_at is not None else None
+            if self._last is not None and age is not None and age < self._stale_ttl_seconds:
+                logging.getLogger(__name__).warning("Using cached runtime policy age=%.1fs", age)
                 return self._last
             raise
         if not isinstance(payload, dict):
             raise ValueError("Runtime config response must be an object")
         parsed = parse_runtime_config(payload)
         self._last = parsed
+        self._fetched_at = self._monotonic()
         return parsed

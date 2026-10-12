@@ -131,3 +131,17 @@ def test_uncertain_ownership_keeps_stage_and_blocks_resolution():
     assert not lease.is_resolved
     assert tracker.get_stage("receipt") == ReceiptStage.ACCEPTED_AWAITING_ACK
     assert tracker.is_pending_or_uncertain("receipt")
+
+
+def test_tracker_evicts_terminal_receipts_and_keeps_uncertain_work():
+    tracker = ReceiptOwnershipTracker()
+    tracker.set_stage("pending", ReceiptStage.PENDING_BATCH)
+    tracker.set_stage("uncertain", ReceiptStage.PROCESSING)
+    tracker.mark_all_uncertain()
+    for number in range(100000):
+        handle = f"resolved-{number}"
+        tracker.set_stage(handle, ReceiptStage.RESOLVED)
+        tracker.forget_resolved()
+    assert tracker.tracked_count == 2
+    assert tracker.is_uncertain("uncertain")
+    assert tracker.is_pending_or_uncertain("pending")

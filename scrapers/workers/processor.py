@@ -20,6 +20,7 @@ from scrapers.handoff import PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.workers import drain as drain_mod, message_handler as handler_mod
 from scrapers.workers.failure_policy import parse_poison_body
+from scrapers.workers.recovery import recovery_evidence
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workers.types import PendingLease, RunFailureContext, RunFailureReporter
@@ -122,20 +123,11 @@ class PropertyWorkQueueProcessor:
         path = root / "worker-recovery" / key / f"{self._recovery_instance_id}.json"
         self._ownership_tracker.mark_all_uncertain()
         self._shutdown.request()
-        atomic_write_json(path, {
-            "recovery_format_version": 1,
-            "client_run_id": self._client_run_id,
-            "crawl_run_id": crawl_run_id,
-            "recovery_problem": "Heartbeat failure: receipt ownership is uncertain",
-            "buffer": buffer.recovery_evidence(),
-            "pending_outcomes": self._processed_store.pending_outcomes,
-            "pending_leases": {
-                key: {"property_detail_id": pending.property_detail_id,
-                      "receipt_handle": pending.lease.receipt_handle,
-                      "stage": pending.lease.stage.value}
-                for key, pending in self._state.pending_leases.items()
-            },
-        })
+        atomic_write_json(path, recovery_evidence(
+            client_run_id=self._client_run_id, crawl_run_id=crawl_run_id,
+            problem="Submission or receipt ownership requires reconciliation",
+            buffer=buffer, pending_outcomes=self._processed_store.pending_outcomes,
+            pending_leases=self._state.pending_leases))
         self._logger.error("Paused inline run %s; recovery evidence=%s", self._client_run_id, path)
 
     @property

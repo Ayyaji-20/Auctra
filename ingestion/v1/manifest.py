@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION, PINNED_MANIFEST_CHECKSUM
 from ingestion.v1.paths import api_contracts_root, manifest_pin_path

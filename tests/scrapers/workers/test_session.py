@@ -169,11 +169,12 @@ def test_drain_on_shutdown_flushes_then_abandons_leases():
         queue_pending=0,
         queue_in_flight=0,
     )
-    session.processor.abandon_pending_leases.assert_called_once()
-    assert registry.all_sessions() == []
+    session.processor.abandon_pending_leases.assert_not_called()
+    session.processor.preserve_uncertain_submission.assert_called_once_with(session.batch_buffer, session.crawl_run_id)
+    assert registry.all_sessions() == [session]
 
 
-def test_drain_on_shutdown_abandons_leases_when_flush_fails():
+def test_drain_on_shutdown_preserves_leases_when_flush_fails():
     session = MagicMock()
     session.client_run_id = "run-1"
     session.batch_buffer.pending_record_keys.return_value = []
@@ -184,8 +185,9 @@ def test_drain_on_shutdown_abandons_leases_when_flush_fails():
     registry.drain_on_shutdown(queue_pending=1, queue_in_flight=0)
 
     session.try_report_run_complete.assert_not_called()
-    session.processor.abandon_pending_leases.assert_called_once()
-    assert registry.all_sessions() == []
+    session.processor.abandon_pending_leases.assert_not_called()
+    session.processor.preserve_uncertain_submission.assert_called_once_with(session.batch_buffer, session.crawl_run_id)
+    assert registry.all_sessions() == [session]
 
 
 def test_flush_pending_batches_parks_and_replays_same_sequence():

@@ -31,6 +31,7 @@ from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.workers.message_handler import extract_dlq_identity
 from scrapers.workers.processor import PropertyWorkQueueProcessor
+from scrapers.workers.recovery import recovery_evidence
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import OutcomeStoreError
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
@@ -38,6 +39,7 @@ from scrapers.workqueue.lease import OwnershipUncertainError
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult
 from utils.atomic_json import atomic_write_json
+from utils.identifiers import run_artifact_path
 from utils.json_types import JsonObject
 
 # Everything needed to process queued properties for one clientRunId.
@@ -188,6 +190,7 @@ class WorkerRunSession:
                 if isinstance(record.get("recordKey"), str)
             ]
             self.processor.complete_batch(record_keys)
+        self.handoff.confirm_local_commit(meta)
         self.handoff_failed = False
 
     def reconcile_unconfirmed_handoff(self) -> None:
@@ -489,6 +492,10 @@ class WorkerRunSession:
             client_run_id=summary.client_run_id,
             logger=self.processor._logger,
             max_attempts=self.run_complete_max_attempts,
+            request_path=(run_artifact_path(self.checkpoint_store.checkpoint_dir,
+                          self.client_run_id, ".complete_req.json")
+                          if isinstance(getattr(self.checkpoint_store, "checkpoint_dir", None), Path)
+                          else None),
         )
 
     def _finalize_local_run(self, summary: BatchRunSummary | None = None) -> None:
@@ -561,19 +568,11 @@ class WorkerSessionRegistry:
                 tracker.mark_all_uncertain()
             path = self.recovery_path(session.client_run_id)
             if path is not None:
-                atomic_write_json(path, {
-                    "recovery_format_version": 1,
-                    "client_run_id": session.client_run_id,
-                    "crawl_run_id": session.crawl_run_id,
-                    "recovery_problem": session.recovery_problem,
-                    "buffer": session.batch_buffer.recovery_evidence(),
-                    "pending_leases": {
-                        key: {"property_detail_id": pending.property_detail_id,
-                              "receipt_handle": pending.lease.receipt_handle,
-                              "stage": pending.lease.stage.value}
-                        for key, pending in session.processor.state.pending_leases.items()
-                    },
-                })
+                atomic_write_json(path, recovery_evidence(
+                    client_run_id=session.client_run_id, crawl_run_id=session.crawl_run_id,
+                    problem=session.recovery_problem, buffer=session.batch_buffer,
+                    pending_outcomes=session.processor._processed_store.pending_outcomes,
+                    pending_leases=session.processor.state.pending_leases))
             self._logger.error("Paused run %s for ownership recovery; evidence=%s",
                                session.client_run_id, path)
 
@@ -581,7 +580,7 @@ class WorkerSessionRegistry:
         if self._control is not None:
             self._control.check()
         path = self.recovery_path(client_run_id)
-        if path is not None and any(path.parent.glob("*.json")):
+        if client_run_id not in self._sessions and path is not None and any(path.parent.glob("*.json")):
             self._blocked_runs.add(client_run_id)
             raise OutcomeStoreError(
                 f"Run {client_run_id} requires ownership/submission reconciliation from {path.parent}"
@@ -751,11 +750,11 @@ class WorkerSessionRegistry:
             except Exception:
                 self._logger.exception(
                     "Idle flush/run-complete failed clientRunId=%s; "
-                    "discarding session; worker keeps polling",
+                    "preserving recovery evidence; worker will pause this run",
                     client_run_id,
                 )
-                session.processor.abandon_pending_leases()
-                failed.append(client_run_id)
+                session.processor.preserve_uncertain_submission(session.batch_buffer, session.crawl_run_id)
+                self._blocked_runs.add(client_run_id)
         for client_run_id in finalized:
             del self._sessions[client_run_id]
             self._logger.info("Closed worker session for clientRunId=%s", client_run_id)
@@ -801,12 +800,12 @@ class WorkerSessionRegistry:
                     queue_pending=queue_pending,
                     queue_in_flight=queue_in_flight,
                 )
-            except Exception:
-                self._logger.exception(
-                    "Shutdown flush/run-complete failed clientRunId=%s",
-                    session.client_run_id,
-                )
-            finally:
+                if (
+                    session.batch_buffer.pending_record_keys()
+                    or getattr(session.batch_buffer, "unconfirmed_handoff", None) is not None
+                ):
+                    session.processor.preserve_uncertain_submission(session.batch_buffer, session.crawl_run_id)
+                    continue
                 if self._control is not None and self._control.ownership_uncertain:
                     self.preserve_uncertain_sessions()
                     return
@@ -816,6 +815,13 @@ class WorkerSessionRegistry:
                     self.preserve_uncertain_sessions()
                     return
                 self.discard(session.client_run_id)
+            except Exception:
+                self._logger.exception(
+                    "Shutdown flush/run-complete failed clientRunId=%s",
+                    session.client_run_id,
+                )
+                session.processor.preserve_uncertain_submission(session.batch_buffer, session.crawl_run_id)
+                self._blocked_runs.add(session.client_run_id)
 
     @staticmethod
     def build_handoff(

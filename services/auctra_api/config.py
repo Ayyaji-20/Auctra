@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import math
+
 from ingestion.v1.validation import ContractValidator
 from services.auctra_api.auth import format_bearer_authorization
 from utils.bounded_read import validate_byte_limit
@@ -23,9 +25,9 @@ class ApiClientConfig:
     def __post_init__(self) -> None:
         if not self.base_url.strip():
             raise ValueError("base_url must not be empty")
-        if self.timeout <= 0:
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("timeout must be greater than 0")
-        if self.retries < 0:
+        if not math.isfinite(self.retries) or self.retries < 0:
             raise ValueError("retries must be >= 0")
         validate_byte_limit(self.max_response_bytes)
         validate_byte_limit(self.diagnostic_max_bytes)

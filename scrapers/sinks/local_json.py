@@ -9,6 +9,7 @@ from ingestion.v1.paths import api_contracts_root
 from ingestion.v1.validation import ContractValidator, validate_batch_request
 from services.auctra_api.models import BatchAcceptResult, RecordResult
 from utils.atomic_json import atomic_write_json
+from utils.identifiers import run_artifact_path
 from utils.json_types import JsonObject
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ class LocalJsonBatchSink:
 
     def __init__(self, output_dir: Path, *, client_run_id: str, validator: ContractValidator | None = None) -> None:
         self._validator = validator or ContractValidator(api_contracts_root())
-        self._run_dir = output_dir / client_run_id
+        self._run_dir = run_artifact_path(output_dir, client_run_id)
         self._run_dir.mkdir(parents=True, exist_ok=True)
         self._written: list[LocalBatchFile] = []
 

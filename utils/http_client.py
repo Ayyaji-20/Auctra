@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -68,9 +69,9 @@ class HttpClient:
         max_response_bytes: int = DEFAULT_RESPONSE_MAX_BYTES,
         diagnostic_max_bytes: int = DEFAULT_DIAGNOSTIC_MAX_BYTES,
     ) -> None:
-        if timeout <= 0:
+        if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be greater than 0")
-        if retries < 0:
+        if not math.isfinite(retries) or retries < 0:
             raise ValueError("retries must be >= 0")
 
         validate_byte_limit(max_response_bytes)

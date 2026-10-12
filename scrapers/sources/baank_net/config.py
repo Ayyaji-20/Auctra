@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class BaankNetConfig(BaseModel):
     """BAANKNET source config; set end_page or max_pages (not both) to cap pagination."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     city_id: int | None = None
     city_name: str | None = None
@@ -23,8 +23,8 @@ class BaankNetConfig(BaseModel):
     detail_request_delay_seconds: float = 12.0
     jitter_min_seconds: float = 0.3
     jitter_max_seconds: float = 1.2
-    anomaly_retry_delay_seconds: float = 2.0
-    repetition_threshold: int = 2
+    anomaly_retry_delay_seconds: float = Field(default=2.0, ge=0)
+    repetition_threshold: int = Field(default=2, gt=0)
 
     batch_size: int | None = None
     output_dir: str = "output/baank_net"

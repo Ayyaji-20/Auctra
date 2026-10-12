@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable, Literal, Protocol
 
 from scrapers.workqueue.models import PropertyWorkItem
+from utils.identifiers import validate_run_id
 from utils.json_types import JsonObject
 
 CheckpointStatus = Literal["active", "cancelling", "cancelled", "completed"]
@@ -496,6 +497,10 @@ class CrawlCheckpoint:
                 f"Checkpoint file is missing required fields: {', '.join(missing)}"
             )
 
+        try:
+            validate_run_id(payload["clientRunId"])
+        except ValueError as exc:
+            raise CheckpointError(str(exc)) from exc
         status = payload["status"]
         if status not in ("active", "cancelling", "cancelled", "completed"):
             raise CheckpointError(f"Invalid checkpoint status: {status!r}")

@@ -44,6 +44,21 @@ class ReceiptOwnershipTracker:
         self._lock = threading.Lock()
         self._records: dict[str, ReceiptOwnershipRecord] = {}
 
+    def forget_resolved(self) -> int:
+        with self._lock:
+            terminal = [key for key, record in self._records.items()
+                        if not record.ownership_uncertain and (
+                            record.released or record.stage == ReceiptStage.RESOLVED
+                            or (record.lease is not None and record.lease.is_resolved))]
+            for key in terminal:
+                del self._records[key]
+            return len(terminal)
+
+    @property
+    def tracked_count(self) -> int:
+        with self._lock:
+            return len(self._records)
+
     def register(self, receipt_handle: str) -> ReceiptOwnershipRecord:
         with self._lock:
             record = self._records.get(receipt_handle)

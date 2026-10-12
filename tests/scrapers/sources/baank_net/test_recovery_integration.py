@@ -380,7 +380,7 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
     assert checkpoint.last_accepted_batch_sequence == 0
 
 
-def test_resume_after_handoff_failure_retries_same_idempotency_key(
+def test_resume_after_handoff_failure_requires_reconciliation(
     recovery_settings, recovery_source_config, tmp_path
 ):
 
@@ -429,10 +429,10 @@ def test_resume_after_handoff_failure_retries_same_idempotency_key(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
-        resume_scraper.run()
+        with pytest.raises(ScrapeError, match="reconciliation"):
+            resume_scraper.run()
 
-    expected_keys = [f"{run_id}:0001", f"{run_id}:0002"]
-    assert [submission[0] for submission in sink.submissions] == expected_keys
+    assert sink.submissions == []
 
 
 @patch.object(CrawlRunState, "next_discovery_page", return_value=1)

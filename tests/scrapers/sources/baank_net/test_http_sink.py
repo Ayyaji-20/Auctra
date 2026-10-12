@@ -89,18 +89,19 @@ def _run_start_envelope(
     )
 
 
-def _batch_envelope(sequence: int) -> bytes:
+def _batch_envelope(batch: dict) -> bytes:
+    sequence = batch["sequence"]
     return success_envelope(
         {
             "crawlRunId": CRAWL_RUN_ID,
-            "batchId": f"batch-{sequence}",
+            "batchId": batch["batchId"],
             "sequence": sequence,
             "status": "ACCEPTED",
             "recordCount": 1,
             "validCount": 1,
             "invalidCount": 0,
             "results": [{
-                "recordKey": f"BAANKNET:{1000 + sequence}",
+                "recordKey": batch["records"][0]["recordKey"],
                 "status": "VALID",
                 "errors": [],
             }],
@@ -155,13 +156,13 @@ def _asset_complete_envelope() -> bytes:
     )
 
 
-def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path, confirmed):
     scraper = _make_http_scraper(tmp_path)
     store = LocalFileCheckpointStore(scraper.checkpoint_dir)
 
     page1 = json.dumps(load_fixture("listing_page1_envelope.json")).encode()
     calls: list[str] = []
-    sequence = iter(range(1, 100))
 
     def urlopen_side_effect(request, *_args, **_kwargs):
         url = request.full_url
@@ -178,8 +179,10 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
         if url.endswith("/assets/complete"):
             return json_response(200, _asset_complete_envelope())
         if url.endswith("/batches"):
-            return json_response(201, _batch_envelope(next(sequence)))
+            return json_response(201, _batch_envelope(json.loads(request.data)))
         if url.endswith("/complete"):
+            if not confirmed:
+                raise http_error(400, error_body("INVALID_REQUEST_BODY", "completion rejected"))
             return json_response(200, _complete_envelope(is_complete=False))
         if url.startswith("http://localhost:9000/"):
             return json_response(200, b"")
@@ -215,7 +218,10 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path):
     assert scraper.last_batch_run is not None
     checkpoint = store.load(scraper.last_batch_run.client_run_id)
     assert checkpoint is not None
-    assert checkpoint.status == "completed"
+    assert checkpoint.status == ("completed" if confirmed else "active")
+    assert (scraper.checkpoint_dir / f"{checkpoint.client_run_id}.complete_req.json").is_file()
+    if not confirmed:
+        assert scraper.last_batch_run.error == "Run completion is unconfirmed; retry from checkpoint"
 
 
 class _FakeServerBoundSink:

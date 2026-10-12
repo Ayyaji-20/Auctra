@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Protocol
 
 from ingestion.v1.envelope import build_fail_request
+from scrapers.crawl.artifacts import checkpoint_paths
 from scrapers.crawl.checkpoint import CrawlCheckpoint
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from services.auctra_api.models import CrawlRunStatus
 from utils.atomic_json import atomic_write_json
-from utils.file_lock import InterProcessFileLock
+from utils.identifiers import run_artifact_path
 from utils.json_types import JsonObject
 from utils.logger import get_logger
 
@@ -54,7 +55,7 @@ class RunCancellationCoordinator:
         return self._store
 
     def sidecar_request_path(self, client_run_id: str) -> Path:
-        return self._store.checkpoint_dir / f"{client_run_id}.cancel_req.json"
+        return run_artifact_path(self._store.checkpoint_dir, client_run_id, ".cancel_req.json")
 
     def process_run(
         self,
@@ -249,9 +250,7 @@ class RunCancellationCoordinator:
         if not self._store.checkpoint_dir.is_dir():
             return cancelled_ids
 
-        for json_file in sorted(self._store.checkpoint_dir.glob("*.json")):
-            if json_file.name.endswith(".cancel_req.json"):
-                continue
+        for json_file in checkpoint_paths(self._store.checkpoint_dir):
             client_run_id = json_file.stem
             try:
                 ckpt = self.process_run(client_run_id, now=ref_now)

@@ -6,7 +6,7 @@ from typing import Literal
 
 from utils.json_types import JsonValue
 
-RunState = Literal["running", "complete", "limited", "failed", "aborted"]
+RunState = Literal["running", "complete", "limited", "partial", "failed", "aborted"]
 
 
 # Resolved identity for a new or resumed crawl run.

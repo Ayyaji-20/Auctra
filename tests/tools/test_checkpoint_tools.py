@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import zipfile
+from hashlib import sha256
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -149,3 +152,59 @@ def test_archive_contains_checkpoint_and_batches(tmp_path):
     with zipfile.ZipFile(archive_dir / "run-1.zip") as archive:
         assert f"checkpoints/{checkpoint.name}" in archive.namelist()
         assert "batches/run-1/batch-0001.json" in archive.namelist()
+
+
+def test_checkpoint_tools_preserve_sidecars(tmp_path):
+    directory = tmp_path / "checkpoints"
+    _write_checkpoint(directory, "run-1")
+    sidecars = [directory / f"run-1{suffix}" for suffix in
+                (".processed.json", ".cancel_req.json", ".complete_req.json")]
+    for path in sidecars:
+        path.write_text('{"outcomes":{"p1":"accepted"}}', encoding="utf-8")
+    for command in ("validate", "quarantine"):
+        assert main(["--checkpoint-dir", str(directory), command]) == 0
+    assert main(["--checkpoint-dir", str(directory), "purge-all", "--apply"]) == 0
+    assert all(path.is_file() for path in sidecars)
+
+
+def test_archive_restores_outcomes_and_uncertain_payloads(tmp_path):
+    directory = tmp_path / "checkpoints"
+    _write_checkpoint(directory, "run-1")
+    outcome = directory / "run-1.processed.json"
+    outcome.write_text('{"outcomes":{"p1":"accepted"}}', encoding="utf-8")
+    recovery = directory / "worker-recovery" / sha256(b"run-1").hexdigest() / "batch-1.json"
+    recovery.parent.mkdir(parents=True)
+    recovery.write_bytes(b'{"idempotency_key":"run-1:0001","stage":"prepared"}')
+    archives = tmp_path / "archives"
+    assert main(["--checkpoint-dir", str(directory), "archive", "--run-id", "run-1",
+                 "--archive-dir", str(archives), "--apply"]) == 0
+    restored = tmp_path / "restored"
+    assert main(["restore", "--archive", str(archives / "run-1.zip"),
+                 "--output-dir", str(restored), "--apply"]) == 0
+    assert (restored / "checkpoints" / outcome.name).read_bytes() == outcome.read_bytes()
+    assert (restored / "checkpoints" / recovery.relative_to(directory)).read_bytes() == recovery.read_bytes()
+
+
+@pytest.mark.parametrize("member", ["../escape", "/escape", "C:escape", "checkpoints/../../escape", "a\\..\\escape"])
+def test_restore_rejects_unsafe_members_without_writes(tmp_path, member):
+    archive_path = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(member, "bad")
+    output = tmp_path / "restore"
+    with pytest.raises(SystemExit):
+        main(["restore", "--archive", str(archive_path), "--output-dir", str(output), "--apply"])
+    assert not output.exists()
+
+
+def test_restore_rejects_oversized_member(tmp_path, monkeypatch):
+    archive_path = tmp_path / "oversized.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("checkpoints/run.json", "{}")
+    original = zipfile.ZipFile.infolist
+    def oversized(self):
+        infos = original(self)
+        infos[0].file_size = 65 * 1024 * 1024
+        return infos
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", oversized)
+    with pytest.raises(SystemExit):
+        main(["restore", "--archive", str(archive_path)])

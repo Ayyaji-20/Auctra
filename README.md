@@ -139,7 +139,7 @@ AWS_ACCESS_KEY_ID=test
 AWS_SECRET_ACCESS_KEY=test
 AWS_REGION=ap-south-1
 
-# Optional: Disable schema validation for local development without auctra-api contracts
+# Optional: Disable schema validation for local JSON development (only valid when INGESTION_SINK=local-json)
 # INGESTION_SKIP_SCHEMA_VALIDATION=true
 ```
 

@@ -353,6 +353,28 @@ class SqsPropertyWorkQueue:
     def not_visible_count(self) -> int:
         return self._approximate_count("ApproximateNumberOfMessagesNotVisible")
 
+    def depth_snapshot(self) -> tuple[int, int]:
+        try:
+            response = self._client.get_queue_attributes(
+                QueueUrl=self.queue_url,
+                AttributeNames=[
+                    "ApproximateNumberOfMessages",
+                    "ApproximateNumberOfMessagesNotVisible",
+                ],
+            )
+        except Exception as exc:
+            raise _map_sqs_error(exc) from exc
+        attrs = response.get("Attributes") or {}
+        try:
+            pending = int(attrs.get("ApproximateNumberOfMessages", "0"))
+        except ValueError:
+            pending = 0
+        try:
+            in_flight = int(attrs.get("ApproximateNumberOfMessagesNotVisible", "0"))
+        except ValueError:
+            in_flight = 0
+        return pending, in_flight
+
     def _approximate_count(self, attribute: str) -> int:
         try:
             response = self._client.get_queue_attributes(

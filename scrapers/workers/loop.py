@@ -3,10 +3,9 @@ from __future__ import annotations
 import logging
 import math
 import random
+import time
 from collections.abc import Callable
 
-from scrapers.base.exceptions import ScrapeError
-from scrapers.handoff import HandoffError
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.errors import PersistentWorkQueueError, TransientWorkQueueError
@@ -44,6 +43,8 @@ class PropertyWorkerLoop:
         self._stop_hook = stop_hook
         self._on_receipt_hook = on_receipt_hook
         self._ownership_tracker = ownership_tracker or ReceiptOwnershipTracker()
+        self._last_depth_time = 0.0
+        self._cached_depth = ("?", "?")
 
     @property
     def ownership_tracker(self) -> ReceiptOwnershipTracker:
@@ -55,6 +56,7 @@ class PropertyWorkerLoop:
         backoff_delay = min(1.0, self._max_backoff_seconds)
         try:
             while not self._shutdown.requested:
+                self._ownership_tracker.forget_resolved()
                 if self._observe_control():
                     break
                 try:
@@ -102,14 +104,22 @@ class PropertyWorkerLoop:
                     if self._on_receipt_hook is not None:
                         self._on_receipt_hook(r)
 
-                pending_count = "?"
-                not_visible_count = "?"
-                try:
-                    pending_count = str(self._queue.pending_count())
-                    not_visible_count = str(self._queue.not_visible_count())
-                except Exception as exc:
-                    self._logger.warning("Failed to fetch queue depth: %s", exc)
+                now = time.monotonic()
+                if now - self._last_depth_time >= 5.0 or self._cached_depth == ("?", "?"):
+                    try:
+                        if hasattr(self._queue, "depth_snapshot"):
+                            p, nv = self._queue.depth_snapshot()
+                            self._cached_depth = (str(p), str(nv))
+                        else:
+                            self._cached_depth = (
+                                str(self._queue.pending_count()),
+                                str(self._queue.not_visible_count()),
+                            )
+                        self._last_depth_time = now
+                    except Exception as exc:
+                        self._logger.warning("Failed to fetch queue depth: %s", exc)
 
+                pending_count, not_visible_count = self._cached_depth
                 self._logger.info(
                     "Received %s SQS message(s) queuePending=%s inFlight=%s",
                     len(received),
@@ -160,4 +170,5 @@ class PropertyWorkerLoop:
                 self._logger.error(
                     "Failed to release unowned receipt %s: %s", handle, exc
                 )
+                continue
             self._ownership_tracker.mark_released(handle)

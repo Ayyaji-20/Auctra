@@ -33,7 +33,7 @@ def build_should_continue(
     *,
     shutdown: ShutdownController | None = None,
 ) -> Callable[[], bool]:
-    """Pause mid-crawl when the scraper is disabled; keep going if config is down."""
+    """Pause at page boundaries when runtime permission is unavailable."""
     logger = get_logger(LOGGER_NAME)
 
     def should_continue() -> bool:
@@ -42,9 +42,9 @@ def build_should_continue(
         runtime = poll_runtime_config(config_client, logger=logger)
         if runtime is None:
             logger.warning(
-                "Runtime config unavailable mid-crawl; continuing to next page"
+                "Runtime config unavailable mid-crawl; pausing before next page"
             )
-            return True
+            return False
         return runtime.is_active
 
     return should_continue

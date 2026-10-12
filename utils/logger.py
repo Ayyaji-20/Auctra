@@ -16,6 +16,11 @@ _SENSITIVE_QUERY_KEYS = frozenset(
         "authorization",
         "client_secret",
         "refresh_token",
+        "x-amz-signature",
+        "x-amz-security-token",
+        "x-amz-credential",
+        "awsaccesskeyid",
+        "signature",
     }
 )
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)\S+")
@@ -43,8 +48,8 @@ def get_logger(name: str) -> logging.Logger:
 
 def redact_url(url: str) -> str:
     parsed = urlparse(url)
-    if not parsed.query:
-        return url
+    if parsed.username is not None or parsed.password is not None:
+        parsed = parsed._replace(netloc="REDACTED@" + parsed.netloc.rsplit("@", 1)[-1])
 
     redacted = []
     for key, value in parse_qsl(parsed.query, keep_blank_values=True):

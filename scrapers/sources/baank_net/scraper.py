@@ -17,7 +17,7 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.run_metrics import RunMetrics, record_source_http_retry
 from scrapers.crawl.run_state import CrawlRunState
-from scrapers.handoff import HandoffError, HandoffFailure, PageHandoffCoordinator
+from scrapers.handoff import HandoffFailure, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net import detail_fetch, request_builder
@@ -544,6 +544,7 @@ class BaankNetScraper(BaseScraper):
             batch_buffer.commit_accepted(meta)
             if queue_processor is not None:
                 queue_processor.complete_batch(accept_result)
+            handoff.confirm_local_commit(meta)
 
     def _create_handoff_coordinator(
         self,
@@ -677,8 +678,8 @@ class BaankNetScraper(BaseScraper):
         checkpoint_store: CheckpointStore | None = None,
         client_run_id: str | None = None,
         queue_processor: PropertyWorkQueueProcessor | None = None,
-    ) -> None:
-        run_finalization.finalize_batch_handoff(
+    ) -> bool:
+        return run_finalization.finalize_batch_handoff(
             self,
             batch_buffer,
             batch_sink,
@@ -758,7 +759,7 @@ class BaankNetScraper(BaseScraper):
         sink: HttpBatchSink,
         summary: BatchRunSummary,
         inventory: DiscoveryInventory | None,
-    ) -> None:
+    ) -> bool:
         return run_finalization.report_run_complete(self, sink, summary, inventory)
 
     def _batch_run_state(self) -> str:

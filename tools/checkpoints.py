@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+from hashlib import sha256
 import re
 import sys
 import zipfile
@@ -11,9 +13,11 @@ from pathlib import Path
 from typing import Iterable
 
 from config.settings import Settings
+from scrapers.crawl.artifacts import SIDECAR_SUFFIXES, checkpoint_paths
 from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
 from scrapers.dispatch import dispatch
 from scrapers.sources.baank_net import BaankNetConfig
+from utils.identifiers import run_artifact_path, validate_run_id
 
 _DURATION_RE = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>[mhdw])$")
 _DURATION_UNITS = {
@@ -46,7 +50,7 @@ def checkpoint_entries(checkpoint_dir: Path) -> list[CheckpointEntry]:
         return []
 
     entries: list[CheckpointEntry] = []
-    for path in sorted(checkpoint_dir.glob("*.json")):
+    for path in checkpoint_paths(checkpoint_dir):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(payload, dict):
@@ -134,7 +138,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     list_parser = subparsers.add_parser("list", help="list checkpoint files")
     list_parser.add_argument("--source")
-    list_parser.add_argument("--status", help="comma-separated: active,completed")
+    list_parser.add_argument("--status", help="comma-separated: active,cancelling,cancelled,completed")
     list_parser.set_defaults(handler=_list)
 
     inspect_parser = subparsers.add_parser("inspect", help="show one checkpoint")
@@ -207,7 +211,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _add_filter_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--source")
-    parser.add_argument("--status", help="comma-separated: active,completed")
+    parser.add_argument("--status", help="comma-separated: active,cancelling,cancelled,completed")
     parser.add_argument("--older-than", type=parse_duration)
     parser.add_argument("--before", type=parse_timestamp)
 
@@ -332,7 +336,7 @@ def _purge_all(args: argparse.Namespace) -> int:
     _, checkpoint_dir = _settings_and_dir(args)
     entries = [
         CheckpointEntry(path, None)
-        for path in sorted(checkpoint_dir.glob("*.json"))
+        for path in checkpoint_paths(checkpoint_dir)
     ] if checkpoint_dir.exists() else []
     _show_plan(entries, apply=args.apply)
     if args.apply:
@@ -354,7 +358,7 @@ def _archive(args: argparse.Namespace) -> int:
         and checkpoint_dir.parent.name == "baank_net"
         else Path(settings.ingestion_batch_output_dir)
     )
-    archive_path = archive_dir / f"{args.run_id}.zip"
+    archive_path = run_artifact_path(archive_dir, args.run_id, ".zip")
     print(f"{'ARCHIVE' if args.apply else 'DRY RUN'} {entry.path} -> {archive_path}")
     if not args.apply:
         return 0
@@ -365,7 +369,18 @@ def _archive(args: argparse.Namespace) -> int:
     temporary_path = archive_path.with_suffix(".zip.tmp")
     with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(entry.path, f"checkpoints/{entry.path.name}")
-        run_batch_dir = batch_dir / args.run_id
+        archive.writestr("archive-manifest.json", json.dumps({"formatVersion": 1, "clientRunId": args.run_id}))
+        for suffix in SIDECAR_SUFFIXES:
+            sidecar = run_artifact_path(checkpoint_dir, args.run_id, suffix)
+            if sidecar.is_file():
+                archive.write(sidecar, f"checkpoints/{sidecar.name}")
+        recovery_key = sha256(args.run_id.encode("utf-8")).hexdigest()
+        recovery_dir = checkpoint_dir / "worker-recovery" / recovery_key
+        for path in recovery_dir.rglob("*.json"):
+            if not path.resolve().is_relative_to(checkpoint_dir.resolve()):
+                raise ValueError("Recovery artifact escapes checkpoint directory")
+            archive.write(path, f"checkpoints/worker-recovery/{recovery_key}/{path.relative_to(recovery_dir).as_posix()}")
+        run_batch_dir = run_artifact_path(batch_dir, args.run_id)
         if run_batch_dir.exists():
             for path in run_batch_dir.rglob("*"):
                 if path.is_file():
@@ -380,6 +395,12 @@ def _restore(args: argparse.Namespace) -> int:
 
     with zipfile.ZipFile(args.archive) as archive:
         members = archive.namelist()
+        if len(members) != len(set(members)):
+            raise ValueError("Duplicate archive members")
+        if len(members) > 10000 or sum(info.file_size for info in archive.infolist()) > 512 * 1024 * 1024:
+            raise ValueError("Archive exceeds restore limits")
+        if any(info.file_size > 64 * 1024 * 1024 for info in archive.infolist()):
+            raise ValueError("Archive member exceeds restore limit")
         for member in members:
             _safe_archive_member(member)
             print(f"{'RESTORE' if args.apply else 'DRY RUN'} {member}")
@@ -389,15 +410,27 @@ def _restore(args: argparse.Namespace) -> int:
 
         for member in members:
             destination = args.output_dir / member
+            if not destination.resolve().is_relative_to(args.output_dir.resolve()):
+                raise ValueError(f"Restore target escapes output directory: {member}")
             if destination.exists() and not args.overwrite:
                 raise FileExistsError(
                     f"restore target already exists: {destination}; use --overwrite"
                 )
         for member in members:
             destination = args.output_dir / member
+            if not destination.resolve().is_relative_to(args.output_dir.resolve()):
+                raise ValueError(f"Restore target escapes output directory: {member}")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(member) as source, destination.open("wb") as target:
-                target.write(source.read())
+            if member.endswith("/"):
+                destination.mkdir(parents=True, exist_ok=True)
+                continue
+            temporary = destination.with_name(destination.name + ".restore.tmp")
+            try:
+                with archive.open(member) as source, temporary.open("xb") as target:
+                    shutil.copyfileobj(source, target, length=64 * 1024)
+                temporary.replace(destination)
+            finally:
+                temporary.unlink(missing_ok=True)
     return 0
 
 
@@ -432,6 +465,8 @@ def _stats(args: argparse.Namespace) -> int:
     print(f"directory: {checkpoint_dir}")
     print(f"active: {counts['active']}")
     print(f"completed: {counts['completed']}")
+    print(f"cancelling: {counts.get('cancelling', 0)}")
+    print(f"cancelled: {counts.get('cancelled', 0)}")
     print(f"invalid: {counts['invalid']}")
     print(f"bytes: {total_bytes}")
     return 0
@@ -462,11 +497,12 @@ def _show_plan(entries: list[CheckpointEntry], *, apply: bool) -> None:
 
 def _safe_archive_member(member: str) -> None:
     path = Path(member)
-    if path.is_absolute() or ".." in path.parts:
+    if not member or "\\" in member or ":" in member or path.is_absolute() or ".." in path.parts:
         raise ValueError(f"unsafe archive member: {member}")
 
 
 def _find_entry(entries: list[CheckpointEntry], run_id: str) -> CheckpointEntry:
+    validate_run_id(run_id)
     for entry in entries:
         if entry.run_id == run_id:
             return entry
@@ -477,7 +513,7 @@ def _statuses(raw: str | None) -> set[str] | None:
     if raw is None:
         return None
     statuses = {value.strip().lower() for value in raw.split(",") if value.strip()}
-    invalid = statuses - {"active", "completed"}
+    invalid = statuses - {"active", "cancelling", "cancelled", "completed"}
     if invalid:
         raise ValueError(f"invalid status: {', '.join(sorted(invalid))}")
     return statuses

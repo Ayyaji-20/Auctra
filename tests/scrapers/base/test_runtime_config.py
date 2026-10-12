@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -110,3 +111,29 @@ def test_http_runtime_config_client_uses_last_config_on_transient_error():
     assert first.status == "ACTIVE"
     assert second.status == "ACTIVE"
     assert client.last_config is first
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_authorization_failure_invalidates_cached_permission(status):
+    service = MagicMock()
+    service.whoami.side_effect = [{"status": "ACTIVE"}, ApiTransportError("denied", status_code=status), ApiTransportError("timeout")]
+    client = HttpRuntimeConfigClient(service)
+    client.fetch()
+    with pytest.raises(ApiTransportError):
+        client.fetch()
+    assert client.last_config is None
+    with pytest.raises(ApiTransportError):
+        client.fetch()
+
+
+def test_cached_policy_expires_with_monotonic_clock():
+    clock = [0.0]
+    service = MagicMock()
+    service.whoami.side_effect = [{"status": "ACTIVE"}, ApiTransportError("timeout"), ApiTransportError("timeout")]
+    client = HttpRuntimeConfigClient(service, stale_ttl_seconds=10, monotonic=lambda: clock[0])
+    first = client.fetch()
+    clock[0] = 9.0
+    assert client.fetch() is first
+    clock[0] = 10.0
+    with pytest.raises(ApiTransportError):
+        client.fetch()

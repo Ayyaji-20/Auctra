@@ -5,9 +5,9 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from ingestion.v1.batching import BatchBuffer, BatchMeta
+from scrapers.handoff.journal import SubmissionJournal
 from scrapers.handoff.failure import HandoffError, HandoffFailure
 from scrapers.handoff.policy import HandoffAction, HandoffDecision, classify_handoff_error
 from scrapers.handoff.run_lifecycle import report_run_failure
@@ -47,6 +47,11 @@ class PageHandoffCoordinator:
         self._logger = logger or get_logger("handoff")
         self._on_retry = on_retry
         self.before_attempt: Callable[[], None] | None = None
+        self.submission_journal: SubmissionJournal | None = None
+
+    def confirm_local_commit(self, meta: BatchMeta) -> None:
+        if self.submission_journal is not None:
+            self.submission_journal.settled(meta)
 
     # Handles all the batches for one page.
     def submit_page_batches(
@@ -68,6 +73,7 @@ class PageHandoffCoordinator:
                 crawl_run_id=crawl_run_id,
             )
             buffer.commit_accepted(meta)
+            self.confirm_local_commit(meta)
             results.append(res)
         return results
 
@@ -82,6 +88,8 @@ class PageHandoffCoordinator:
         crawl_run_id: str | None = None,
     ) -> BatchAcceptResult:
         last_failure: HandoffFailure | None = None
+        if self.submission_journal is not None:
+            self.submission_journal.prepare(batch, meta)
 
         for attempt in range(1, self._config.max_attempts + 1):
             if self.before_attempt is not None:
@@ -132,6 +140,8 @@ class PageHandoffCoordinator:
                     results=results,
                     created=True,
                 )
+            if self.submission_journal is not None:
+                self.submission_journal.accepted(batch, meta, result)
             return result
 
         if last_failure is not None:

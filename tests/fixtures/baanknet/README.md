@@ -18,9 +18,9 @@ Source contract: [docs/BAANKNET_SOURCE_CONTRACT.md](../../../docs/BAANKNET_SOURC
 
 These files are trimmed, representative envelopes — not a full page-1 dump. Record IDs match the #5 section 11 sample (`293156`, `289007`, `293890`). Live page-1 membership changes over time; do not replace a fixture just because today’s listing order moved.
 
-## Why there are no detail fixtures
-
-Issue #5: listing `_source` already contains the required POC fields. A valid `AuctionSubmission` does not need `GET /api/v1/property/detail/{id}`. Detail-API legal docs (`propertyDocuments`) are unobserved and stay out of #4.
+## Detail and enrichment fixtures
+ 
+Listing `_source` already contains the base POC fields. Additional detail fixtures (`detail_normal.json`, `property_detail_normal.json`, `property_detail_nested_labels.json`, `detail_malformed.json`) cover optional enrichment (branch, bankPropertyId, nested propertySubType) and document attachments.
 
 ## Files
 

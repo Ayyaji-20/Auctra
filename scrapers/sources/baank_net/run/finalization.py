@@ -21,6 +21,7 @@ from scrapers.handoff.run_lifecycle import (
 )
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
+from utils.identifiers import run_artifact_path
 from scrapers.workers.processor import (
     PropertyWorkQueueProcessor,
     RunFailureContext,
@@ -54,6 +55,7 @@ def drain_trailing_batches(
             batch_buffer.commit_accepted(meta)
             if queue_processor is not None:
                 queue_processor.complete_batch(accept_result)
+            handoff.confirm_local_commit(meta)
     if checkpoint_store is not None and client_run_id is not None:
         scraper._sync_checkpoint_batch_sequence(
             checkpoint_store,
@@ -88,7 +90,7 @@ def finalize_batch_handoff(
     checkpoint_store: CheckpointStore | None = None,
     client_run_id: str | None = None,
     queue_processor: PropertyWorkQueueProcessor | None = None,
-) -> None:
+) -> bool:
     if not isinstance(scrape_error, HandoffError) and not run_aborted:
         scraper._drain_trailing_batches(
             batch_buffer,
@@ -119,12 +121,17 @@ def finalize_batch_handoff(
         is_complete=is_complete,
         discovered_count=inventory.discovered_count if inventory else 0,
     )
+    completion_confirmed = not http_sink
     if may_report_run_complete(
         scrape_error=scrape_error,
         run_aborted=run_aborted,
         http_sink=http_sink,
     ):
-        scraper._report_run_complete(batch_sink, scraper.last_batch_run, inventory)
+        completion_confirmed = scraper._report_run_complete(batch_sink, scraper.last_batch_run, inventory)
+        if not completion_confirmed:
+            scraper.last_batch_run.run_state = "partial"
+            scraper.last_batch_run.is_complete = False
+            scraper.last_batch_run.error = "Run completion is unconfirmed; retry from checkpoint"
     else:
         scraper._log_run_complete_skipped(
             client_run_id=client_run_id,
@@ -133,6 +140,7 @@ def finalize_batch_handoff(
             http_sink=http_sink,
         )
     batch_sink.write_run_summary(scraper.last_batch_run)
+    return completion_confirmed
 
 
 def log_run_complete_skipped(
@@ -238,7 +246,7 @@ def report_run_complete(
     sink: HttpBatchSink,
     summary: BatchRunSummary,
     inventory: DiscoveryInventory | None,
-) -> None:
+) -> bool:
     request = build_run_complete_request(
         ended_at=datetime.now(timezone.utc).replace(microsecond=0),
         summary=summary,
@@ -251,6 +259,7 @@ def report_run_complete(
         client_run_id=summary.client_run_id,
         logger=scraper.logger,
         max_attempts=scraper.settings.ingestion_run_complete_max_attempts,
+        request_path=run_artifact_path(scraper.checkpoint_dir, summary.client_run_id, ".complete_req.json"),
     )
     if accepted_request is not None:
         apply_accepted_complete_request(summary, accepted_request)
@@ -259,6 +268,8 @@ def report_run_complete(
             summary.client_run_id,
             accepted_request.get("isComplete", summary.is_complete),
         )
+
+    return accepted_request is not None
 
 
 def batch_run_state(scraper: BaankNetScraper) -> str:

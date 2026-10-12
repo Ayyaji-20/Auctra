@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION
+from scrapers.crawl.artifacts import checkpoint_paths
 from scrapers.crawl.checkpoint import (
     CheckpointError,
     CheckpointStore,
@@ -14,7 +15,6 @@ from scrapers.crawl.checkpoint import (
 )
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from utils.datetime_utils import require_iso_to_utc_datetime
 from utils.json_types import JsonObject
 
 ACTIVE_STATUS = "active"
@@ -97,19 +97,6 @@ def is_checkpoint_in_scope(
     return True
 
 
-def is_resumable(
-    checkpoint: CrawlCheckpoint | None,
-    *,
-    crawl_scope: JsonObject,
-    max_age_hours: int,
-    now: datetime | None = None,
-) -> bool:
-    """A checkpoint is resumable when it is active, fresh, and same-scope."""
-    if checkpoint is None or checkpoint.status != ACTIVE_STATUS:
-        return False
-    if is_checkpoint_expired(checkpoint, max_age_hours=max_age_hours, now=now):
-        return False
-    return is_checkpoint_in_scope(checkpoint, crawl_scope=crawl_scope)
 
 
 # Read every readable checkpoint in the directory; skip corrupt files.
@@ -118,10 +105,10 @@ def load_checkpoints(
     checkpoint_dir: Path,
 ) -> list[CrawlCheckpoint]:
     checkpoints: list[CrawlCheckpoint] = []
-    for path in sorted(checkpoint_dir.glob("*.json")):
+    for path in checkpoint_paths(checkpoint_dir):
         try:
             checkpoint = store.load(path.stem)
-        except CheckpointError:
+        except (CheckpointError, ValueError):
             continue
         if checkpoint is not None:
             checkpoints.append(checkpoint)

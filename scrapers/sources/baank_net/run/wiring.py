@@ -12,6 +12,7 @@ from scrapers.crawl.checkpoint import CheckpointStore
 from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_metrics import RunMetrics
 from scrapers.handoff import PageHandoffCoordinator
+from scrapers.handoff.journal import SubmissionJournal
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink as open_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -24,6 +25,7 @@ from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.factory import create_property_work_queue
 from services.auctra_api import AuctraApiError
+from utils.identifiers import run_artifact_path
 
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
@@ -34,9 +36,9 @@ def create_checkpoint_store(scraper: BaankNetScraper) -> CheckpointStore:
         return scraper._checkpoint_store_factory()
     resume_id = scraper.settings.ingestion_resume_client_run_id
     if resume_id:
-        new_path = scraper.checkpoint_dir / f"{resume_id}.json"
+        new_path = run_artifact_path(scraper.checkpoint_dir, resume_id, ".json")
         legacy_path = (
-            Path(scraper.settings.ingestion_checkpoint_dir) / f"{resume_id}.json"
+            run_artifact_path(Path(scraper.settings.ingestion_checkpoint_dir), resume_id, ".json")
         )
         if not new_path.is_file() and legacy_path.is_file():
             scraper.batch_output_dir = Path(
@@ -51,7 +53,7 @@ def processed_marker_store(
     client_run_id: str,
 ) -> RunOutcomeStore:
     return RunOutcomeStore(
-        scraper.checkpoint_dir / f"{client_run_id}.processed.json"
+        run_artifact_path(scraper.checkpoint_dir, client_run_id, ".processed.json")
     )
 
 
@@ -150,11 +152,14 @@ def create_handoff_coordinator(
     scraper: BaankNetScraper,
     metrics: RunMetrics | None = None,
 ) -> PageHandoffCoordinator:
-    return WorkerSessionRegistry.build_handoff(
+    handoff = WorkerSessionRegistry.build_handoff(
         scraper.logger,
         scraper.settings,
         metrics if metrics is not None else scraper.run_metrics,
     )
+    if scraper.settings.ingestion_sink == "http":
+        handoff.submission_journal = SubmissionJournal(scraper.checkpoint_dir / "worker-recovery")
+    return handoff
 
 
 def durable_last_accepted_batch_sequence(
@@ -165,7 +170,7 @@ def durable_last_accepted_batch_sequence(
 ) -> int:
     if isinstance(batch_sink, LocalJsonBatchSink):
         return max_accepted_batch_sequence(batch_sink.run_dir)
-    return max_accepted_batch_sequence(scraper.batch_output_dir / client_run_id)
+    return max_accepted_batch_sequence(run_artifact_path(scraper.batch_output_dir, client_run_id))
 
 
 def resolve_starting_batch_sequence(
