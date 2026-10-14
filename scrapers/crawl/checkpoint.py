@@ -234,15 +234,24 @@ class CrawlCheckpoint:
         )
 
     # Update the checkpoint with the last accepted batch sequence.
+    # A newly accepted batch is processing progress, so a run that keeps
+    # uploading is never treated as idle by the inactivity expiry.
     def with_last_accepted_batch_sequence(
         self,
         last_accepted_batch_sequence: int,
     ) -> CrawlCheckpoint:
+        now_iso = _utc_now_iso()
+        advanced = last_accepted_batch_sequence > self.last_accepted_batch_sequence
         return replace(
             self,
             crawl_scope=dict(self.crawl_scope),
             last_accepted_batch_sequence=last_accepted_batch_sequence,
-            updated_at=_utc_now_iso(),
+            processing_progress_at=(
+                _latest_progress_iso(self.processing_progress_at, now_iso)
+                if advanced
+                else self.processing_progress_at
+            ),
+            updated_at=now_iso,
         )
 
     def with_dead_lettered_count(self, dead_lettered_count: int) -> CrawlCheckpoint:
