@@ -315,8 +315,10 @@ def _auction_from_sources(
         emd_amount = pick_positive_float(sources, "emdAmount", "emd")
         inspection_at = pick_datetime(sources, "inspectionStart", "inspectionAt")
         inspection_ends_at = pick_datetime(sources, "inspectionEnd", "inspectionEndsAt")
-        contact_name = pick_str(sources, "contactName")
-        contact_phone = pick_str(sources, "contactPhone")
+        contact_name = pick_str(sources, "contactName", "inspectionName", "officerName")
+        contact_phone = pick_str(
+            sources, "contactPhone", "inspectionMobileNo", "mobileNo", "phoneNo"
+        )
         is_available_flag: bool | None = (
             bool(pick_raw(sources, "isAuctionAvailable"))
             if isinstance(pick_raw(sources, "isAuctionAvailable"), bool)
@@ -359,7 +361,9 @@ def _auction_from_sources(
         ),
         is_auction_available=is_available_flag,
         currency="INR",
-        indicative_market_value=pick_positive_float(sources, "indicativePrice"),
+        indicative_market_value=pick_positive_float(
+            sources, "indicativePrice", "propertyPrice"
+        ),
         source_url=source_detail_url(property_detail_id),
         auction_start_at=auction_start_at,
         auction_end_at=auction_end_at,

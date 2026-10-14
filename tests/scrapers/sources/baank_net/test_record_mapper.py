@@ -357,15 +357,12 @@ def test_map_baanknet_owner_relationship_to_ownership_of_property():
 
 
 def test_map_baanknet_officer_name_and_phone_no_fallbacks():
-    # Only contactName and contactPhone are mapped; other fallbacks are ignored.
-    listing_with_fallbacks = _listing(
-        officerName="MUKESH KUMAR JHA",
-        phoneNo="9671578940",
+    # officerDesignation (internal bank maker) is ignored and never mapped to contact.
+    listing_with_maker = _listing(
         officerDesignation="Dudekula Hussain Basha - Maker - Scale - I - Officer",
-        inspectionName="Some Inspector",
         propertyPrice=5_000_000,
     )
-    outcome = map_baanknet_item(listing_with_fallbacks, allow_incomplete=False)
+    outcome = map_baanknet_item(listing_with_maker, allow_incomplete=False)
     assert outcome.auction is not None
     assert outcome.auction.contact_name is None
     assert outcome.auction.contact_phone is None
@@ -377,7 +374,18 @@ def test_map_baanknet_officer_name_and_phone_no_fallbacks():
     assert wire_null["auction"]["contactName"] is None
     assert wire_null["auction"]["contactPhone"] is None
 
-    # When contactName and contactPhone are present, they are mapped and serialized.
+    # BaankNet auction contact fields inspectionName and inspectionMobileNo are mapped.
+    listing_with_inspection = _listing(
+        inspectionName="rajesh kumar",
+        inspectionMobileNo="9592505484",
+        propertyPrice=5_000_000,
+    )
+    outcome_inspection = map_baanknet_item(listing_with_inspection, allow_incomplete=False)
+    assert outcome_inspection.auction is not None
+    assert outcome_inspection.auction.contact_name == "rajesh kumar"
+    assert outcome_inspection.auction.contact_phone == "9592505484"
+
+    # contactName and contactPhone are also mapped.
     listing_with_contacts = _listing(
         contactName="MUKESH KUMAR JHA",
         contactPhone="9671578940",
