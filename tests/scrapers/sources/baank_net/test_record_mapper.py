@@ -173,8 +173,8 @@ def test_map_baanknet_item_property_detail_wins_over_listing():
         borrowerAddress="Borrower address only",
         guarantorName="Guarantor Example",
         guarantorAddress="Guarantor address",
-        inspectionName="Inspection Officer",
-        inspectionMobileNo="9999999999",
+        contactName="Inspection Officer",
+        contactPhone="9999999999",
     )
     property_detail = {
         "bankName": "PD Bank",
@@ -333,23 +333,124 @@ def test_nested_property_detail_labels_map_to_short_wire_strings():
     assert "{" not in wire["property"]["address"]["district"]
 
 
-def test_map_baanknet_officer_name_and_phone_fallbacks():
-    listing = _listing(
-        officerName="MUKESH KUMAR JHA",
-        phoneNo="9671578940",
-        propertyPrice=5_000_000,
+def test_map_baanknet_owner_relationship_to_ownership_of_property():
+    listing = _listing(propertyPrice=2_000_000)
+    property_detail = {
+        "propertyDetailId": 251759,
+        "ownerRelationship": {
+            "ownerRelationship": "Borrower & Guarantor",
+        },
+    }
+    outcome = map_baanknet_item(
+        listing,
+        property_detail=property_detail,
+        allow_incomplete=False,
     )
-    outcome = map_baanknet_item(listing, allow_incomplete=False)
     assert outcome.auction is not None
-    assert outcome.auction.contact_name == "MUKESH KUMAR JHA"
-    assert outcome.auction.contact_phone == "9671578940"
+    assert outcome.auction.property.ownership_of_property == "Borrower & Guarantor"
 
     wire = serialize_record(
         outcome.auction,
         observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc),
     )
+    assert wire["property"]["ownershipOfProperty"] == "Borrower & Guarantor"
+
+
+def test_map_baanknet_officer_name_and_phone_no_fallbacks():
+    # Only contactName and contactPhone are mapped; other fallbacks are ignored.
+    listing_with_fallbacks = _listing(
+        officerName="MUKESH KUMAR JHA",
+        phoneNo="9671578940",
+        officerDesignation="Dudekula Hussain Basha - Maker - Scale - I - Officer",
+        inspectionName="Some Inspector",
+        propertyPrice=5_000_000,
+    )
+    outcome = map_baanknet_item(listing_with_fallbacks, allow_incomplete=False)
+    assert outcome.auction is not None
+    assert outcome.auction.contact_name is None
+    assert outcome.auction.contact_phone is None
+
+    wire_null = serialize_record(
+        outcome.auction,
+        observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc),
+    )
+    assert wire_null["auction"]["contactName"] is None
+    assert wire_null["auction"]["contactPhone"] is None
+
+    # When contactName and contactPhone are present, they are mapped and serialized.
+    listing_with_contacts = _listing(
+        contactName="MUKESH KUMAR JHA",
+        contactPhone="9671578940",
+        propertyPrice=5_000_000,
+    )
+    outcome_contacts = map_baanknet_item(listing_with_contacts, allow_incomplete=False)
+    assert outcome_contacts.auction is not None
+    assert outcome_contacts.auction.contact_name == "MUKESH KUMAR JHA"
+    assert outcome_contacts.auction.contact_phone == "9671578940"
+
+    wire = serialize_record(
+        outcome_contacts.auction,
+        observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc),
+    )
     assert wire["auction"]["contactName"] == "MUKESH KUMAR JHA"
     assert wire["auction"]["contactPhone"] == "9671578940"
+
+
+def test_map_baanknet_item_clears_auction_when_is_auction_available_false():
+    # When property_detail has isAuctionAvailable=False and auction=None,
+    # stale auction dates and contact info from listing crawl must be nullified.
+    listing = _listing(
+        propertyDetailId=251759,
+        auctionId=339016,
+        auctionStartTime="2026-10-14T05:30:00.000Z",
+        auctionEndTime="2026-10-14T11:30:00.000Z",
+        emdStartTime="2026-10-01T05:30:00.000Z",
+        emdEndTime="2026-10-13T11:30:00.000Z",
+        emdAmount=295400,
+        contactName="P GOWRI SHANKAR",
+        contactPhone="9994376626",
+        propertyPrice=2954000,
+    )
+    property_detail = {
+        "propertyDetailId": 251759,
+        "isAuctionAvailable": False,
+        "auction": None,
+        "auctionId": None,
+        "propertyPrice": "2954000.00000",
+    }
+    detail = {
+        "officerDesignation": "Dudekula Hussain Basha - Maker - Scale - I - Officer",
+    }
+
+    outcome = map_baanknet_item(
+        listing,
+        detail=detail,
+        property_detail=property_detail,
+        allow_incomplete=False,
+    )
+    auction = outcome.auction
+    assert auction is not None
+    assert auction.is_auction_available is False
+    assert auction.source_auction_id is None
+    assert auction.source_auction_status is None
+    assert auction.auction_start_at is None
+    assert auction.auction_end_at is None
+    assert auction.emd_deadline_at is None
+    assert auction.emd_starts_at is None
+    assert auction.emd_amount is None
+    assert auction.inspection_at is None
+    assert auction.inspection_ends_at is None
+    assert auction.contact_name is None
+    assert auction.contact_phone is None
+
+    wire = serialize_record(
+        auction,
+        observed_at=datetime(2026, 10, 14, tzinfo=timezone.utc),
+    )
+    assert wire["auction"]["status"] == "DRAFT"
+    assert wire["auction"]["contactName"] is None
+    assert wire["auction"]["contactPhone"] is None
+    assert wire["auction"]["auctionEndsAt"] is None
 
 
 @pytest.mark.parametrize("item,expected", [

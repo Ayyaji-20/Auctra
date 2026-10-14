@@ -207,7 +207,7 @@ def _property_from_sources(
         ownership_type=map_ownership_type(
             pick_str(sources, "ownershipType", "propertyOwnershipType")
         ),
-        ownership_of_property=pick_str(sources, "ownershipOfProperty", "propertyOwnership"),
+        ownership_of_property=pick_str(sources, "ownerRelationship"),
         title_deed_type=pick_str(sources, "titleDeedType", "propertyTitleDeedType"),
         owner_name=pick_str(sources, "ownerName"),
         borrower_name=pick_str(sources, "borrowerName"),
@@ -274,6 +274,24 @@ def _age_of_construction(sources: SourceMaps) -> str | int | None:
     return normalize_name(non_empty_str(raw))
 
 
+def _is_auction_available(
+    property_detail: dict[str, JsonValue] | None,
+    listing: dict[str, JsonValue],
+) -> bool:
+    if property_detail is not None:
+        if property_detail.get("isAuctionAvailable") is False:
+            return False
+        if "auction" in property_detail and property_detail.get("auction") is None:
+            return False
+        if property_detail.get("isAuctionAvailable") is True or isinstance(
+            property_detail.get("auction"), dict
+        ):
+            return True
+    if listing.get("isAuctionAvailable") is False:
+        return False
+    return True
+
+
 def _auction_from_sources(
     sources: SourceMaps,
     *,
@@ -285,8 +303,38 @@ def _auction_from_sources(
     possession = map_possession_status(
         pick_str(sources, "propertyPossessionType", "possessionStatus")
     )
-    auction_status = pick_raw(sources, "auctionStatus")
-    is_available = pick_raw(sources, "isAuctionAvailable")
+    is_auction_active = _is_auction_available(property_detail, listing)
+    auction_status = pick_raw(sources, "auctionStatus") if is_auction_active else None
+
+    if is_auction_active:
+        source_auction_id = pick_id(sources, "auctionId")
+        auction_start_at = pick_datetime(sources, "auctionStartTime", "auctionStartsAt")
+        auction_end_at = pick_datetime(sources, "auctionEndTime", "auctionEndsAt")
+        emd_deadline_at = pick_datetime(sources, "emdEndTime", "emdDeadlineAt")
+        emd_starts_at = pick_datetime(sources, "emdStartTime", "emdStartsAt")
+        emd_amount = pick_positive_float(sources, "emdAmount", "emd")
+        inspection_at = pick_datetime(sources, "inspectionStart", "inspectionAt")
+        inspection_ends_at = pick_datetime(sources, "inspectionEnd", "inspectionEndsAt")
+        contact_name = pick_str(sources, "contactName")
+        contact_phone = pick_str(sources, "contactPhone")
+        is_available_flag: bool | None = (
+            bool(pick_raw(sources, "isAuctionAvailable"))
+            if isinstance(pick_raw(sources, "isAuctionAvailable"), bool)
+            else True
+        )
+    else:
+        source_auction_id = None
+        auction_start_at = None
+        auction_end_at = None
+        emd_deadline_at = None
+        emd_starts_at = None
+        emd_amount = None
+        inspection_at = None
+        inspection_ends_at = None
+        contact_name = None
+        contact_phone = None
+        is_available_flag = False
+
     return AuctionSubmission(
         source_name=SOURCE_LISTING_PREFIX,
         external_id=property_detail_id,
@@ -302,52 +350,28 @@ def _auction_from_sources(
             required=required,
         ),
         reserve_price=reserve_price_from_values(
-            pick_positive_float(sources, "reservePrice", "auctionPrice"),
+            pick_positive_float(sources, "reservePrice", "auctionPrice") if is_auction_active else None,
             pick_positive_float(sources, "propertyPrice"),
         ),
-        source_auction_id=pick_id(sources, "auctionId"),
+        source_auction_id=source_auction_id,
         source_auction_status=(
             str(auction_status) if auction_status is not None else None
         ),
-        is_auction_available=(
-            bool(is_available) if isinstance(is_available, bool) else None
-        ),
+        is_auction_available=is_available_flag,
         currency="INR",
         indicative_market_value=pick_positive_float(sources, "indicativePrice"),
         source_url=source_detail_url(property_detail_id),
-        auction_start_at=pick_datetime(sources, "auctionStartTime", "auctionStartsAt"),
-        auction_end_at=pick_datetime(sources, "auctionEndTime", "auctionEndsAt"),
-        emd_deadline_at=pick_datetime(sources, "emdEndTime", "emdDeadlineAt"),
-        emd_starts_at=pick_datetime(sources, "emdStartTime", "emdStartsAt"),
-        emd_amount=pick_positive_float(sources, "emdAmount", "emd"),
-        inspection_at=pick_datetime(sources, "inspectionStart", "inspectionAt"),
-        inspection_ends_at=pick_datetime(sources, "inspectionEnd", "inspectionEndsAt"),
+        auction_start_at=auction_start_at,
+        auction_end_at=auction_end_at,
+        emd_deadline_at=emd_deadline_at,
+        emd_starts_at=emd_starts_at,
+        emd_amount=emd_amount,
+        inspection_at=inspection_at,
+        inspection_ends_at=inspection_ends_at,
         legal_action=pick_str(sources, "legalAction", "propTypeOfAction"),
         possession_status=possession,
-        contact_name=pick_str(
-            sources,
-            "inspectionName",
-            "contactName",
-            "officerName",
-            "officersName",
-            "authorizedOfficer",
-            "authorizedOfficerName",
-            "contactPerson",
-            "officerDesignation",
-        ),
-        contact_phone=pick_str(
-            sources,
-            "inspectionMobileNo",
-            "contactPhone",
-            "mobileNo",
-            "phoneNo",
-            "phoneNumber",
-            "contactNo",
-            "contactNumber",
-            "officerPhone",
-            "officerMobile",
-            "officersPhone",
-        ),
+        contact_name=contact_name,
+        contact_phone=contact_phone,
         documents=documents_from_property_detail(
             property_detail,
             property_detail_id=property_detail_id,

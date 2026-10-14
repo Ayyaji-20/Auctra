@@ -101,8 +101,10 @@ def _put_optional_auction_fields(
     _put(block, "inspectionEndsAt", _optional_utc(auction.inspection_ends_at))
     _put(block, "legalAction", auction.legal_action)
     _put(block, "sourceAuctionId", auction.source_auction_id)
-    _put(block, "contactName", auction.contact_name)
-    _put(block, "contactPhone", auction.contact_phone)
+    if "contactName" not in block:
+        _put(block, "contactName", auction.contact_name)
+    if "contactPhone" not in block:
+        _put(block, "contactPhone", auction.contact_phone)
     if auction.indicative_market_value is not None:
         block["indicativeMarketValue"] = _money(
             auction.indicative_market_value, auction.currency
@@ -136,6 +138,8 @@ def _wire_auction_block(
                 if auction.auction_end_at is not None
                 else None
             ),
+            "contactName": auction.contact_name,
+            "contactPhone": auction.contact_phone,
         }
         _put_optional_auction_fields(block, auction)
         return block
