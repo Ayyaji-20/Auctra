@@ -93,6 +93,24 @@ def test_post_sends_json_body_and_content_type(mock_urlopen):
 
 
 @patch("utils.http_client.urlopen")
+def test_post_sends_form_data_urlencoded(mock_urlopen):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"")
+
+    client = HttpClient("https://api.example.com")
+    client.post("/items", form_data={"iDisplayStart": 10, "bank_id": "Organisation/Bank Name"})
+
+    request = mock_urlopen.call_args.args[0]
+    assert request.get_header("Content-type") == "application/x-www-form-urlencoded; charset=UTF-8"
+    assert request.data == b"iDisplayStart=10&bank_id=Organisation%2FBank+Name"
+
+
+def test_post_rejects_body_and_form_data_together():
+    client = HttpClient("https://api.example.com")
+    with pytest.raises(ValueError, match="either body or form_data"):
+        client.post("/items", body={"a": 1}, form_data={"a": "1"})
+
+
+@patch("utils.http_client.urlopen")
 def test_default_headers_are_merged_into_every_request(mock_urlopen):
     mock_urlopen.return_value = _mock_urlopen_response(body=b"")
 
