@@ -12,6 +12,7 @@ def test_baank_net_defaults():
     assert config.city_name is None
     assert config.bank_id is None
     assert config.bank_name is None
+    assert config.only_active_auctions is True
     assert config.start_page == 1
     assert config.page_size == 25
     assert config.end_page is None

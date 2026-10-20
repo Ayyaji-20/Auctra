@@ -189,6 +189,7 @@ def test_build_payload_includes_launch_scope_filters(
     payload = scraper.build_payload()
 
     assert payload["search"] == {
+        "isAuctionAvailable": True,
         "cityId": baank_source_config.city_id,
         "bankId": baank_source_config.bank_id,
     }
@@ -209,17 +210,29 @@ def test_build_payload_uses_source_config_overrides():
 
     payload = scraper.build_payload()
 
-    assert payload["search"] == {"cityId": 9999, "bankId": 22}
+    assert payload["search"] == {
+        "isAuctionAvailable": True,
+        "cityId": 9999,
+        "bankId": 22,
+    }
     assert payload["page"] == 2
     assert payload["limit"] == 5
 
 
 def test_build_payload_omits_launch_filters_when_unconfigured():
-    scraper = make_scraper(source_config=make_source_config())
+    scraper = make_scraper(source_config=make_source_config(only_active_auctions=False))
 
     payload = scraper.build_payload()
 
     assert payload["search"] == {}
+
+
+def test_build_payload_includes_active_auctions_by_default():
+    scraper = make_scraper(source_config=make_source_config())
+
+    payload = scraper.build_payload()
+
+    assert payload["search"] == {"isAuctionAvailable": True}
 
 
 def test_build_payload_includes_launch_filters_when_only_city_is_set():
@@ -229,7 +242,7 @@ def test_build_payload_includes_launch_filters_when_only_city_is_set():
 
     payload = scraper.build_payload()
 
-    assert payload["search"] == {"cityId": 3974}
+    assert payload["search"] == {"isAuctionAvailable": True, "cityId": 3974}
 
 
 @patch("utils.http_client.urlopen")

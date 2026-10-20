@@ -41,6 +41,8 @@ def detail_headers(property_detail_id: str) -> dict[str, str]:
 
 def launch_scope_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
     filters: dict[str, JsonValue] = {}
+    if config.only_active_auctions:
+        filters["isAuctionAvailable"] = True
     if config.city_id is not None:
         filters["cityId"] = config.city_id
     if config.bank_id is not None:
@@ -88,6 +90,8 @@ def crawl_scope(config: BaankNetConfig) -> dict[str, JsonValue]:
 
 def run_start_scope(config: BaankNetConfig) -> dict[str, JsonValue]:
     scope: dict[str, JsonValue] = {}
+    if config.only_active_auctions:
+        scope["isAuctionAvailable"] = True
     if config.city_id is not None:
         scope["cityId"] = config.city_id
     if config.city_name is not None:
@@ -108,7 +112,7 @@ def describe_crawl_scope(config: BaankNetConfig) -> str:
     if not filters:
         return "unfiltered (no city/bank filters)"
     parts: list[str] = []
-    for key in ("cityId", "cityName", "bankId", "bankName"):
+    for key in ("isAuctionAvailable", "cityId", "cityName", "bankId", "bankName"):
         value = filters.get(key)
         if value is not None:
             parts.append(

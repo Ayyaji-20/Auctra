@@ -12,6 +12,7 @@ class BaankNetConfig(BaseModel):
     city_name: str | None = None
     bank_id: int | None = None
     bank_name: str | None = None
+    only_active_auctions: bool = True
 
     start_page: int = 1
     page_size: int = 25

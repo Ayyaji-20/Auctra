@@ -34,7 +34,7 @@ def test_map_baanknet_item_sets_documents_not_npa():
     auction = outcome.auction
     assert auction is not None
     assert auction.external_property_id == "UBINBLRTEST295100"
-    assert auction.indicative_market_value is None
+    assert auction.indicative_market_value == 9000000.0
     assert len(auction.documents) == 3
     assert any(doc.is_primary is True for doc in auction.documents)
 

@@ -37,6 +37,7 @@ from tests.scrapers.sources.baank_net.helpers import (
 SCOPE = {
     "pageSize": 2,
     "startPage": 1,
+    "isAuctionAvailable": True,
 }
 
 
