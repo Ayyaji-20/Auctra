@@ -207,6 +207,22 @@ def test_network_error_retries_then_raises(mock_urlopen, mock_sleep):
 
 @patch("utils.http_client.time.sleep")
 @patch("utils.http_client.urlopen")
+def test_dropped_connection_is_retried(mock_urlopen, mock_sleep):
+    from http.client import RemoteDisconnected
+
+    mock_urlopen.side_effect = [
+        RemoteDisconnected("Remote end closed connection without response"),
+        _mock_urlopen_response(body=b'{"ok": true}'),
+    ]
+
+    client = HttpClient("https://api.example.com", retries=2)
+
+    assert client.get("/items").body == {"ok": True}
+    assert mock_urlopen.call_count == 2
+
+
+@patch("utils.http_client.time.sleep")
+@patch("utils.http_client.urlopen")
 def test_succeeds_on_retry_after_transient_failure(mock_urlopen, mock_sleep):
     ok_response = _mock_urlopen_response(body=b'{"ok": true}')
     mock_urlopen.side_effect = [

@@ -214,7 +214,7 @@ class HttpClient:
                 )
                 error: Exception = exc
                 delay = retry_after_delay(attempt, exc)
-            except (URLError, TimeoutError) as exc:
+            except (URLError, TimeoutError, ConnectionError) as exc:
                 if attempt == self.retries:
                     raise HttpError(
                         f"{method} {safe_url} failed after "
