@@ -70,6 +70,20 @@ def test_put_bytes_retries_transport_error():
     assert status == 200
 
 
+def test_download_bytes_retries_a_dropped_connection():
+    from http.client import RemoteDisconnected
+
+    with patch("utils.binary_http.urlopen") as urlopen:
+        urlopen.side_effect = [
+            RemoteDisconnected("Remote end closed connection without response"),
+            _response_mock(status=200, body=b"PK-data"),
+        ]
+        with patch("utils.binary_http.time.sleep"):
+            body = download_bytes("https://example.test/file.zip", retries=1)
+
+    assert body == b"PK-data"
+
+
 def test_head_etag_strips_quotes():
     with patch("utils.binary_http.urlopen") as urlopen:
         urlopen.return_value = _response_mock(

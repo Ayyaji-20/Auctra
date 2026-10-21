@@ -201,7 +201,7 @@ def _send_with_retry(
                     body=body,
                 ) from exc
             delay = retry_after_delay(attempt, exc)
-        except (URLError, TimeoutError) as exc:
+        except (URLError, TimeoutError, ConnectionError) as exc:
             if attempt >= retries:
                 raise HttpError(
                     f"{method} {safe_url} failed after {retries + 1} attempt(s): {exc}"
