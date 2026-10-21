@@ -17,6 +17,12 @@ from scrapers.sources.c1_bankeauction.constants import (
     SOURCE_NAME,
 )
 from scrapers.sources.c1_bankeauction.detail import DetailPage, parse_detail_page
+from scrapers.sources.c1_bankeauction.documents import (
+    MAX_ZIP_BYTES,
+    NoticeBundle,
+    NoticeError,
+    extract_notice_pdfs,
+)
 from scrapers.sources.c1_bankeauction.listing import (
     ListingFormatError,
     ListingPage,
@@ -29,8 +35,9 @@ from scrapers.sources.c1_bankeauction.listing import (
 from scrapers.sources.c1_bankeauction.mapping import MappingIssue, map_c1_auction
 from scrapers.sources.c1_bankeauction.paging import page_leaf
 from scrapers.sources.c1_bankeauction.price_split import TOP_PAISE, plan_leaves
-from scrapers.sources.c1_bankeauction.urls import canonical_detail_url
-from utils.http_client import HttpResponse
+from scrapers.sources.c1_bankeauction.urls import canonical_detail_url, detail_fetch_url
+from utils.binary_http import OversizedAssetError, download_bytes
+from utils.http_client import HttpError, HttpResponse
 from utils.rate_limiter import RequestPace, TieredRateLimiter
 
 USER_AGENT = "auctra-scrapers/c1-bankeauction"
@@ -76,6 +83,7 @@ class C1Scraper(BaseScraper):
                 jitter_max_seconds=self.source_config.jitter_max_seconds,
             )
         )
+        self.download = download_bytes  # swapped out in tests
 
     def build_headers(self) -> dict[str, str]:
         return {"User-Agent": USER_AGENT, "Accept": "*/*"}
@@ -110,6 +118,31 @@ class C1Scraper(BaseScraper):
     def fetch_detail(self, product_id: str) -> DetailPage:
         response = self.paced_fetch(DETAIL_PATH.format(product_id=product_id), pace="detail")
         return parse_detail_page(response.text)
+
+    # NIT sale notice
+
+    def fetch_notice(self, zip_url: str, product_id: str) -> NoticeBundle:
+        """Download one NIT zip and return the PDFs inside.
+
+        The site serves these only with the auction's detail page as Referer, the way a
+        browser click does.used for NIT zips only.
+        """
+        self.rate_limiter.pace = "detail"  # type: ignore[attr-defined]
+        self.rate_limiter.wait(should_stop=self.rate_limit_should_stop)
+        self.logger.info("Fetching NIT: %s", zip_url)
+        try:
+            data = self.download(
+                zip_url,
+                headers={"User-Agent": USER_AGENT, "Referer": detail_fetch_url(product_id)},
+                timeout=self.settings.http_timeout,
+                max_bytes=MAX_ZIP_BYTES,
+            )
+        except (HttpError, OversizedAssetError) as exc:
+            raise ScrapeError(f"NIT download failed for {zip_url}: {exc}") from exc
+        try:
+            return extract_notice_pdfs(data)
+        except NoticeError as exc:
+            raise ScrapeError(f"NIT {zip_url} unusable: {exc}") from exc
 
     # The two jobs the daemon and worker split between them
 

@@ -56,6 +56,19 @@ def test_single_row_state_fixture():
     assert [row.event_id for row in page.rows] == ["242619"]
 
 
+def test_still_reads_rows_when_the_site_reorders_columns():
+    body = json.loads(_listing_text())
+    names = body["sColumns"].split(",")
+    order = list(reversed(range(len(names))))
+    body["sColumns"] = ",".join(names[i] for i in order)
+    body["aaData"] = [[row[i] for i in order] for row in body["aaData"]]
+
+    first = parse_listing_response(body).rows[1]
+    assert first.event_id == "241942"
+    assert first.product_id == "240756"
+    assert first.reserve_price == "4184460.00"
+
+
 def test_fails_when_a_column_disappears():
     body = json.loads(_listing_text())
     body["sColumns"] = body["sColumns"].replace("a.productID", "a.renamed")
