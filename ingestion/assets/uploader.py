@@ -21,6 +21,7 @@ from utils.binary_http import (
 )
 from utils.bounded_read import validate_byte_limit
 from utils.checksum import sha256_hex
+from utils.json_types import JsonObject, JsonValue
 from utils.logger import redact_url
 
 AssetKind = Literal["DOCUMENT", "PHOTO", "SOURCE_SNAPSHOT"]
@@ -122,10 +123,10 @@ def _lookup_hit(
 
 
 def _file_chunks(
-    files: list[dict[str, str]],
+    files: list[JsonValue],
     *,
     chunk_size: int,
-) -> list[list[dict[str, str]]]:
+) -> list[list[JsonValue]]:
     return [files[offset : offset + chunk_size] for offset in range(0, len(files), chunk_size)]
 
 
@@ -285,7 +286,7 @@ class RecordAssetUploader:
         record_key: str,
     ) -> dict[tuple[str, str, str], AssetLookupFileResult]:
         seen: set[tuple[str, str, str]] = set()
-        files = []
+        files: list[JsonValue] = []
         for item in prepared:
             if not item.etag:
                 continue
@@ -495,7 +496,7 @@ class RecordAssetUploader:
             )
 
         checksum = sha256_hex(body)
-        mint_request: dict[str, object] = {
+        mint_request: JsonObject = {
             "assetKind": asset_kind,
             "crawlRunId": self._crawl_run_id,
             "recordKey": record_key,

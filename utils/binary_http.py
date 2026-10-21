@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from email.message import Message
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -213,11 +214,10 @@ def _send_with_retry(
     raise AssertionError("unreachable")
 
 
-def _header_map(headers: object) -> dict[str, str]:
-    items = getattr(headers, "items", None)
-    if not callable(items):
+def _header_map(headers: Mapping[str, str] | Message | None) -> dict[str, str]:
+    if headers is None:
         return {}
-    return {str(key).lower(): str(value) for key, value in items()}
+    return {str(key).lower(): str(value) for key, value in headers.items()}
 
 
 def _header_value(headers: dict[str, str], name: str) -> str | None:

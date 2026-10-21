@@ -8,12 +8,6 @@ import time
 from pathlib import Path
 from types import TracebackType
 
-if os.name == "nt":
-    import msvcrt
-else:
-    import fcntl
-
-
 class InterProcessFileLock:
     def __init__(self, path: Path, *, poll_seconds: float = 0.05,
                  timeout_seconds: float = 60.0, cancelled: threading.Event | None = None) -> None:
@@ -39,6 +33,8 @@ class InterProcessFileLock:
                     raise InterruptedError("File lock acquisition cancelled")
                 try:
                     if os.name == "nt":
+                        import msvcrt
+
                         handle.seek(0)
                         try:
                             if handle.read(1) == b"":
@@ -50,6 +46,8 @@ class InterProcessFileLock:
                         handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                     else:
+                        import fcntl
+
                         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     self._handle = handle
                     return
@@ -74,9 +72,13 @@ class InterProcessFileLock:
             return
         try:
             if os.name == "nt":
+                import msvcrt
+
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:
+                import fcntl
+
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         finally:
             handle.close()

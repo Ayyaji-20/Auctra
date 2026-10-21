@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     ingestion_run_mode: Literal["INVENTORY", "TARGETED", "DEVELOPMENT"] = "TARGETED"
     ingestion_skip_schema_validation: bool = False
     auctra_api_contracts: str | None = None
-    _contract_validator: object = PrivateAttr(default=None)
+    _contract_validator: ContractValidator | None = PrivateAttr(default=None)
     _contract_validator_key: tuple | None = PrivateAttr(default=None)
     scraper_version: str = "dev"
 
