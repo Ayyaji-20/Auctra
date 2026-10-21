@@ -65,6 +65,7 @@ def test_parse_listing_date():
     [
         ("Commerical", "COMMERCIAL"),
         ("Residential Plot", "LAND_PLOT"),
+        ("Residential", "RESIDENTIAL_HOUSE"),
         ("Land", "LAND_PLOT"),
         ("Flat", "RESIDENTIAL_APARTMENT"),
         ("Agricultural land", "AGRICULTURAL"),

@@ -52,6 +52,7 @@ _PROPERTY_TYPES: tuple[tuple[str, PropertyType], ...] = (
     ("commer", "COMMERCIAL"),  # also the site's spelling "Commerical"
     ("plot", "LAND_PLOT"),
     ("land", "LAND_PLOT"),
+    ("residential", "RESIDENTIAL_HOUSE"),  # after "plot", so "Residential Plot" stays a plot
 )
 
 

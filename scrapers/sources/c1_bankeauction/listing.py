@@ -75,6 +75,13 @@ def listing_query(lo_paise: int, hi_paise: int) -> dict[str, str]:
     }
 
 
+def unfiltered_query() -> dict[str, str]:
+    """No price filter: min 0 and an *empty* max. Used only to read the live total."""
+    query = listing_query(0, 0)
+    query["reservePriceMaxRange"] = ""
+    return query
+
+
 def listing_form(offset: int) -> dict[str, str]:
     return {
         "sEcho": "1",
