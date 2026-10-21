@@ -441,6 +441,25 @@ class RecordAssetUploader:
             )
             return HeadEtagResult(skipped=False, etag=None)
 
+    def store_document_bytes(
+        self,
+        data: bytes,
+        *,
+        record_key: str,
+        filename: str,
+        mime_type: str = DEFAULT_DOCUMENT_MIME,
+        source_url: str | None = None,
+    ) -> StoredAssetRef:
+        """Store a document the source already downloaded (e.g. a PDF taken out of a zip)."""
+        return self._upload_bytes(
+            data,
+            asset_kind="DOCUMENT",
+            record_key=record_key,
+            original_filename=filename,
+            mime_type=mime_type,
+            source_url=source_url,
+        )
+
     def _upload_source_snapshot(
         self,
         body: bytes,

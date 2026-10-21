@@ -309,7 +309,7 @@ If the site adds a new label, nothing breaks: it's one more key in `fields`.
 | `map_property_type(sub)`    | `"Flat"` → `RESIDENTIAL_APARTMENT`                                                               | First keyword match; anything unknown → `OTHER`                         |
 | `map_asset_class(cat, sub)` | `"Immovable…"` → `PROPERTY`; `"Movable"` + vehicle word → `VEHICLE`; other movable → `MACHINERY` | Anusha's rule: never drop inventory                                     |
 | `limit(text)`               | Cuts to 500 characters                                                                           | The contract limit                                                      |
-| `_notice_documents(detail)` | NIT links → `DocumentRef(document_type="NOTICE", …)`                                             | **A link only.** The file itself is blocked outside the site's own page |
+| `_notice_documents(detail)` | NIT links → `DocumentRef(document_type="NOTICE", …)`                                             | The link, as a reference. The files themselves are downloaded and extracted by `fetch_notice` / `documents.py` (§3.12), and uploaded by `assets.upload_assets` (§3.13) |
 
 
 `map_c1_auction(row, detail, *, source_url)`**:**
@@ -328,7 +328,7 @@ If the site adds a new label, nothing breaks: it's one more key in `fields`.
 | `auction_start_at`, `auction_end_at`, inspection | detail                                                               | Only on the detail page; the list has no auction time                      |
 | `emd_deadline_at`                                | detail's offer last date, falling back to the list's `bid_last_date` | The detail page has the time; the list has only the date                   |
 | `asset_class`                                    | `map_asset_class`                                                    | See above                                                                  |
-| `documents`                                      | NIT link                                                             | Reference only                                                             |
+| `documents`                                      | NIT link                                                             | Reference; the PDFs come from §3.12                                        |
 | `property.address.city`, `sub_type`              | row                                                                  | Capped at 500                                                              |
 | `property.property_type`                         | `map_property_type(sub_category)`                                    |                                                                            |
 | `property.description`                           | row (full text), falling back to detail                              | The website clips it to 80 characters; the JSON doesn't                    |
@@ -381,6 +381,81 @@ That way we didn't have to copy `fetch()`, which is what BAANKNET did.
 
 **How many requests?** For about 1,300 auctions: 1 total + 1 wide check + 6 band probes + a few split probes + about 130 pages, so about 140 list requests (about 25 minutes at 10 s each). Then one detail page per auction (about 1,300 × 5 s, about 2 hours).
 
+### 3.10 `run.py`: the one-shot local run
+
+`run_once(settings, config, limit=None)` is the `run` command's engine:
+
+1. **Refuses** anything but `INGESTION_SINK=local` (exit 2). Live API submission belongs to the daemon and worker.
+2. Creates a `client_run_id` (UUID), a `scope` (`source`, `maxListings`), the **shared** sink (`create_batch_sink`, writing to `output/c1_bankeauction/batches/<clientRunId>/`) and the **shared** `BatchBuffer`.
+3. `discover()`. If it raises `ScrapeError`: write a `failed` summary and exit 1.
+4. For each row, `process()`:
+   - a `MappingIssue`, or a failed detail fetch, goes into **`skipped.json`** with its reason;
+   - otherwise `serialize_record` with **`observedAt = now` for each record**, then `buffer.add`.
+5. `deliver(batches)`: `sink.accept_batch` (the local sink **validates every batch against the API contract** before writing it), **then `buffer.commit_accepted(meta)`**. The buffer's counters advance only after acceptance, which keeps "discovered" separate from "accepted".
+6. Flush, then write `run-summary.json`:
+
+| Situation | `runState` | `isComplete` | Exit |
+|---|---|---|---|
+| Everything found and no problems | `complete` | true | 0 |
+| Stopped at the `--limit` cap | `limited` | false | 0 |
+| Any other discovery problem (sum mismatch, wrap, short leaf) | `partial` | false | 3 |
+| Discovery failed | `failed` | false | 1 |
+| Wrong sink setting | — | — | 2 |
+
+### 3.11 `cli.py` and the registry
+
+- `cli.py` defines `python run.py c1_bankeauction run [--limit N]` and rejects `--limit` ≤ 0.
+- `scrapers/registry.py` maps `c1bankeauction` → `scrapers.sources.c1_bankeauction.cli`. The dispatcher strips `_` and `-`, so `c1_bankeauction`, `c1-bankeauction` and `c1bankeauction` all work.
+- `daemon` and `worker` subcommands come with the runtime wiring.
+
+If your `.env` uses `INGESTION_SINK=http` (BAANKNET's live setting), override it for one command:
+```bash
+INGESTION_SINK=local python run.py c1_bankeauction run --limit 10
+```
+
+### 3.12 `documents.py` and `C1Scraper.fetch_notice`: NIT sale notices
+
+**`fetch_notice(zip_url, product_id)`** (in `scraper.py`):
+- waits at **detail** pace;
+- downloads with the shared `download_bytes` (binary, with retries), capped at `MAX_ZIP_BYTES`, sending **`Referer: /property/detail/{product_id}`**. That's the header the site requires, approved by Baliga for NIT zips only;
+- a download error or an unusable file becomes a `ScrapeError`.
+
+`self.download` holds the downloader, so tests swap in a fake.
+
+**`extract_notice_pdfs(zip_bytes)` → `NoticeBundle(files, skipped)`**, in order:
+
+| Check | Why |
+|---|---|
+| Starts with `PK` | Otherwise it's the site's HTML error page. The error includes the start of the text |
+| ≤ `MAX_ZIP_BYTES` (50 MB) | Seen: 3–4 MB |
+| Opens as a zip | A broken download becomes a clear error |
+| ≤ `MAX_FILES` (50) files and ≤ `MAX_TOTAL_UNCOMPRESSED` (200 MB) | **Zip-bomb guard**: a tiny zip can expand to gigabytes |
+| Each member: name ends `.pdf`, not a duplicate name, read with a hard cap of `MAX_PDF_BYTES` (25 MB, Auctra's limit), content starts with `%PDF` | Only real PDFs within Auctra's limit. `_read_capped` stops reading once over the cap, because a zip's size header can lie |
+| `PurePosixPath(name).name` | Never trusts folder paths inside a zip (`../../x.pdf` → `x.pdf`) |
+
+Files that fail a member check go into `skipped`, with a reason; the rest are returned as `NoticeFile(filename, member, data)`.
+
+### 3.13 `assets.py`: uploading the NIT PDFs (Option A, approved by Anusha)
+
+The shared `RecordAssetUploader.upload_record_assets` can't fetch NIT zips: it would need this auction's Referer, and one zip holds several PDFs. So C1 does the fetch and unzip itself, and uses the uploader only to **store** each PDF. Design and the rejected alternative: `docs/C1_NIT_UPLOAD_OPTIONS.md`.
+
+**`is_notice_zip(doc)`:** `document_type` is NOTICE and the URL path ends in `.zip` (ignoring case and query string).
+
+**`upload_assets(auction, *, product_id, record_key, uploader, fetcher, logger)`**, in order:
+
+1. Split the documents: NIT zips on one side, everything else on the other. The zips are taken off `auction.documents`, because `upload_record_assets` replaces that list and would otherwise try to download the zip without a Referer.
+2. For each zip: `fetcher.fetch_notice(zip_url, product_id)` (normally `C1Scraper`; tests pass a fake).
+   - `ScrapeError` (blocked, broken, too big) → log a warning, **skip that zip only**. The auction still goes through.
+   - Each `bundle.skipped` reason is logged.
+3. For each PDF: `uploader.store_document_bytes(...)`, then a `DocumentRef` with the zip's document type (NOTICE), `source_document_id = "<zip url>#<filename>"`, `mime_type = application/pdf`, and the returned `storage`.
+   - A filename already used by an earlier zip in the same record is skipped. Auctra's mint idempotency key is per filename within a record, so two different `notice.pdf` files would clash.
+4. `upload_record_assets` for the remaining documents (normal path).
+5. Result: `notices + other documents`.
+
+An error from Auctra while storing (mint / PUT / complete) is **not** caught, so the record fails and is retried, the same as BAANKNET.
+
+**Who calls it:** the C1 worker (still to build), once per record, when the HTTP sink is used. The local run command doesn't upload anything.
+
 ---
 
 
@@ -393,6 +468,7 @@ That way we didn't have to copy `fetch()`, which is what BAANKNET did.
 | `utils/http_client.py`          | `post(..., form_data=…)` sends `application/x-www-form-urlencoded`. Passing both `body` and `form_data` raises an error | None: JSON stays the default                |
 | `utils/http_client.py`          | Retries `ConnectionError` (e.g. the server closing the connection mid-response)                                         | Positive: such errors used to crash the run |
 | `scrapers/base/base_scraper.py` | `fetch(..., form_data=…)` passes it to the client                                                                       | None                                        |
+| `ingestion/assets/uploader.py`  | New public `store_document_bytes(data, record_key, filename, …)`: stores bytes the source already has, as a DOCUMENT, through the existing private `_upload_bytes` | None: a new method; nothing else changed |
 
 
 ---
@@ -406,11 +482,15 @@ All in `tests/scrapers/sources/c1_bankeauction/`, using fixtures from `tests/fix
 
 | File                                  | Proves                                                                                                                                                                                                                                           |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `test_c1_bankeauction_listing.py`     | Columns read by name; text accepted as JSON; multi-lot descriptions kept whole; a missing column, an HTML error page or broken rows are handled; the request uses `tmpAct=0` and explicit prices                                                 |
+| `test_c1_bankeauction_listing.py`     | Columns read by name (a reordered response still reads correctly); text accepted as JSON; multi-lot descriptions kept whole; a missing column, an HTML error page or broken rows are handled; the request uses `tmpAct=0` and explicit prices                                                 |
 | `test_c1_bankeauction_price_split.py` | Paise conversion; bands have no gaps; 2,400 auctions split under 1,000 with no overlap; one-price cap; total mismatch reported                                                                                                                   |
 | `test_c1_bankeauction_paging.py`      | Offsets 10, 20…; whole-page wrap detected (including with the real past-the-end fixture); a shifted row recovered on the second pass; still-short reported; never past offset 1000                                                               |
+| `test_c1_bankeauction_documents.py` | NIT extraction: all PDFs kept, non-PDFs and fake PDFs skipped, folder paths dropped, the site's HTML error and broken zips rejected, per-file size cap, zip-bomb and file-count guards; `fetch_notice` sends the detail page as `Referer` and turns failures into `ScrapeError` |
 | `test_c1_bankeauction_detail.py`      | Every label read from the real pages; NIT link; multi-lot; 404 page; URL building                                                                                                                                                                |
 | `test_c1_bankeauction_mapping.py`     | Every helper; a full auction; NIT as a reference; multi-lot lines kept; wrong or blank detail page rejected; vehicles → `VEHICLE`; borrower capped at 500; stable `C1BANKEAUCTION:` key; wire output valid against the API's record schema       |
+| `test_c1_bankeauction_run.py` | Complete run writes contract-valid batches, a summary and an empty skip list; the cap gives `limited`; an unmappable auction lands in `skipped.json` with its reason; discovery failure exits 1; http sink refused; CLI and dispatch |
+| `test_c1_bankeauction_assets.py` | Each PDF in a zip becomes its own stored NOTICE and the zip is never downloaded by the shared uploader; a blocked zip skips only the notices; a filename repeated across zips is uploaded once; an Auctra upload error is raised; `is_notice_zip` |
+| `helpers.py` | The shared fake site (`FakeSite`, `make_row`, `fake_scraper`) |
 | `test_c1_bankeauction_scraper.py`     | A **fake site** with the live paging behaviour: 1,300 auctions in one band all found without passing offset 1000; dev cap; detail fetch and mapping; 403 / HTML error → `ScrapeError`; listing vs detail pacing; user agent; queue-name override |
 
 

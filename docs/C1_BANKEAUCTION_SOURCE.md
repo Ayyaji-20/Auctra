@@ -8,7 +8,7 @@ Source: https://www.bankeauctions.com/ (operated by C1 India). Checked manually 
 
 - **Listing:** public JSON, served by a DataTables endpoint. It returns 10 rows per page, and offsets above 1000 cannot be reached.
 - **Detail:** a public HTML page per property, with regular label/value markup.
-- **Documents:** the sale notice (NIT) download is refused outside the site's own flow, so only links are kept. Bidder annexure PDFs are public.
+- **Documents:** the sale notice (NIT) zip is served only with the detail page as `Referer`. Downloading it that way was approved by Baliga (21 Oct 2026). Bidder annexure PDFs are public but not kept.
 - **Access:** no login, CAPTCHA, robots.txt or rate-limit headers were found. "Participate" (bidding) needs a login, which is out of scope.
 
 ## Access and permission
@@ -156,7 +156,7 @@ Parse every `.detl-left`/`.detl-right` pair into a `label → value` map, with t
 | | Offer (First Round Quote) Opening Date | 16 Oct 2026 16:05 | not used |
 | | **Auction Start Date and Time** | 19 Oct 2026 10:30 | `auction_start_at` |
 | | **Auction End Date and Time** | 19 Oct 2026 16:00 | `auction_end_at` |
-| Auction Related Documents | View NIT Documents | `.zip` link | `DocumentRef`, link only (see below) |
+| Auction Related Documents | View NIT Documents | `.zip` link | Downloaded and unzipped into `NOTICE` PDFs (see below) |
 | | Annexure 2 / Annexure 3 | `.pdf` links | bidder forms; not kept |
 
 ## Value formats
@@ -184,7 +184,7 @@ Parse every `.detl-left`/`.detl-right` pair into a `label → value` map, with t
 
 | Link | Result |
 |---|---|
-| NIT documents `/public/uploads/event_auction/<hash>.zip` | **HTTP 200 with the body `Invalid: Unauthorize Access`**: refused outside the site's own flow. Do not work around this. Keep the link as a `DocumentRef` reference, and don't download it. |
+| NIT documents `/public/uploads/event_auction/<hash>.zip` | Without `Referer`: HTTP 200 with the body `Invalid: Unauthorize Access`. With the detail page as `Referer` (approved by Baliga, 21 Oct 2026): a real zip of 3–4 MB containing several PDFs (notice, newspaper pages, corrigenda). Unzipped into `NOTICE` PDFs. |
 | Annexure PDFs `/public/uploads/bank/<hash>.pdf` | Public, real PDFs (~340 KB). These are blank bidder forms, so they're not kept. |
 | Property photos | None found, only the bank logo. |
 
@@ -210,10 +210,8 @@ Pacing: no limits are published. Start conservatively, e.g. ≥ 10 s between lis
 
 ## Open questions
 
-1. **NIT documents** (Baliga): can we get them legitimately, or are links enough? Collection approval doesn't cover this; the files are refused outside the site's own page.
-2. **Naming**: Anusha's notes say `c1` / `C1_SCRAPER_CREDENTIAL` / queue `c1-property-queue`; this work uses `c1_bankeauction` / `C1_BANKEAUCTION_SCRAPER_CREDENTIAL`. Confirm the name, source code and queue name.
-3. **Branch** to base the work on (`staging-scrapers`?).
-4. What does `tmpAct` mean beyond first-load mode? Is there an "upcoming"/other list besides `liveAuctionDatatable`?
+1. **Branch** to base the work on (`staging-scrapers`?).
+2. What does `tmpAct` mean beyond first-load mode? Is there an "upcoming"/other list besides `liveAuctionDatatable`?
 
 ### Decided (17 Oct 2026)
 
@@ -223,7 +221,9 @@ Pacing: no limits are published. Start conservatively, e.g. ≥ 10 s between lis
 | `Immovable and Movable` | Keep, as `PROPERTY` |
 | `Movable` (purely movable) | **Keep**, as `VEHICLE` or `MACHINERY`, like BAANKNET's asset-kind classifier. Auctra doesn't drop inventory (Anusha) |
 | `beautifulsoup4` | Not needed: the built-in `html.parser` handles the detail markup |
+| Name | `c1_bankeauction` (credential `C1_BANKEAUCTION_SCRAPER_CREDENTIAL`, queue `auctra-c1-bankeauction-properties`) |
 | Permission to collect | Approved by Baliga |
+| NIT download with the detail page as `Referer` | Approved by Baliga, 21 Oct 2026 (NIT zips only) |
 | Form-encoded POST | Added to the shared `HttpClient.post(form_data=...)` and `BaseScraper.fetch(form_data=...)` (Anusha) |
 | Runtime wiring | Shared daemon loop (`scrapers.base.daemon.run_daemon_loop`) and worker engine (`scrapers.workers.loop.PropertyWorkerLoop`, `WorkerSessionRegistry`), with C1 glue in this source's folder following `baank_net/daemon.py` and `worker.py` (Anusha) |
 | Backend source and credential | Yes: register source `C1 Bankeauction` (code `C1_BANKEAUCTION`) and a scraper credential, stored as `C1_BANKEAUCTION_SCRAPER_CREDENTIAL` |

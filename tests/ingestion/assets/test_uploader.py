@@ -129,6 +129,49 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     )
 
 
+def test_store_document_bytes_uploads_bytes_the_source_already_has():
+    pdf_bytes = b"%PDF-1.5 notice"
+    service = MagicMock()
+    service.mint_asset_upload_url.return_value = pending_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000003",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/c1/run/documents/notice.pdf",
+        content_type="application/pdf",
+    )
+    service.complete_asset_upload.return_value = AssetCompleteResult(
+        asset_id="00000000-0000-4000-8000-000000000003",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/c1/run/documents/notice.pdf",
+        status="COMPLETED",
+        byte_size=len(pdf_bytes),
+        checksum_sha256=sha256_hex(pdf_bytes),
+        completed_at="2026-10-21T08:31:00Z",
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+
+    with patch("ingestion.assets.uploader.download_bytes") as download, patch(
+        "ingestion.assets.uploader.put_bytes", return_value=200
+    ) as put:
+        storage = uploader.store_document_bytes(
+            pdf_bytes,
+            record_key="C1BANKEAUCTION:243272",
+            filename="notice.pdf",
+            source_url="https://site.example/nit.zip",
+        )
+
+    download.assert_not_called()
+    assert put.call_args.args[1] == pdf_bytes
+    assert storage.storage_key == "ingestion/c1/run/documents/notice.pdf"
+    assert storage.original_filename == "notice.pdf"
+    mint = service.mint_asset_upload_url.call_args
+    assert mint.args[0]["assetKind"] == "DOCUMENT"
+    assert mint.args[0]["mimeType"] == "application/pdf"
+    assert mint.args[0]["sourceUrl"] == "https://site.example/nit.zip"
+    assert mint.kwargs["idempotency_key"] == (
+        f"{CRAWL_RUN_ID}:C1BANKEAUCTION:243272:DOCUMENT:notice.pdf"
+    )
+
+
 def test_upload_record_assets_rejects_oversized_document(auction_with_document):
     service = MagicMock()
     uploader = RecordAssetUploader(service, CRAWL_RUN_ID)

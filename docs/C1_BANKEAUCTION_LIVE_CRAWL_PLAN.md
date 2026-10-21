@@ -54,7 +54,7 @@ flowchart LR
   ok -->|yes| fields[Auction dates, branch, description]
   ok -->|yes| link[NIT href]
   fields --> record[C1 record]
-  link -->|reference only| record
+  link -->|download, extract PDFs| record
 ```
 
 ## 1. Listing API
@@ -248,17 +248,23 @@ A multi-lot event stays one record. Event 241347 has 45 lots inside the descript
 
 **`observedAt` is stamped per record, when its detail page is fetched**, not once at the start of the run. A run takes hours; a run-start stamp makes every record look as old as the run.
 
-## 5. NIT sale notice: reference only
+## 5. NIT sale notice: download and extract (approved)
 
-The NIT zip link (`/public/uploads/event_auction/{hash}.zip`) is **not downloaded** in this version.
+The NIT zip (`/public/uploads/event_auction/{hash}.zip`) is the auction's official sale notice.
 
-Requested on its own, the server answers HTTP 200 with the body `Invalid: Unauthorize Access`. It only serves the file when the request carries the detail page as `Referer`. That is an access check on the file. The issue says to stop and raise any access restriction rather than work around it, and these are bank legal documents, which also raises the question of reuse.
+**Access.** Requested on its own, the server answers HTTP 200 with `Invalid: Unauthorize Access`. It serves the file only with the auction's detail page as `Referer`, which is what a browser click sends. **Baliga approved sending that `Referer` for NIT downloads on 21 Oct 2026.** It is used for NIT zips only, nowhere else.
 
-So:
+**What the zips contain** (two sampled on 21 Oct):
+- 3–4 MB each, all files PDFs, each well under Auctra's 25 MB document limit;
+- several PDFs per zip: the sale notice, newspaper pages where it was published, and corrigenda (later corrections);
+- one zip can be shared by several auctions (e.g. a multi-district sale), so upload must de-duplicate. The asset uploader already reuses files by checksum;
+- the images inside are scanned pages, not property photos.
 
-- Keep the link on the record as a `DocumentRef` with `documentType=NOTICE` and `sourceUrl` set to the absolute zip URL. Use the URL as `source_document_id`.
-- No `GET` on the zip, no asset upload.
-- Downloading the notice is open question 1 in [C1_BANKEAUCTION_SOURCE.md](C1_BANKEAUCTION_SOURCE.md), for Baliga, and possibly an agreement with C1 India.
+**How it is handled:**
+1. `C1Scraper.fetch_notice(zip_url, product_id)`: download at detail pacing, with the detail page as `Referer`, capped at 50 MB.
+2. `documents.extract_notice_pdfs(bytes)`: accept it only if it's really a zip (starts with `PK`); limit it to 50 files and 200 MB uncompressed (zip-bomb guard); keep only real PDFs (`%PDF`) of at most 25 MB; drop folder paths from member names; list every skipped file with its reason.
+3. **Upload (with the worker step):** each PDF becomes a `NOTICE` document uploaded through the shared `RecordAssetUploader`. Done with Option A (approved by Anusha): the public `RecordAssetUploader.store_document_bytes` plus C1's `assets.upload_assets`. See `C1_NIT_UPLOAD_OPTIONS.md`. Uploading needs the live API, so it doesn't happen in the local `run` command.
+4. If the download or extraction fails, keep the NIT link as a `NOTICE` reference and still submit the auction.
 
 Skip these, even though they appear in the same section:
 
@@ -280,7 +286,7 @@ Skip these, even though they appear in the same section:
 | `observedAt` | when this auction's detail page was fetched |
 | Reserve and EMD | Listing numbers, INR |
 | Auction times | Detail page, converted from IST |
-| `documents` | The NIT link as a `NOTICE` reference, no stored file |
+| `documents` | The NIT's PDFs as uploaded `NOTICE` documents (worker); the NIT link as a reference in the local `run`; when the download fails in the worker, the notices are left out and a warning is logged |
 
 Page position is never part of the identity.
 
@@ -356,7 +362,6 @@ Price-split tests are pure. Given a fake `first_page(lo, hi) -> count`, check th
 
 | Item | Reason |
 | --- | --- |
-| Downloading the NIT zip | Served only with a `Referer` check; pending Baliga (section 5) |
 | Product IDs 1 … 242,220 | History has no listing API, and walking every ID is a mass crawl that needs separate permission |
 | Walking all 126 property types | Correct today, but stops scaling when one type exceeds 1,000 |
 | Splitting one exact price by state or bank | Not seen; build it only if the cap is ever hit |
