@@ -73,8 +73,8 @@ def short(value: object, width: int = 40) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--limit", type=int, default=10, help=f"listings to sample (max {HARD_LIMIT})")
-    parser.add_argument("--list-delay", type=float, default=10.0, help="seconds between listing pages")
-    parser.add_argument("--detail-delay", type=float, default=5.0, help="seconds between detail pages")
+    parser.add_argument("--list-delay", type=float, default=60.0, help="seconds between listing pages")
+    parser.add_argument("--detail-delay", type=float, default=10.0, help="seconds between detail pages")
     args = parser.parse_args()
     limit = max(1, min(args.limit, HARD_LIMIT))
 

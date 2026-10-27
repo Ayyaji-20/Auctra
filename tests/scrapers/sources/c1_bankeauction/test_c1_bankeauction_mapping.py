@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from scrapers.sources.c1_bankeauction.detail import parse_detail_page
 from scrapers.sources.c1_bankeauction.listing import ListingRow, parse_listing_response
 from scrapers.sources.c1_bankeauction.mapping import (
     MappingIssue,
+    build_title,
+    is_gold,
     map_asset_class,
     map_c1_auction,
     map_property_type,
@@ -203,3 +206,90 @@ def test_long_borrower_name_is_clamped_to_500():
     auction = map_c1_auction(_row("241942"), detail, source_url="https://example.test")
     assert isinstance(auction, AuctionSubmission)
     assert len(auction.property.borrower_name or "") == 500
+
+
+def _detail_for(event_id: str):
+    return parse_detail_page(
+        (FIXTURES / "detail_normal.html").read_text(encoding="utf-8").replace("241942", event_id)
+    )
+
+
+def test_state_and_title_come_from_the_site_and_the_address_from_the_description():
+    row = replace(_row("241942"), state="Gujarat")
+    auction = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
+    assert isinstance(auction, AuctionSubmission)
+    address = auction.property.address
+    assert address.state == "Gujarat"
+    assert address.line1 is not None and address.line1.startswith("COMMERCIAL SHOP NO 203, PANMAN HOUSE")
+    assert address.postal_code == "364005"
+    assert auction.property.title == "Commerical in Bhavnagar, Gujarat"  # the site's own spelling
+
+
+@pytest.mark.parametrize(
+    ("sub_category", "city", "state", "expected"),
+    [
+        ("Flat", "Nashik", "Maharashtra", "Flat in Nashik, Maharashtra"),
+        ("Land", "guntur", None, "Land in guntur"),
+        (None, "Pune", "Maharashtra", "Pune, Maharashtra"),
+        (None, None, None, None),
+    ],
+)
+def test_build_title(sub_category, city, state, expected):
+    assert build_title(sub_category, city, state) == expected
+
+
+def test_area_is_taken_as_written_and_the_record_still_validates():
+    row = replace(
+        _row("241942"),
+        state="Gujarat",
+        description="All that piece and parcel of Shop No. 4, admeasuring 83.25 Sq. Mtrs., Bhavnagar",
+    )
+    auction = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
+    assert isinstance(auction, AuctionSubmission)
+    assert (auction.property.area_value, auction.property.area_unit) == (83.25, "SQM")
+
+    schema_path = api_contracts_root() / "schemas" / "record.json"
+    if not schema_path.is_file():
+        pytest.skip("API contracts not available; set AUCTRA_API_CONTRACTS")
+    wire = serialize_record(auction, observed_at=OBSERVED_AT, lenient=True)
+    assert wire["property"]["area"] == {"value": "83.25", "unit": "SQ_M"}
+    assert wire["property"]["address"]["state"] == "Gujarat"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(wire))
+    assert not errors, [f"{e.json_path}: {e.message}" for e in errors]
+
+
+def test_gold_auctions_are_skipped_with_a_reason():
+    row = replace(_row("241942"), category="Movable", sub_category="Gold")
+    issue = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
+    assert isinstance(issue, MappingIssue)
+    assert "gold" in issue.reason
+
+
+@pytest.mark.parametrize(
+    ("category", "sub_category", "expected"),
+    [
+        ("Movable", "Gold", True),
+        ("Movable", "Gold Ornaments", True),
+        ("Movable", "Vehicle", False),
+        ("Immovable", "Gold Souk Shop", False),  # a shop in a building, not gold
+    ],
+)
+def test_is_gold(category, sub_category, expected):
+    assert is_gold(category, sub_category) is expected
+
+
+def test_every_site_state_maps_to_a_known_auctra_name():
+    from scrapers.sources.c1_bankeauction.constants import STATES
+    from utils.indian_states import INDIAN_STATE_MAP, map_indian_state
+
+    known = set(INDIAN_STATE_MAP.values())
+    assert [name for _, name in STATES if map_indian_state(name) not in known] == []
+
+
+def test_the_sites_state_spelling_is_mapped_to_auctras_name():
+    row = replace(_row("241942"), state="Kerela")
+    auction = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
+    assert isinstance(auction, AuctionSubmission)
+    assert auction.property.address.state == "Kerala"
+    assert auction.property.title is not None and auction.property.title.endswith(", Kerala")

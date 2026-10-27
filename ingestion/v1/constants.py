@@ -35,6 +35,12 @@ INTERNAL_TO_WIRE_AREA_UNIT = {
     "SQYARD": "SQ_YARD",
     "ACRE": "ACRE",
     "HECTARE": "HECTARE",
+    "CENT": "CENT",
+    "DECIMAL": "DECIMAL",
+    "GUNTHA": "GUNTHA",
+    "KANAL": "KANAL",
+    "MARLA": "MARLA",
+    "BIGHA": "BIGHA",
 }
 
 HASH_VERSION = "1"

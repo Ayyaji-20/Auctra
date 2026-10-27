@@ -2,20 +2,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import re
 from decimal import Decimal, InvalidOperation
 
 from models.auction import (
     Address,
+    AreaMeasure,
     AssetClassWire,
     AuctionSubmission,
     DocumentRef,
     PropertySubmission,
     PropertyType,
 )
+from scrapers.sources.c1_bankeauction.address import find_address
+from scrapers.sources.c1_bankeauction.area import Area, find_areas
 from scrapers.sources.c1_bankeauction.constants import SOURCE_NAME
 from scrapers.sources.c1_bankeauction.detail import DetailPage
 from scrapers.sources.c1_bankeauction.listing import ListingRow
 from scrapers.sources.c1_bankeauction.urls import absolute_url
+from utils.indian_states import map_indian_state
 
 IST = timezone(timedelta(hours=5, minutes=30))
 # Contract maxLength for short text fields (e.g. borrowerName, subType, bankBranch, city).
@@ -138,6 +143,28 @@ def map_asset_class(category: str | None, sub_category: str | None = None) -> As
     return "VEHICLE" if any(word in kind for word in _VEHICLE_WORDS) else "MACHINERY"
 
 
+_GOLD = re.compile(r"gold|jewel|ornament", re.I)
+
+
+def is_gold(category: str | None, sub_category: str | None) -> bool:
+    """Gold-loan auctions (Movable / Gold) aren't property; they are skipped."""
+    return not (clean(category) or "").lower().startswith("immovable") and bool(
+        _GOLD.search(clean(sub_category) or "")
+    )
+
+
+def build_title(sub_category: str | None, city: str | None, state: str | None) -> str | None:
+    """'<sub category> in <city>, <state>', in the site's own words, e.g. 'Flat in Nashik, Maharashtra'."""
+    place = ", ".join(part for part in (city, state) if part)
+    if sub_category and place:
+        return f"{sub_category} in {place}"
+    return sub_category or place or None
+
+
+def _measure(area: Area | None) -> AreaMeasure | None:
+    return AreaMeasure(area.value, area.unit) if area else None
+
+
 def limit(text: str | None, max_length: int = TEXT_MAX) -> str | None:
     return text[:max_length] if text else text
 
@@ -164,7 +191,15 @@ def map_c1_auction(
     fields = detail.fields
     sub_category = clean(row.sub_category) or clean(fields.get(SUB_CATEGORY))
     category = clean(row.category) or clean(fields.get(CATEGORY))
+    if is_gold(category, sub_category):
+        return MappingIssue(row.event_id, f"gold auction ({sub_category}), not property: skipped")
     asset_class = map_asset_class(category, sub_category)
+    city = limit(clean(row.city))
+    state = map_indian_state(clean(row.state))
+    description = clean_block(row.description) or clean_block(fields.get(DESCRIPTION))
+    # Copied word for word from the description; whatever isn't found stays empty for the steward.
+    address = find_address(description)
+    areas = find_areas(description)
 
     return AuctionSubmission(
         source_name=SOURCE_NAME,
@@ -185,10 +220,21 @@ def map_c1_auction(
         asset_class=asset_class,
         documents=_notice_documents(detail),
         property=PropertySubmission(
-            address=Address(city=limit(clean(row.city))),
+            address=Address(
+                line1=limit(address.line1),
+                city=city,
+                state=state,
+                district=limit(address.district),
+                postal_code=address.postal_code,
+            ),
+            title=limit(build_title(sub_category, city, state)),
             property_type=map_property_type(sub_category),
             sub_type=limit(sub_category),
-            description=clean_block(row.description) or clean_block(fields.get(DESCRIPTION)),
+            description=description,
+            area_value=areas.area.value if areas.area else None,
+            area_unit=areas.area.unit if areas.area else None,
+            built_up_area=_measure(areas.built_up),
+            carpet_area=_measure(areas.carpet),
             borrower_name=limit(clean(fields.get(BORROWER))),
         ),
     )

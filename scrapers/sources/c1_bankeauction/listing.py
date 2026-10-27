@@ -42,6 +42,8 @@ class ListingRow:
     drt_name: str | None = None
     category: str | None = None
     sub_category: str | None = None
+    # Not in the list JSON: discovery sets it from the state filter the row was found under.
+    state: str | None = None
 
 
 @dataclass
@@ -59,12 +61,12 @@ def format_rupees(paise: int) -> str:
     return f"{paise // 100}.{paise % 100:02d}"
 
 
-def listing_query(lo_paise: int, hi_paise: int) -> dict[str, str]:
-    """Query-string filters for one price range. Both bounds are inclusive."""
+def listing_query(lo_paise: int, hi_paise: int, state: str = "null") -> dict[str, str]:
+    """Query-string filters for one price range (both bounds inclusive) and state ID."""
     return {
         "reservePriceMinRange": format_rupees(lo_paise),
         "reservePriceMaxRange": format_rupees(hi_paise),
-        "state": "null",
+        "state": state,
         "propertytype": "null",
         "property_sub_type": "null",
         "tmpAct": "0",
@@ -75,9 +77,9 @@ def listing_query(lo_paise: int, hi_paise: int) -> dict[str, str]:
     }
 
 
-def unfiltered_query() -> dict[str, str]:
-    """No price filter: min 0 and an *empty* max. Used only to read the live total."""
-    query = listing_query(0, 0)
+def unfiltered_query(state: str = "null") -> dict[str, str]:
+    """No price filter: min 0 and an *empty* max. Also counts auctions with no reserve price."""
+    query = listing_query(0, 0, state)
     query["reservePriceMaxRange"] = ""
     return query
 

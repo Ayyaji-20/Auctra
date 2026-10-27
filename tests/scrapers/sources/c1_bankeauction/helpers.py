@@ -30,10 +30,12 @@ def make_row(event_id: int, price_rupees: int, category: str = "Immovable", sub:
 
 
 class FakeSite:
-    """Behaves like the live list: 10 per page, inclusive price bounds, offsets past 1000 wrap to page 1."""
+    """Behaves like the live list: 10 per page, inclusive price bounds, a state filter,
+    offsets past 1000 wrap to page 1. Rows are in Maharashtra (15) unless `states` says otherwise."""
 
-    def __init__(self, rows: list[list]) -> None:
+    def __init__(self, rows: list[list], states: dict[str, str] | None = None) -> None:
         self.rows = rows
+        self.states = states or {}
         self.requests: list[tuple[str, str, dict]] = []
         self.status_error: HttpError | None = None
 
@@ -49,6 +51,8 @@ class FakeSite:
             matching = []  # an empty max with a real min returns nothing
         else:
             matching = [r for r in self.rows if low <= float(r[6]) <= (high if high is not None else float("inf"))]
+        if query["state"] != "null":
+            matching = [r for r in matching if self.states.get(r[1], "15") == query["state"]]
         offset = int((form_data or {}).get("iDisplayStart", 0))
         if offset > 1000:
             offset = 0

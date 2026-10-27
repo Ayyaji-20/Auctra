@@ -12,8 +12,8 @@ class C1Config(BaseModel):
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
-    listing_request_delay_seconds: float = Field(default=10.0, gt=0)
-    detail_request_delay_seconds: float = Field(default=5.0, gt=0)
+    listing_request_delay_seconds: float = Field(default=60.0, gt=0)
+    detail_request_delay_seconds: float = Field(default=10.0, gt=0)
     jitter_min_seconds: float = Field(default=0.3, ge=0)
     jitter_max_seconds: float = Field(default=1.2, ge=0)
 

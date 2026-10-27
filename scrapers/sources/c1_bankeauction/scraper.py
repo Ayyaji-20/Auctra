@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 from urllib.parse import urlencode
 
@@ -13,8 +13,10 @@ from scrapers.sources.c1_bankeauction.config import C1Config, load_c1_config
 from scrapers.sources.c1_bankeauction.constants import (
     DETAIL_PATH,
     LISTING_PATH,
+    MAX_LEAF_COUNT,
     SITE_ORIGIN,
     SOURCE_NAME,
+    STATES,
 )
 from scrapers.sources.c1_bankeauction.detail import DetailPage, parse_detail_page
 from scrapers.sources.c1_bankeauction.documents import (
@@ -34,7 +36,7 @@ from scrapers.sources.c1_bankeauction.listing import (
 )
 from scrapers.sources.c1_bankeauction.mapping import MappingIssue, map_c1_auction
 from scrapers.sources.c1_bankeauction.paging import page_leaf
-from scrapers.sources.c1_bankeauction.price_split import TOP_PAISE, plan_leaves
+from scrapers.sources.c1_bankeauction.price_split import TOP_PAISE, Leaf, plan_leaves
 from scrapers.sources.c1_bankeauction.urls import canonical_detail_url, detail_fetch_url
 from utils.binary_http import OversizedAssetError, download_bytes
 from utils.http_client import HttpError, HttpResponse
@@ -59,6 +61,9 @@ class DiscoveryResult:
     total: int
     rows: list[ListingRow]
     problems: list[str] = field(default_factory=list)
+    # Sum of the per-state counts. Can differ from total because auctions open and close
+    # during the hours-long crawl, so a gap is logged, not treated as a problem.
+    state_total: int = 0
 
     @property
     def is_complete(self) -> bool:
@@ -104,11 +109,13 @@ class C1Scraper(BaseScraper):
         except ListingFormatError as exc:
             raise ScrapeError(f"Unexpected listing response at offset {offset}: {exc}") from exc
 
-    def listing_page(self, lo_paise: int, hi_paise: int, offset: int) -> ListingPage:
-        return self._listing(listing_query(lo_paise, hi_paise), offset)
+    def listing_page(
+        self, lo_paise: int, hi_paise: int, offset: int, *, state: str = "null"
+    ) -> ListingPage:
+        return self._listing(listing_query(lo_paise, hi_paise, state), offset)
 
-    def first_page(self, lo_paise: int, hi_paise: int) -> ListingPage:
-        return self.listing_page(lo_paise, hi_paise, 0)
+    def first_page(self, lo_paise: int, hi_paise: int, *, state: str = "null") -> ListingPage:
+        return self.listing_page(lo_paise, hi_paise, 0, state=state)
 
     def live_total(self) -> int:
         return self._listing(unfiltered_query(), 0).count
@@ -147,31 +154,61 @@ class C1Scraper(BaseScraper):
     # The two jobs the daemon and worker split between them
 
     def discover(self, *, limit: int | None = None) -> DiscoveryResult:
-        """Every live auction row, split by price so the 1000-offset cap hides nothing."""
+        """Every live auction row, found state by state so each row carries its state."""
         limit = limit or self.source_config.max_listings
-        total = self.live_total()
-        plan = plan_leaves(self.first_page, total)
-        result = DiscoveryResult(total=total, rows=[], problems=list(plan.problems))
-
-        wide_count = self.first_page(0, TOP_PAISE).count
-        if wide_count != total:
-            result.problems.append(
-                f"price range 0-{TOP_PAISE} paise has {wide_count} auctions, live total is {total}"
-            )
-
+        result = DiscoveryResult(total=self.live_total(), rows=[])
         seen: set[str] = set()
-        for leaf in plan.leaves:
-            leaf_result = page_leaf(leaf, self.listing_page)
-            result.problems.extend(leaf_result.problems)
-            for row in leaf_result.rows:
+
+        for state_id, state_name in STATES:
+            wanted = limit - len(result.rows) if limit else None
+            for row in self._discover_state(state_id, state_name, result, wanted):
                 if row.event_id in seen:
                     continue
                 seen.add(row.event_id)
-                result.rows.append(row)
+                result.rows.append(replace(row, state=state_name))
                 if limit and len(result.rows) >= limit:
                     result.problems.append(f"stopped at the {limit}-listing cap")
                     return result
+
+        if result.state_total != result.total:
+            self.logger.warning(
+                "States add up to %d auctions, live total was %d at the start",
+                result.state_total,
+                result.total,
+            )
         return result
+
+    def _discover_state(
+        self, state_id: str, state_name: str, result: DiscoveryResult, wanted: int | None = None
+    ) -> list[ListingRow]:
+        """One state's rows: paged directly up to 1000 auctions, split by price above that."""
+        whole_query = unfiltered_query(state_id)
+        whole = self._listing(whole_query, 0)
+        result.state_total += whole.count
+        if whole.count == 0:
+            return []
+        if wanted is not None and len(whole.rows) >= wanted:
+            return whole.rows  # a capped development run already has enough
+
+        if whole.count <= MAX_LEAF_COUNT:
+            leaves = [Leaf(0, TOP_PAISE, whole.count, whole.rows)]
+
+            def fetch(_lo: int, _hi: int, offset: int) -> ListingPage:
+                return self._listing(whole_query, offset)
+        else:
+            def fetch(lo: int, hi: int, offset: int) -> ListingPage:
+                return self.listing_page(lo, hi, offset, state=state_id)
+
+            plan = plan_leaves(lambda lo, hi: fetch(lo, hi, 0), whole.count)
+            result.problems.extend(f"{state_name}: {p}" for p in plan.problems)
+            leaves = plan.leaves
+
+        rows: list[ListingRow] = []
+        for leaf in leaves:
+            leaf_result = page_leaf(leaf, fetch)
+            result.problems.extend(f"{state_name}: {p}" for p in leaf_result.problems)
+            rows.extend(leaf_result.rows)
+        return rows
 
     def process(self, row: ListingRow) -> AuctionSubmission | MappingIssue:
         """Fetch one auction's detail page and map it."""

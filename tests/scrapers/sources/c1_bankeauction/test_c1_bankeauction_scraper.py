@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 
 from models.auction import AuctionSubmission
@@ -42,6 +45,7 @@ def test_discovers_every_auction_past_the_1000_offset_cap(settings):
     assert len({row.event_id for row in result.rows}) == 1300
     assert result.is_complete, result.problems
     assert max(int(form.get("iDisplayStart", 0)) for _, _, form in site.requests) <= 1000
+    assert {row.state for row in result.rows} == {"Maharashtra"}  # one state over 1000: price split inside it
 
 
 def test_development_cap_stops_early_and_reports_incomplete(settings):
@@ -53,6 +57,14 @@ def test_development_cap_stops_early_and_reports_incomplete(settings):
     assert len(result.rows) == 10
     assert not result.is_complete
     assert "10-listing cap" in result.problems[-1]
+
+
+def test_development_cap_stops_paging_once_it_has_enough(settings):
+    site = FakeSite([make_row(i, 100_000 + i) for i in range(1, 60)])
+    fake_scraper(settings, site).discover(limit=5)
+
+    offsets = [int(form["iDisplayStart"]) for _, _, form in site.requests]
+    assert max(offsets) == 0  # the first page of the state was enough; no paging at 60 s each
 
 
 def test_process_fetches_the_detail_page_and_maps_it(settings):
@@ -123,3 +135,44 @@ def test_queue_name_can_be_overridden(settings, monkeypatch):
 
     assert load_c1_config(Settings()).sqs_queue_name == "custom-queue"
     assert load_c1_config(None).sqs_queue_name == "auctra-c1-bankeauction-properties"
+
+
+def _query(path: str) -> dict[str, str]:
+    return {k: v[0] for k, v in parse_qs(urlsplit(path).query, keep_blank_values=True).items()}
+
+
+def test_each_row_carries_the_state_it_was_found_under(settings):
+    rows = [make_row(i, 100_000 + i) for i in range(1, 6)]
+    site = FakeSite(rows, states={"1": "7", "2": "7", "3": "24"})  # the rest stay in Maharashtra (15)
+    result = fake_scraper(settings, site).discover()
+
+    states = {row.event_id: row.state for row in result.rows}
+    assert states == {
+        "1": "Gujarat",
+        "2": "Gujarat",
+        "3": "Tamil Nadu",
+        "4": "Maharashtra",
+        "5": "Maharashtra",
+    }
+    assert result.is_complete, result.problems
+    assert result.state_total == result.total == 5
+
+
+def test_a_state_under_1000_is_paged_without_the_price_split(settings):
+    site = FakeSite([make_row(i, 100_000 + i) for i in range(1, 26)])
+    fake_scraper(settings, site).discover()
+
+    maharashtra = [_query(path) for _, path, _ in site.requests if _query(path)["state"] == "15"]
+    assert len(maharashtra) == 3  # offsets 0, 10, 20
+    assert all(q["reservePriceMaxRange"] == "" for q in maharashtra)  # no price bounds
+
+
+def test_auctions_outside_every_state_are_logged_not_a_problem(settings, caplog):
+    site = FakeSite([make_row(1, 100_000), make_row(2, 200_000)], states={"2": "99"})
+    with caplog.at_level(logging.WARNING):
+        result = fake_scraper(settings, site).discover()
+
+    assert [row.event_id for row in result.rows] == ["1"]
+    assert (result.total, result.state_total) == (2, 1)
+    assert result.is_complete  # counts drift during a long crawl, so this can't block the run
+    assert "States add up to 1 auctions, live total was 2" in caplog.text
