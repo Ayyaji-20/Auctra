@@ -103,10 +103,24 @@ def test_discovery_failure_exits_with_runtime_failure(settings):
     assert _read(_run_dir(result.client_run_id), "run-summary.json")["runState"] == "failed"
 
 
-def test_refuses_the_http_sink(settings):
+def test_the_http_sink_needs_the_c1_credential(settings):
     http_settings = Settings(ingestion_sink="http", scraper_request_delay_seconds=0.01)
     result = run_once(http_settings, FAST, scraper=fake_scraper(http_settings, FakeSite([])))
     assert result.exit_code == CONFIG_FAILURE
+
+
+def test_cli_has_daemon_and_listener_roles(monkeypatch):
+    from scrapers.sources.c1_bankeauction import daemon, listener
+
+    monkeypatch.setattr(daemon, "main", lambda: 7)
+    monkeypatch.setattr(listener, "main", lambda: 8)
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["daemon"])
+    assert caught.value.code == 7
+    for role in ("listener", "worker"):
+        with pytest.raises(SystemExit) as caught:
+            cli.main([role])
+        assert caught.value.code == 8
 
 
 def test_cli_rejects_a_non_positive_limit():
