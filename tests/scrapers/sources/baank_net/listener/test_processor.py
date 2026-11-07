@@ -15,7 +15,7 @@ from scrapers.sources.baank_net.listener.worker import _dispatch_batch
 from scrapers.sources.baank_net.listener.processor import (
     PendingLease,
     PropertyWorkQueueProcessor,
-    assert_no_foreign_run_messages,
+    assert_queue_empty_for_new_run,
 )
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from tests.support.recording_heartbeat import RecordingHeartbeat
@@ -53,7 +53,7 @@ def _processor(
     )
 
 
-def test_peek_foreign_client_run_ids_on_in_memory_queue():
+def test_new_run_refuses_a_queue_with_leftover_messages_without_receiving_them():
     queue = InMemoryPropertyWorkQueue()
     queue.enqueue_many(
         [
@@ -64,25 +64,13 @@ def test_peek_foreign_client_run_ids_on_in_memory_queue():
             )
         ]
     )
-    assert queue.peek_foreign_client_run_ids(active_client_run_id="run-mine") == {
-        "run-other"
-    }
-    assert queue.peek_foreign_client_run_ids(active_client_run_id="run-other") == set()
+    with pytest.raises(ScrapeError, match="earlier run"):
+        assert_queue_empty_for_new_run(queue, "run-mine")
+    assert queue.receive(max_messages=1)[0].receive_count == 1
 
 
-def test_assert_no_foreign_run_messages_blocks_start():
-    queue = InMemoryPropertyWorkQueue()
-    queue.enqueue_many(
-        [
-            PropertyWorkItem(
-                client_run_id="run-other",
-                property_detail_id="1001",
-                discovered_on_page=1,
-            )
-        ]
-    )
-    with pytest.raises(ScrapeError, match="other run"):
-        assert_no_foreign_run_messages(queue, "run-mine")
+def test_new_run_starts_on_an_empty_queue():
+    assert_queue_empty_for_new_run(InMemoryPropertyWorkQueue(), "run-mine")
 
 
 def test_foreign_run_releases_message_instead_of_deleting():

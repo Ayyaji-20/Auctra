@@ -107,13 +107,6 @@ class HeldMessageQueue:
     def depth_snapshot(self) -> tuple[int, int]:
         return self._inner.depth_snapshot()
 
-    def peek_foreign_client_run_ids(
-        self, *, active_client_run_id: str, max_messages: int = 10
-    ) -> set[str]:
-        return self._inner.peek_foreign_client_run_ids(
-            active_client_run_id=active_client_run_id, max_messages=max_messages
-        )
-
     def message_queue(self):
         return self._inner.message_queue()
 

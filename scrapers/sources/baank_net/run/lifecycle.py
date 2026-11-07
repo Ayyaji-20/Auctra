@@ -20,7 +20,7 @@ from scrapers.sources.baank_net.models import BaankNetListingRef
 from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
 from scrapers.sources.baank_net.listener.processor import (
     PropertyWorkQueueProcessor,
-    assert_no_foreign_run_messages,
+    assert_queue_empty_for_new_run,
 )
 from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.messages import PropertyWorkItem
@@ -51,7 +51,8 @@ def open_crawl_run_context(
     scraper._asset_uploader = scraper._create_asset_uploader(batch_sink)
 
     work_queue = scraper._create_property_work_queue()
-    assert_no_foreign_run_messages(work_queue, identity.client_run_id)
+    if not scraper.settings.ingestion_resume_client_run_id:
+        assert_queue_empty_for_new_run(work_queue, identity.client_run_id)
     scraper._active_queue_processor = None
     if drain_queue:
         shutdown = ShutdownFlag()

@@ -156,18 +156,6 @@ class InMemoryPropertyWorkQueue:
         in_flight = sum(1 for message in self._messages if message.visible_at > now)
         return pending, in_flight
 
-    def peek_foreign_client_run_ids(
-        self,
-        *,
-        active_client_run_id: str,
-        max_messages: int = 10,
-    ) -> set[str]:
-        foreign: set[str] = set()
-        for message in self._messages[:max_messages]:
-            if message.item.client_run_id != active_client_run_id:
-                foreign.add(message.item.client_run_id)
-        return foreign
-
     @property
     def dead_letters(self) -> list[JsonObject]:
         return list(self._dlq)

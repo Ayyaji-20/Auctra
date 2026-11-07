@@ -148,26 +148,3 @@ class SqsPropertyWorkQueue:
 
     def not_visible_count(self) -> int:
         return self.depth_snapshot()[1]
-
-    def peek_foreign_client_run_ids(
-        self,
-        *,
-        active_client_run_id: str,
-        max_messages: int = 10,
-    ) -> set[str]:
-        """Sample queued messages and return clientRunIds that are not the active run."""
-        messages = _call(
-            lambda: self._queue.receive(
-                max_messages=max_messages, wait_seconds=0, visibility_seconds=0
-            )
-        )
-        foreign: set[str] = set()
-        for message in messages:
-            item = _to_received(message).item
-            if item is not None and item.client_run_id != active_client_run_id:
-                foreign.add(item.client_run_id)
-            try:
-                self._queue.change_visibility(message.receipt_handle, 0)
-            except QueueError:
-                pass
-        return foreign

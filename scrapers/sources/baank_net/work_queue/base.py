@@ -40,10 +40,3 @@ class PropertyWorkQueue(Protocol):
     def not_visible_count(self) -> int: ...
 
     def depth_snapshot(self) -> tuple[int, int]: ...
-
-    def peek_foreign_client_run_ids(
-        self,
-        *,
-        active_client_run_id: str,
-        max_messages: int = 10,
-    ) -> set[str]: ...

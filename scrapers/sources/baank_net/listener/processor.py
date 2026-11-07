@@ -35,18 +35,13 @@ from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
 
-def assert_no_foreign_run_messages(
-    queue: PropertyWorkQueue,
-    client_run_id: str,
-) -> None:
-    foreign = queue.peek_foreign_client_run_ids(
-        active_client_run_id=client_run_id,
-    )
-    if foreign:
-        sample = ", ".join(sorted(foreign)[:3])
+def assert_queue_empty_for_new_run(queue: PropertyWorkQueue, client_run_id: str) -> None:
+    """A new run must not mix with an earlier run's messages. Depth costs no receives."""
+    visible, in_flight = queue.depth_snapshot()
+    if visible or in_flight:
         raise ScrapeError(
-            f"Cannot start crawl run {client_run_id!r}: "
-            f"SQS queue contains messages from other run(s): {sample}"
+            f"Cannot start crawl run {client_run_id!r}: the work queue still holds "
+            f"{visible} queued and {in_flight} in-flight message(s) from an earlier run"
         )
 
 
