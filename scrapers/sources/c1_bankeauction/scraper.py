@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import ClassVar
 from urllib.parse import urlencode
@@ -39,21 +38,9 @@ from scrapers.sources.c1_bankeauction.paging import page_leaf
 from scrapers.sources.c1_bankeauction.price_split import TOP_PAISE, Leaf, plan_leaves
 from scrapers.sources.c1_bankeauction.urls import canonical_detail_url, detail_fetch_url
 from utils.binary_http import OversizedAssetError, download_bytes
-from utils.http_client import HttpError, HttpResponse
-from utils.rate_limiter import RequestPace, TieredRateLimiter
+from utils.http_client import HttpError
 
 USER_AGENT = "auctra-scrapers/c1-bankeauction"
-
-
-class _PacedLimiter:
-    """Lets BaseScraper.fetch's single rate-limit hook use listing vs detail pacing."""
-
-    def __init__(self, tiered: TieredRateLimiter) -> None:
-        self.tiered = tiered
-        self.pace: RequestPace = "listing"
-
-    def wait(self, *, should_stop: Callable[[], bool] | None = None) -> None:
-        self.tiered.wait(pace=self.pace, should_stop=should_stop)
 
 
 @dataclass
@@ -80,28 +67,25 @@ class C1Scraper(BaseScraper):
     def __init__(self, settings: Settings, *, source_config: C1Config | None = None) -> None:
         self.source_config = source_config or load_c1_config(settings)
         super().__init__(settings)
-        self.rate_limiter = _PacedLimiter(  # type: ignore[assignment]
-            TieredRateLimiter(
-                listing_delay_seconds=self.source_config.listing_request_delay_seconds,
-                detail_delay_seconds=self.source_config.detail_request_delay_seconds,
-                jitter_min_seconds=self.source_config.jitter_min_seconds,
-                jitter_max_seconds=self.source_config.jitter_max_seconds,
-            )
-        )
         self.download = download_bytes  # swapped out in tests
 
     def build_headers(self) -> dict[str, str]:
         return {"User-Agent": USER_AGENT, "Accept": "*/*"}
 
-    def paced_fetch(self, path: str, *, pace: RequestPace, **kwargs) -> HttpResponse:
-        self.rate_limiter.pace = pace  # type: ignore[attr-defined]
-        return self.fetch(path, **kwargs)
+    def resolve_request_delay_seconds(self, settings: Settings) -> float:
+        return self.source_config.listing_request_delay_seconds
+
+    def resolve_detail_delay_seconds(self, settings: Settings) -> float:
+        return self.source_config.detail_request_delay_seconds
+
+    def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
+        return self.source_config.jitter_min_seconds, self.source_config.jitter_max_seconds
 
     # Listing
 
     def _listing(self, query: dict[str, str], offset: int) -> ListingPage:
         path = f"{LISTING_PATH}?{urlencode(query)}"
-        response = self.paced_fetch(
+        response = self.fetch(
             path, pace="listing", method="POST", form_data=listing_form(offset)
         )
         try:
@@ -123,7 +107,7 @@ class C1Scraper(BaseScraper):
     # Detail
 
     def fetch_detail(self, product_id: str) -> DetailPage:
-        response = self.paced_fetch(DETAIL_PATH.format(product_id=product_id), pace="detail")
+        response = self.fetch(DETAIL_PATH.format(product_id=product_id), pace="detail")
         return parse_detail_page(response.text)
 
     # NIT sale notice
@@ -134,8 +118,7 @@ class C1Scraper(BaseScraper):
         The site serves these only with the auction's detail page as Referer, the way a
         browser click does.used for NIT zips only.
         """
-        self.rate_limiter.pace = "detail"  # type: ignore[attr-defined]
-        self.rate_limiter.wait(should_stop=self.rate_limit_should_stop)
+        self.rate_limiter.wait(pace="detail", should_stop=self.rate_limit_should_stop)
         self.logger.info("Fetching NIT: %s", zip_url)
         try:
             data = self.download(

@@ -170,4 +170,15 @@ def test_per_scraper_rate_limit_is_applied(settings):
         _env_file=None,
     )
     scraper = DummyScraper(tuned)
-    assert scraper.rate_limiter.delay == pytest.approx(0.2)
+    assert scraper.rate_limiter.listing_delay_seconds == pytest.approx(0.2)
+    assert scraper.rate_limiter.detail_delay_seconds == pytest.approx(0.2)
+
+
+def test_fetch_waits_with_the_requested_pace(settings):
+    scraper = DummyScraper(settings)
+    paces: list[str] = []
+    scraper.rate_limiter.wait = lambda *, pace, should_stop=None: paces.append(pace)  # type: ignore[method-assign]
+    with patch("utils.http_client.urlopen", return_value=_mock_urlopen_response()):
+        scraper.fetch("/a")
+        scraper.fetch("/b", pace="detail")
+    assert paces == ["listing", "detail"]

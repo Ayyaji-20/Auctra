@@ -9,7 +9,7 @@ from scrapers.base.exceptions import FetchError, ScrapeError
 from utils.http_client import HttpClient, HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
 from utils.logger import get_logger, redact_url
-from utils.rate_limiter import RateLimiter
+from utils.rate_limiter import RequestPace, TieredRateLimiter
 
 
 class BaseScraper:
@@ -42,8 +42,9 @@ class BaseScraper:
             )
 
         jitter_min, jitter_max = self.resolve_request_jitter(settings)
-        self.rate_limiter = RateLimiter(
-            self.resolve_request_delay_seconds(settings),
+        self.rate_limiter = TieredRateLimiter(
+            listing_delay_seconds=self.resolve_request_delay_seconds(settings),
+            detail_delay_seconds=self.resolve_detail_delay_seconds(settings),
             jitter_min_seconds=jitter_min,
             jitter_max_seconds=jitter_max,
         )
@@ -61,6 +62,9 @@ class BaseScraper:
     def resolve_request_delay_seconds(self, settings: Settings) -> float:
         # Sources may override the app-level delay.
         return settings.get_request_delay_seconds(self.scraper_name)
+
+    def resolve_detail_delay_seconds(self, settings: Settings) -> float:
+        return self.resolve_request_delay_seconds(settings)
 
     def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
         return 0.0, 0.0
@@ -84,12 +88,13 @@ class BaseScraper:
         path: str = "",
         *,
         method: str = "GET",
+        pace: RequestPace = "listing",
         headers: dict[str, str] | None = None,
         params: dict[str, QueryParamValue] | None = None,
         body: JsonValue = None,
         form_data: dict[str, str] | None = None,
     ) -> HttpResponse:
-        self.rate_limiter.wait(should_stop=self.rate_limit_should_stop)
+        self.rate_limiter.wait(pace=pace, should_stop=self.rate_limit_should_stop)
 
         req_headers = self.build_headers()
         if headers:

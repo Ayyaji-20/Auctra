@@ -5,7 +5,6 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar
-from urllib.parse import urlencode
 
 from config.settings import Settings
 from ingestion.assets import RecordAssetUploader
@@ -13,7 +12,7 @@ from ingestion.v1.batching import BatchBuffer, BatchRunSummary
 from ingestion.v1.inventory import DiscoveryInventory
 from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
-from scrapers.base.exceptions import FetchError, ScrapeError
+from scrapers.base.exceptions import ScrapeError
 from scrapers.crawl.checkpoint import CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.run_metrics import RunMetrics, record_source_http_retry
 from scrapers.crawl.run_state import CrawlRunState
@@ -51,10 +50,8 @@ from scrapers.workers.session import WorkerRunSession
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workqueue.base import PropertyWorkQueue
-from utils.http_client import HttpError, HttpResponse
-from utils.json_types import JsonValue, QueryParamValue
-from utils.logger import redact_url
-from utils.rate_limiter import RequestPace, TieredRateLimiter
+from utils.http_client import HttpResponse
+from utils.json_types import JsonValue
 
 
 class BaankNetScraper(BaseScraper):
@@ -95,12 +92,6 @@ class BaankNetScraper(BaseScraper):
         self._drained_auctions: list[AuctionSubmission] = []
         self._asset_uploader: RecordAssetUploader | None = None
         self._active_queue_processor: PropertyWorkQueueProcessor | None = None
-        self._request_pacing = TieredRateLimiter(
-            listing_delay_seconds=self.source_config.listing_request_delay_seconds,
-            detail_delay_seconds=self.source_config.detail_request_delay_seconds,
-            jitter_min_seconds=self.source_config.jitter_min_seconds,
-            jitter_max_seconds=self.source_config.jitter_max_seconds,
-        )
 
     # Crawl filters come from source_config only.
 
@@ -139,57 +130,14 @@ class BaankNetScraper(BaseScraper):
     def resolve_request_delay_seconds(self, settings: Settings) -> float:
         return self.source_config.listing_request_delay_seconds
 
+    def resolve_detail_delay_seconds(self, settings: Settings) -> float:
+        return self.source_config.detail_request_delay_seconds
+
     def resolve_request_jitter(self, settings: Settings) -> tuple[float, float]:
         return (
             self.source_config.jitter_min_seconds,
             self.source_config.jitter_max_seconds,
         )
-
-    def fetch(
-        self,
-        path: str = "",
-        *,
-        method: str = "GET",
-        pace: RequestPace = "listing",
-        headers: dict[str, str] | None = None,
-        params: dict[str, QueryParamValue] | None = None,
-        body: JsonValue = None,
-    ) -> HttpResponse:
-        self._request_pacing.wait(
-            pace=pace,
-            should_stop=self.rate_limit_should_stop,
-        )
-
-        req_headers = self.build_headers()
-        if headers:
-            req_headers.update(headers)
-
-        actual_params = self.build_params() if params is None else params
-        if actual_params:
-            query_string = urlencode(
-                {key: str(value) for key, value in actual_params.items()}
-            )
-            separator = "&" if "?" in path else "?"
-            path = f"{path}{separator}{query_string}"
-
-        logged_url = redact_url(
-            f"{self.endpoint.rstrip('/')}/{path.lstrip('/')}" if path else self.endpoint
-        )
-        self.logger.info("Fetching: %s %s", method, logged_url)
-
-        try:
-            method_upper = method.upper()
-            if method_upper == "GET":
-                return self.http.get(path, headers=req_headers)
-            if method_upper == "POST":
-                actual_body = self.build_payload() if body is None else body
-                return self.http.post(path, body=actual_body, headers=req_headers)
-            raise ValueError(f"Unsupported HTTP method: {method}")
-        except HttpError as exc:
-            self.logger.error("HTTP fetch failed: %s", exc)
-            raise FetchError(
-                f"HTTP request failed: {exc}", status_code=exc.status_code
-            ) from exc
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)

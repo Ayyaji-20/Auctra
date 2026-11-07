@@ -113,13 +113,13 @@ def test_detail_requests_use_detail_pacing(settings):
     site = FakeSite([make_row(7, 500_000)])
     scraper = fake_scraper(settings, site)
     paces: list[str] = []
-    original = scraper.rate_limiter.tiered.wait  # type: ignore[attr-defined]
+    original = scraper.rate_limiter.wait
 
     def record(*, pace, should_stop=None):
         paces.append(pace)
         original(pace=pace, should_stop=should_stop)
 
-    scraper.rate_limiter.tiered.wait = record  # type: ignore[attr-defined]
+    scraper.rate_limiter.wait = record  # type: ignore[method-assign]
     scraper.listing_page(0, 1, 0)
     scraper.fetch_detail("100007")
     assert paces == ["listing", "detail"]
