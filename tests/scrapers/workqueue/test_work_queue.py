@@ -6,7 +6,7 @@ import pytest
 
 from scrapers.workers.failure_policy import WorkFailureAction, classify_work_failure
 from scrapers.workqueue.backoff import release_delay_seconds
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import KIND_ENUMERATION_COMPLETE, PropertyWorkItem
 
 
@@ -98,12 +98,13 @@ def test_dead_letter_envelope():
     )
     queue.enqueue_many([item])
     received = queue.receive(max_messages=1)[0]
-    queue.dead_letter(
+    queue.publish_dead_letter(
         received,
         reason="TEST",
         error_code="PERMANENT",
         error_message="boom",
     )
+    queue.delete([received.receipt_handle])
     assert len(queue.dead_letters) == 1
     assert queue.pending_count() == 0
     body = queue.dead_letters[0]

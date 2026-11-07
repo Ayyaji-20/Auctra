@@ -165,3 +165,26 @@ Repo: `auctra-scrapers` at `5792a6b` (after the C1 merge). Read-only review; not
 - **Status C:** 2 scripts.
 - **Duplication:** 17 clusters.
 - **Dependencies:** 6 dev packages in the runtime requirements and 1 undeclared direct dependency.
+
+## Done in phase 1
+
+- **Removed (status A):**
+  - all items in section 1, except `LocalJsonBatchSink._written`, which is still read to build the run summary (`local_json.py:99`); only the unused `written_batches` property went;
+  - the processor's unused lease imports, the dead `failed` list and the constant `may_report_run_complete` call;
+  - `classify_areas`, inlined;
+  - the unused `start_discovery_progress` parameters;
+  - indirect re-imports: `RunFailureContext`, `map_indian_state` and two unused names in `baank_net/scraper.py`.
+- **Removed or moved (status B):**
+  - the legacy `BaseScraper.run` / `scrape` / `parse_response` / `_validate` path and C1's stub `scrape`/`parse_response`. BaankNet's own `scrape(should_continue=...)` stays, because the run command uses it. Tests that called `scraper.run()` now call `scraper.scrape()`;
+  - `dead_letter()` on the protocol, SQS and in-memory queues. Its envelope test now uses `publish_dead_letter` + `delete`;
+  - the `authoritative_recover_fn` hook and its test;
+  - `InMemoryPropertyWorkQueue` moved to `tests/support/in_memory_queue.py`.
+- **Kept on purpose:**
+  - `baank_net/e2e_reconcile.py`, because the operator snippet in `docs/BAANKNET_OPERATIONS_RUNBOOK.md:109` imports it (a documented workflow);
+  - C1 `upload_assets`, needed by the planned C1 listener.
+- **Left for phase 3:** that phase moves or rewrites these modules, so removing them now would mean rewriting tests twice.
+  - BaankNet `parse_response`, `_map_listing_refs`, `_extract_properties`, `_try_map_item` and `_effective_batch_size`. Their tests cover page parsing and mapping.
+  - The checkpoint, coordinator, sink and lease test-only helpers.
+- **Not touched:**
+  - status C tools;
+  - unused imports that already existed in some test files.

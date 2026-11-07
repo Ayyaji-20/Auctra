@@ -17,7 +17,7 @@ from scrapers.workers.processor import PropertyWorkQueueProcessor
 from scrapers.workers.session import WorkerRunSession
 from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
 
 

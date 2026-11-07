@@ -18,7 +18,7 @@ def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch, request):
     """Keep BaankNet tests offline unless a case opts into real SQS."""
     if request.node.get_closest_marker("integration") is not None:
         return
-    from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+    from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 
     def _default_queue():
         return InMemoryPropertyWorkQueue()

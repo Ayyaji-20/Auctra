@@ -301,22 +301,6 @@ class SqsPropertyWorkQueue:
             MessageBody=json.dumps(envelope, separators=(",", ":")),
         )
 
-    def dead_letter(
-        self,
-        item: ReceivedWorkItem,
-        *,
-        reason: str,
-        error_code: str,
-        error_message: str,
-    ) -> None:
-        self.publish_dead_letter(
-            item,
-            reason=reason,
-            error_code=error_code,
-            error_message=error_message,
-        )
-        self.delete([item.receipt_handle])
-
     def receive_dead_letter(
         self, *, max_messages: int = 10
     ) -> list[ReceivedWorkItem]:

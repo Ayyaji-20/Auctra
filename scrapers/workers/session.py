@@ -524,7 +524,6 @@ class WorkerSessionRegistry:
         open_session: Callable[[str], WorkerRunSession],
         logger: logging.Logger,
         shutdown: ShutdownSignal,
-        authoritative_recover_fn: Callable[[str], WorkerRunSession | None] | None = None,
         control: WorkerControl | None = None,
         recovery_dir: Path | None = None,
     ) -> None:
@@ -534,7 +533,6 @@ class WorkerSessionRegistry:
         self._open_session = open_session
         self._logger = logger
         self._shutdown = shutdown
-        self._authoritative_recover_fn = authoritative_recover_fn
         self._sessions: dict[str, WorkerRunSession] = {}
         self._blocked_runs: set[str] = set()
 
@@ -574,18 +572,6 @@ class WorkerSessionRegistry:
                 f"Run {client_run_id} requires ownership/submission reconciliation from {path.parent}"
             )
         if client_run_id in self._blocked_runs:
-            if self._authoritative_recover_fn is not None:
-                recovered = self._authoritative_recover_fn(client_run_id)
-                if recovered is not None:
-                    self._blocked_runs.discard(client_run_id)
-                    if self._control is not None:
-                        recovered.bind_control(self._control)
-                    self._sessions[client_run_id] = recovered
-                    self._logger.info(
-                        "Authoritatively recovered session for run %s from backend evidence",
-                        client_run_id,
-                    )
-                    return recovered
             raise OutcomeStoreError(
                 f"Run {client_run_id} is blocked due to corrupt outcome store"
             )
@@ -621,18 +607,6 @@ class WorkerSessionRegistry:
                 client_run_id,
                 exc,
             )
-            if self._authoritative_recover_fn is not None:
-                recovered = self._authoritative_recover_fn(client_run_id)
-                if recovered is not None:
-                    self._blocked_runs.discard(client_run_id)
-                    if self._control is not None:
-                        recovered.bind_control(self._control)
-                    self._sessions[client_run_id] = recovered
-                    self._logger.info(
-                        "Authoritatively recovered session for run %s from backend evidence",
-                        client_run_id,
-                    )
-                    return recovered
             raise
         if self._control is not None:
             session.bind_control(self._control)

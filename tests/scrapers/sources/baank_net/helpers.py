@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "baanknet"
 

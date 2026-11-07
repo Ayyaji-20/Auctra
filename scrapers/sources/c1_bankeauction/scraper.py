@@ -215,18 +215,3 @@ class C1Scraper(BaseScraper):
         detail = self.fetch_detail(row.product_id)
         source_url = canonical_detail_url(row.category, row.sub_category, row.city, row.product_id)
         return map_c1_auction(row, detail, source_url=source_url)
-
-    # BaseScraper contract
-
-    def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
-        raise NotImplementedError("C1 has no single listing response; use discover() and process()")
-
-    def scrape(self) -> list[AuctionSubmission]:
-        auctions: list[AuctionSubmission] = []
-        for row in self.discover().rows:
-            mapped = self.process(row)
-            if isinstance(mapped, MappingIssue):
-                self.logger.warning("Skipped event %s: %s", mapped.event_id, mapped.reason)
-                continue
-            auctions.append(mapped)
-        return auctions

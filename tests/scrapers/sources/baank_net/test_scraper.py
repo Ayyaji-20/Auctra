@@ -255,7 +255,7 @@ def test_run_returns_auctions_without_discoveries_file(
 
     scraper = BaankNetScraper(baank_settings, source_config=baank_source_config)
 
-    auctions = scraper.run()
+    auctions = scraper.scrape()
 
     assert mock_urlopen.call_count == len(side_effect)
     assert len(auctions) == 1
@@ -279,7 +279,7 @@ def test_run_raises_scrape_error_on_http_failure(mock_urlopen):
     scraper = make_scraper(app_settings=settings)
 
     with pytest.raises(ScrapeError, match="HTTP request failed"):
-        scraper.run()
+        scraper.scrape()
 
     discovery = scraper.last_discovery
     assert discovery is not None

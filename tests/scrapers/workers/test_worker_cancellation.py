@@ -18,7 +18,7 @@ from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.workqueue.lease import LeaseResolution
 from scrapers.workqueue.models import PropertyWorkItem
 

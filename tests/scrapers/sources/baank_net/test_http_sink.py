@@ -192,7 +192,7 @@ def test_http_sink_run_submits_batches_and_records_crawl_run_id(tmp_path, confir
         "utils.binary_http.urlopen",
         side_effect=urlopen_side_effect,
     ):
-        scraper.run()
+        scraper.scrape()
 
     ingestion_calls = [call for call in calls if BASE_URL in call]
     assert ingestion_calls[0] == f"POST {BASE_URL}/api/v1/ingestion/runs"
@@ -327,4 +327,4 @@ def test_batch_handoff_failure_does_not_complete_run(tmp_path):
         side_effect=urlopen_side_effect,
     ):
         with pytest.raises(ScrapeError):
-            scraper.run()
+            scraper.scrape()

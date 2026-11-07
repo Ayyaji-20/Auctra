@@ -105,7 +105,7 @@ def test_handoff_failure_preserves_checkpoint(
         return_value=mock_urlopen_response(body=json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError):
-            scraper.run()
+            scraper.scrape()
 
     assert scraper.last_handoff_failure is not None
     failure = scraper.last_handoff_failure
@@ -141,7 +141,7 @@ def test_handoff_failure_does_not_submit_trailing_batches(
         return_value=mock_urlopen_response(body=json.dumps(page).encode()),
     ):
         with pytest.raises(ScrapeError):
-            scraper.run()
+            scraper.scrape()
 
     assert sink.sequences == [1, 2]
     assert 3 not in sink.sequences

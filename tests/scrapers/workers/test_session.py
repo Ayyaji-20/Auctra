@@ -19,7 +19,7 @@ from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import OutcomeStoreError, RunOutcomeStore
 from scrapers.workqueue.heartbeat import WorkerControl
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.workqueue.lease import (
     MessageLease,
     OwnershipUncertainError,
@@ -389,43 +389,6 @@ def test_registry_on_idle_blocks_finalization_for_blocked_runs():
     session.try_report_run_complete.assert_not_called()
     assert "run-blocked" in registry._sessions
     assert registry.is_blocked("run-blocked")
-
-
-def test_registry_authoritative_recovery_from_backend_evidence(tmp_path: Path):
-    corrupt_file = tmp_path / "run-rec.processed.json"
-    corrupt_file.write_text("{bad-json", encoding="utf-8")
-
-    logger = MagicMock()
-    def failing_open(client_run_id: str):
-        RunOutcomeStore(corrupt_file)
-
-    recovered_session = MagicMock()
-    recovered_session.client_run_id = "run-rec"
-    recovered_session.corrupted_outcome_store = False
-    recovered_session.batch_buffer.unconfirmed_handoff = None
-    recovered_session.handoff_failed = False
-
-    recovery_hook = MagicMock()
-
-    registry = WorkerSessionRegistry(
-        open_session=failing_open,
-        logger=logger,
-        shutdown=ShutdownSignal(),
-        authoritative_recover_fn=recovery_hook,
-    )
-
-    # When recovery hook returns None, run remains blocked
-    recovery_hook.return_value = None
-    with pytest.raises(OutcomeStoreError):
-        registry.session_for("run-rec")
-    assert registry.is_blocked("run-rec")
-
-    # When authoritative recovery returns recovered session from backend
-    recovery_hook.return_value = recovered_session
-    session = registry.session_for("run-rec")
-    assert session is recovered_session
-    assert not registry.is_blocked("run-rec")
-    assert registry.session_for("run-rec") is recovered_session
 
 
 def test_session_flush_carries_structured_accept_result_to_processor():

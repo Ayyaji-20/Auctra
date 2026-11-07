@@ -59,7 +59,7 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(*responses),
     ):
-        auctions = scraper.run()
+        auctions = scraper.scrape()
 
     assert len(auctions) == 2
     assert scraper.last_batch_run is not None
@@ -119,7 +119,7 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
         "utils.http_client.urlopen",
         return_value=mock_urlopen_response(body=json.dumps(empty_page).encode("utf-8")),
     ):
-        auctions = scraper.run()
+        auctions = scraper.scrape()
 
     assert auctions == []
     assert scraper.last_batch_run is not None
@@ -155,7 +155,7 @@ def test_scrape_with_unexpected_empty_page_with_nonzero_total_stops_incomplete(t
         return_value=mock_urlopen_response(body=json.dumps(anomalous_page).encode("utf-8")),
     ):
         with pytest.raises(ScrapeError, match="Persistent anomaly"):
-            scraper.run()
+            scraper.scrape()
 
 
 def test_batch_size_respects_source_override_and_contract_cap():
@@ -197,7 +197,7 @@ def test_scrape_writes_run_summary_on_discovery_failure(tmp_path):
         side_effect=side_effect,
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
-            scraper.run()
+            scraper.scrape()
 
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.batch_count == 2

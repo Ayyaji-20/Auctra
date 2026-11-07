@@ -19,7 +19,7 @@ from scrapers.workers.processor import (
 )
 from scrapers.workers.stores import RunOutcomeStore
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.workqueue.lease import (
     LeaseResolution,
     MessageLease,

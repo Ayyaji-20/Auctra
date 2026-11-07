@@ -62,7 +62,7 @@ def test_injected_in_memory_sink_receives_batches_without_filesystem(tmp_path):
         "utils.http_client.urlopen",
         return_value=_mock_urlopen_response(body=json.dumps(page1).encode("utf-8")),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert len(sink.batches) == 2
     assert sink.batches[0][1].sequence == 1

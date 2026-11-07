@@ -86,7 +86,7 @@ def test_page_boundary_flush_sends_partial_batch_and_updates_checkpoint(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(page1_body),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert sink.sequences == [1]
     assert sink.record_counts == [2]
@@ -185,7 +185,7 @@ def test_resume_aligns_starting_sequence_with_server(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(page2_body),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert sink.sequences == [2]
     checkpoint = store.load(run_id)

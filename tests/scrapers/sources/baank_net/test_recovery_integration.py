@@ -18,7 +18,7 @@ from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
 from scrapers.crawl.run_state import CrawlRunState
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from scrapers.workqueue.in_memory import InMemoryPropertyWorkQueue
+from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from services.auctra_api import ApiTransportError
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
@@ -250,7 +250,7 @@ def test_crash_after_acceptance_before_page_checkpoint(
             json.dumps(page2).encode(),
         ),
     ):
-        resume_scraper.run()
+        resume_scraper.scrape()
 
     assert resume_sink.submissions[0][2] == 3
     replayed_keys = {submission[0] for submission in resume_sink.submissions}
@@ -279,7 +279,7 @@ def test_handoff_failure_preserves_unaccepted_checkpoint(
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError):
-            scraper.run()
+            scraper.scrape()
 
     checkpoint = store.load(scraper.last_checkpoint.client_run_id)
     assert checkpoint is not None
@@ -307,7 +307,7 @@ def test_scrape_retries_503_with_same_idempotency_key(
             json.dumps(page2).encode(),
         ),
     ):
-        scraper.run()
+        scraper.scrape()
 
     run_id = scraper.last_batch_run.client_run_id
     first_batch_key = f"{run_id}:0001"
@@ -335,7 +335,7 @@ def test_scrape_retries_timeout_with_same_idempotency_key(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
-        scraper.run()
+        scraper.scrape()
 
     run_id = scraper.last_batch_run.client_run_id
     first_batch_key = f"{run_id}:0001"
@@ -369,7 +369,7 @@ def test_mid_page_handoff_failure_preserves_checkpoint(
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
         with pytest.raises(ScrapeError):
-            scraper.run()
+            scraper.scrape()
 
     assert sink.sequences == [1, 2]
     assert 3 not in sink.sequences
@@ -408,7 +408,7 @@ def test_resume_after_handoff_failure_requires_reconciliation(
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError):
-            fail_scraper.run()
+            fail_scraper.scrape()
 
     run_id = fail_scraper.last_checkpoint.client_run_id
     checkpoint = store.load(run_id)
@@ -430,7 +430,7 @@ def test_resume_after_handoff_failure_requires_reconciliation(
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError, match="reconciliation"):
-            resume_scraper.run()
+            resume_scraper.scrape()
 
     assert sink.submissions == []
 
@@ -448,7 +448,7 @@ def test_scrape_fails_on_pagination_loop(
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
         with pytest.raises(ScrapeError, match="pagination loop"):
-            scraper.run()
+            scraper.scrape()
 
     checkpoint = store.load(scraper.last_checkpoint.client_run_id)
     assert checkpoint is not None
@@ -483,7 +483,7 @@ def test_scrape_skips_duplicate_listing_in_one_run(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
-        scraper.run()
+        scraper.scrape()
 
     run_id = scraper.last_batch_run.client_run_id
     del run_id
@@ -517,7 +517,7 @@ def test_scrape_keeps_valid_records_when_one_listing_malformed(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page).encode()),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert len(sink.submissions) == 2
     assert {submission[3] for submission in sink.submissions} == {1}
@@ -575,7 +575,7 @@ def test_restart_from_checkpoint_skips_completed_page(
         "utils.http_client.urlopen",
         side_effect=side_effect,
     ) as mock_urlopen:
-        scraper.run()
+        scraper.scrape()
 
     assert mock_urlopen.call_count == len(side_effect)
     assert sink.submissions[0][2] == 3
@@ -627,7 +627,7 @@ def test_resume_replays_accepted_batches_with_same_idempotency_keys(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(json.dumps(page1).encode()),
     ):
-        scraper.run()
+        scraper.scrape()
 
     expected_keys = [f"{run_id}:0001", f"{run_id}:0002"]
     assert [submission[0] for submission in sink.submissions] == expected_keys

@@ -73,7 +73,7 @@ def test_scrape_creates_and_finalizes_checkpoint_on_success(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(*responses),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert scraper.last_batch_run is not None
     run_id = scraper.last_batch_run.client_run_id
@@ -101,7 +101,7 @@ def test_scrape_keeps_checkpoint_when_discovery_fails(
         side_effect=side_effect,
     ):
         with pytest.raises(ScrapeError, match="pagination envelope mismatch"):
-            scraper.run()
+            scraper.scrape()
 
     assert scraper.last_batch_run is not None
     run_id = scraper.last_batch_run.client_run_id
@@ -158,7 +158,7 @@ def test_resume_continues_from_saved_checkpoint(
         "utils.http_client.urlopen",
         side_effect=side_effect,
     ) as mock_urlopen:
-        auctions = scraper.run()
+        auctions = scraper.scrape()
 
     assert mock_urlopen.call_count == len(side_effect)
     assert len(auctions) == 2
@@ -178,7 +178,7 @@ def test_resume_rejects_missing_checkpoint(
     )
     scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="no checkpoint"):
-        scraper.run()
+        scraper.scrape()
 
 
 def test_resume_rejects_corrupt_checkpoint(
@@ -195,7 +195,7 @@ def test_resume_rejects_corrupt_checkpoint(
     )
     scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="Cannot resume crawl run"):
-        scraper.run()
+        scraper.scrape()
 
 
 def test_resume_rejects_incompatible_scope(
@@ -220,7 +220,7 @@ def test_resume_rejects_incompatible_scope(
     )
     scraper = BaankNetScraper(settings, source_config=checkpoint_source_config)
     with pytest.raises(ScrapeError, match="crawl scope"):
-        scraper.run()
+        scraper.scrape()
 
 
 def test_scrape_keeps_checkpoint_on_keyboard_interrupt(
@@ -318,7 +318,7 @@ def test_resume_accumulates_discovered_count_on_checkpoint(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(page2_body),
     ):
-        resume_scraper.run()
+        resume_scraper.scrape()
 
     completed = store.load(run_id)
     assert completed is not None
@@ -368,7 +368,7 @@ def test_resume_replays_same_page_with_original_batch_sequences(
         "utils.http_client.urlopen",
         side_effect=urlopen_side_effect_for_scrape(page1_body),
     ):
-        scraper.run()
+        scraper.scrape()
 
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.batch_sequences == [1, 2]

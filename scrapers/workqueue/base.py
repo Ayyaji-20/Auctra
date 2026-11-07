@@ -25,15 +25,6 @@ class PropertyWorkQueue(Protocol):
         error_message: str,
     ) -> None: ...
 
-    def dead_letter(
-        self,
-        item: ReceivedWorkItem,
-        *,
-        reason: str,
-        error_code: str,
-        error_message: str,
-    ) -> None: ...
-
     def receive_dead_letter(
         self, *, max_messages: int = 10
     ) -> list[ReceivedWorkItem]: ...
