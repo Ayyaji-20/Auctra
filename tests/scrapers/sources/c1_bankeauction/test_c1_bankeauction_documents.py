@@ -7,7 +7,11 @@ import pytest
 
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.c1_bankeauction import documents
-from scrapers.sources.c1_bankeauction.documents import NoticeError, extract_notice_pdfs
+from scrapers.sources.c1_bankeauction.documents import (
+    NoticeError,
+    NoticeUnavailable,
+    extract_notice_pdfs,
+)
 from tests.scrapers.sources.c1_bankeauction.helpers import FakeSite, fake_scraper
 from utils.http_client import HttpError
 
@@ -118,3 +122,38 @@ def test_fetch_notice_turns_failures_into_scrape_errors(settings):
     scraper.download = failing
     with pytest.raises(ScrapeError, match="download failed"):
         scraper.fetch_notice("https://example.test/x.zip", "1")
+
+
+@pytest.mark.parametrize(
+    ("error", "transient"),
+    [
+        (HttpError("gone", status_code=404), False),
+        (HttpError("busy", status_code=503), True),
+        (HttpError("rate limited", status_code=429), True),
+        (HttpError("connection reset"), True),
+    ],
+)
+def test_fetch_notice_says_whether_a_failure_is_worth_retrying(settings, error, transient):
+    scraper = fake_scraper(settings, FakeSite([]))
+
+    def failing(url, **kwargs):
+        raise error
+
+    scraper.download = failing
+    with pytest.raises(NoticeUnavailable) as caught:
+        scraper.fetch_notice("https://example.test/x.zip", "1")
+    assert caught.value.transient is transient
+
+
+def test_an_unusable_zip_is_never_worth_retrying(settings):
+    scraper = fake_scraper(settings, FakeSite([]))
+    scraper.download = lambda url, **kwargs: b"<h3>Invalid: Unauthorize Access</h3>"
+    with pytest.raises(NoticeUnavailable) as caught:
+        scraper.fetch_notice("https://example.test/x.zip", "1")
+    assert caught.value.transient is False
+
+
+def test_total_size_is_counted_from_the_bytes_actually_read(monkeypatch):
+    monkeypatch.setattr(documents, "MAX_TOTAL_UNCOMPRESSED", len(PDF) * 2 + 4)
+    with pytest.raises(NoticeError, match="expands beyond"):
+        extract_notice_pdfs(make_zip({"a.pdf": PDF + b"x" * 3, "b.pdf": PDF + b"x" * 3, "c.pdf": PDF}))

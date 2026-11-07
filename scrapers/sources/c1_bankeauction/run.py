@@ -103,7 +103,7 @@ def run_once(
         return result
 
     result.problems = list(discovery.problems)
-    capped = bool(limit) and any("listing cap" in p for p in discovery.problems)
+    capped = discovery.capped
 
     for row in discovery.rows:
         try:
@@ -125,7 +125,7 @@ def run_once(
         deliver(buffer.add(wire))
     deliver(buffer.flush())
 
-    other_problems = [p for p in discovery.problems if "listing cap" not in p]
+    other_problems = [p for p in discovery.problems if not (capped and p.endswith("-listing cap"))]
     if other_problems:
         run_state, result.exit_code = "partial", PARTIAL
     elif capped:
