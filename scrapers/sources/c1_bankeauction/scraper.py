@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from typing import ClassVar
 from urllib.parse import urlencode
 
@@ -8,20 +9,21 @@ from config.settings import Settings
 from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
 from scrapers.base.exceptions import ScrapeError
+from scrapers.sources.c1_bankeauction.checkpoint import DISCOVERING, C1Checkpoint
 from scrapers.sources.c1_bankeauction.config import C1Config, load_c1_config
 from scrapers.sources.c1_bankeauction.constants import (
     DETAIL_PATH,
     LISTING_PATH,
-    MAX_LEAF_COUNT,
     SITE_ORIGIN,
     SOURCE_NAME,
-    STATES,
 )
 from scrapers.sources.c1_bankeauction.detail import DetailPage, parse_detail_page
+from scrapers.sources.c1_bankeauction.discovery import Discovery, discovery_problems
 from scrapers.sources.c1_bankeauction.documents import (
     MAX_ZIP_BYTES,
     NoticeBundle,
     NoticeError,
+    NoticeUnavailable,
     extract_notice_pdfs,
 )
 from scrapers.sources.c1_bankeauction.listing import (
@@ -34,13 +36,12 @@ from scrapers.sources.c1_bankeauction.listing import (
     unfiltered_query,
 )
 from scrapers.sources.c1_bankeauction.mapping import MappingIssue, map_c1_auction
-from scrapers.sources.c1_bankeauction.paging import page_leaf
-from scrapers.sources.c1_bankeauction.price_split import TOP_PAISE, Leaf, plan_leaves
 from scrapers.sources.c1_bankeauction.urls import canonical_detail_url, detail_fetch_url
 from utils.binary_http import OversizedAssetError, download_bytes
 from utils.http_client import HttpError
 
 USER_AGENT = "auctra-scrapers/c1-bankeauction"
+RETRYABLE_NOTICE_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 
 @dataclass
@@ -48,13 +49,12 @@ class DiscoveryResult:
     total: int
     rows: list[ListingRow]
     problems: list[str] = field(default_factory=list)
-    # Sum of the per-state counts. Can differ from total because auctions open and close
-    # during the hours-long crawl, so a gap is logged, not treated as a problem.
     state_total: int = 0
+    capped: bool = False
 
     @property
     def is_complete(self) -> bool:
-        return not self.problems
+        return not self.problems and not self.capped
 
 
 class C1Scraper(BaseScraper):
@@ -116,7 +116,7 @@ class C1Scraper(BaseScraper):
         """Download one NIT zip and return the PDFs inside.
 
         The site serves these only with the auction's detail page as Referer, the way a
-        browser click does.used for NIT zips only.
+        browser click does.
         """
         self.rate_limiter.wait(pace="detail", should_stop=self.rate_limit_should_stop)
         self.logger.info("Fetching NIT: %s", zip_url)
@@ -127,71 +127,53 @@ class C1Scraper(BaseScraper):
                 timeout=self.settings.http_timeout,
                 max_bytes=MAX_ZIP_BYTES,
             )
-        except (HttpError, OversizedAssetError) as exc:
-            raise ScrapeError(f"NIT download failed for {zip_url}: {exc}") from exc
+        except HttpError as exc:
+            transient = exc.status_code is None or exc.status_code in RETRYABLE_NOTICE_STATUSES
+            raise NoticeUnavailable(
+                f"NIT download failed for {zip_url}: {exc}", transient=transient
+            ) from exc
+        except OversizedAssetError as exc:
+            raise NoticeUnavailable(f"NIT download failed for {zip_url}: {exc}", transient=False) from exc
         try:
             return extract_notice_pdfs(data)
         except NoticeError as exc:
-            raise ScrapeError(f"NIT {zip_url} unusable: {exc}") from exc
+            raise NoticeUnavailable(f"NIT {zip_url} unusable: {exc}", transient=False) from exc
 
-    # The two jobs the daemon and worker split between them
+    def state_page(self, state_id: str, offset: int) -> ListingPage:
+        return self._listing(unfiltered_query(state_id), offset)
 
-    def discover(self, *, limit: int | None = None) -> DiscoveryResult:
-        """Every live auction row, found state by state so each row carries its state."""
+    def discover(self, *, limit: int | None = None, mode: str = "INVENTORY") -> DiscoveryResult:
+        """Every live auction row in one go (the one-shot run), each carrying its state."""
         limit = limit or self.source_config.max_listings
-        result = DiscoveryResult(total=self.live_total(), rows=[])
-        seen: set[str] = set()
-
-        for state_id, state_name in STATES:
-            wanted = limit - len(result.rows) if limit else None
-            for row in self._discover_state(state_id, state_name, result, wanted):
-                if row.event_id in seen:
-                    continue
-                seen.add(row.event_id)
-                result.rows.append(replace(row, state=state_name))
-                if limit and len(result.rows) >= limit:
-                    result.problems.append(f"stopped at the {limit}-listing cap")
-                    return result
-
-        if result.state_total != result.total:
-            self.logger.warning(
-                "States add up to %d auctions, live total was %d at the start",
-                result.state_total,
-                result.total,
-            )
-        return result
-
-    def _discover_state(
-        self, state_id: str, state_name: str, result: DiscoveryResult, wanted: int | None = None
-    ) -> list[ListingRow]:
-        """One state's rows: paged directly up to 1000 auctions, split by price above that."""
-        whole_query = unfiltered_query(state_id)
-        whole = self._listing(whole_query, 0)
-        result.state_total += whole.count
-        if whole.count == 0:
-            return []
-        if wanted is not None and len(whole.rows) >= wanted:
-            return whole.rows  # a capped development run already has enough
-
-        if whole.count <= MAX_LEAF_COUNT:
-            leaves = [Leaf(0, TOP_PAISE, whole.count, whole.rows)]
-
-            def fetch(_lo: int, _hi: int, offset: int) -> ListingPage:
-                return self._listing(whole_query, offset)
-        else:
-            def fetch(lo: int, hi: int, offset: int) -> ListingPage:
-                return self.listing_page(lo, hi, offset, state=state_id)
-
-            plan = plan_leaves(lambda lo, hi: fetch(lo, hi, 0), whole.count)
-            result.problems.extend(f"{state_name}: {p}" for p in plan.problems)
-            leaves = plan.leaves
-
+        now = datetime.now(timezone.utc).isoformat()
+        checkpoint = C1Checkpoint(
+            client_run_id="in-memory", mode=mode, status=DISCOVERING, started_at=now, updated_at=now
+        )
         rows: list[ListingRow] = []
-        for leaf in leaves:
-            leaf_result = page_leaf(leaf, fetch)
-            result.problems.extend(f"{state_name}: {p}" for p in leaf_result.problems)
-            rows.extend(leaf_result.rows)
-        return rows
+
+        def record(new_rows: list[ListingRow], state_name: str) -> None:
+            added = checkpoint.add_rows(new_rows, state_name)
+            rows.extend(replace(row, state=state_name) for row in added)
+
+        Discovery(
+            site=self,
+            checkpoint=checkpoint,
+            record=record,
+            save=lambda: None,
+            should_stop=lambda: False,
+            logger=self.logger,
+            limit=limit,
+        ).run()
+        problems = discovery_problems(checkpoint)
+        if checkpoint.capped:
+            problems.append(f"stopped at the {limit}-listing cap")
+        return DiscoveryResult(
+            total=checkpoint.live_total_at_start or 0,
+            rows=rows,
+            problems=problems,
+            state_total=checkpoint.state_total,
+            capped=checkpoint.capped,
+        )
 
     def process(self, row: ListingRow) -> AuctionSubmission | MappingIssue:
         """Fetch one auction's detail page and map it."""

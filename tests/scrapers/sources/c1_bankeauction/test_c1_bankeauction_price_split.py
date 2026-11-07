@@ -90,6 +90,12 @@ def test_plan_is_complete_when_leaves_sum_to_the_total():
 
 def test_plan_reports_a_moved_total_instead_of_retrying():
     site = FakeSite([10_00] * 20)
-    plan = plan_leaves(site.first_page, total=21)
+    plan = plan_leaves(site.first_page, total=25)
     assert not plan.is_complete
-    assert "sum to 20, total is 21" in plan.problems[0]
+    assert "sum to 20, total is 25" in plan.problems[0]
+
+
+def test_plan_tolerates_a_small_drift_from_auctions_closing_between_probes():
+    site = FakeSite([10_00] * 20)
+    plan = plan_leaves(site.first_page, total=22)
+    assert plan.is_complete

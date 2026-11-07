@@ -98,8 +98,13 @@ def plan_leaves(
                 f"{leaf.count} auctions at one price ({leaf.lo_paise} paise); "
                 "only the first 1000 are reachable"
             )
-    if plan.leaf_total != total:
+    if not within_tolerance(plan.leaf_total - total, total, floor=2):
         plan.problems.append(
             f"leaf counts sum to {plan.leaf_total}, total is {total}"
         )
     return plan
+
+
+def within_tolerance(difference: int, total: int, *, floor: int) -> bool:
+    """Auctions open and close between probes, so small count drifts are expected."""
+    return abs(difference) <= max(floor, total // 100)

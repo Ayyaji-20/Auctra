@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from ingestion.assets import RecordAssetUploader
 from models.auction import AuctionSubmission, DocumentRef
 from scrapers.base.exceptions import ScrapeError
-from scrapers.sources.c1_bankeauction.documents import NoticeBundle
+from scrapers.sources.c1_bankeauction.documents import NoticeBundle, NoticeUnavailable
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME
 
 
@@ -38,7 +38,10 @@ def upload_assets(
     uploader: RecordAssetUploader,
     fetcher: NoticeFetcher,
     logger: logging.Logger,
+    skip_transient_notice_errors: bool = True,
 ) -> AuctionSubmission:
+    """With skip_transient_notice_errors=False, a NIT that failed for a temporary reason raises
+    NoticeUnavailable so the caller can retry the whole auction later."""
     zips = [d for d in auction.documents if is_notice_zip(d)]
     # upload_record_assets replaces auction.documents, so keep the zips away from it
     auction.documents = [d for d in auction.documents if not is_notice_zip(d)]
@@ -49,6 +52,8 @@ def upload_assets(
         try:
             bundle = fetcher.fetch_notice(zip_doc.source_url, product_id)
         except ScrapeError as exc:
+            if isinstance(exc, NoticeUnavailable) and exc.transient and not skip_transient_notice_errors:
+                raise
             logger.warning(
                 "NIT skipped recordKey=%s error=%s (auction continues without it)",
                 record_key,
