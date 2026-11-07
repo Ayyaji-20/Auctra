@@ -106,8 +106,10 @@ Windows (PowerShell):
 **4. Install dependencies**
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
+
+Production hosts install only `requirements.txt` (no test tools).
 
 **5. Copy the local env template**
 
