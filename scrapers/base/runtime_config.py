@@ -134,6 +134,13 @@ class HttpRuntimeConfigClient:
                 f"HTTP runtime config requires AUCTRA_API_BASE_URL and "
                 f"{scraper_name.upper()}_SCRAPER_CREDENTIAL"
             )
+        return cls.for_credential(settings, credential)
+
+    @classmethod
+    def for_credential(cls, settings: Settings, credential: str) -> HttpRuntimeConfigClient:
+        base_url = settings.auctra_api_base_url
+        if not base_url or not credential:
+            raise ValueError("HTTP runtime config requires AUCTRA_API_BASE_URL and a scraper credential")
         config = ApiClientConfig(
             base_url=base_url,
             credential=credential,
