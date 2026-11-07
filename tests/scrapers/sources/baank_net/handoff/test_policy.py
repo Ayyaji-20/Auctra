@@ -59,3 +59,22 @@ def test_classifies_http_429_as_retryable():
         HttpError("rate limited", status_code=429, body="")
     )
     assert decision.action is HandoffAction.RETRY
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["IDEMPOTENCY_REQUEST_IN_PROGRESS", "IDEMPOTENCY_ALREADY_COMPLETED", "CONCURRENT_WRITE_CONFLICT"],
+)
+@pytest.mark.parametrize("server_says_retryable", [True, False])
+def test_idempotency_conflicts_that_a_retry_resolves_are_retried(code, server_says_retryable):
+    decision = classify_handoff_error(
+        ApiEnvelopeError("conflict", code=code, retryable=server_says_retryable, status_code=409)
+    )
+    assert decision.action is HandoffAction.RETRY
+
+
+def test_reused_idempotency_key_with_a_different_body_stays_permanent():
+    decision = classify_handoff_error(
+        ApiEnvelopeError("reused", code="IDEMPOTENCY_KEY_REUSED", retryable=True, status_code=409)
+    )
+    assert decision.action is HandoffAction.FAIL

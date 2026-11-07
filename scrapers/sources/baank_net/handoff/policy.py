@@ -47,10 +47,23 @@ _PERMANENT_ENVELOPE_CODES = frozenset(
 )
 
 
+# A retry of the same idempotency key succeeds or gets the stored reply; true even
+# against an API that still marks these non-retryable.
+_RETRYABLE_ENVELOPE_CODES = frozenset(
+    {
+        "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+        "IDEMPOTENCY_ALREADY_COMPLETED",
+        "CONCURRENT_WRITE_CONFLICT",
+    }
+)
+
+
 # Map transport/API failures to retry or terminal handoff behavior.
 def classify_handoff_error(exc: Exception) -> HandoffDecision:
     if isinstance(exc, ApiEnvelopeError):
-        retryable = exc.retryable and exc.code not in _PERMANENT_ENVELOPE_CODES
+        retryable = exc.code in _RETRYABLE_ENVELOPE_CODES or (
+            exc.retryable and exc.code not in _PERMANENT_ENVELOPE_CODES
+        )
         return HandoffDecision(
             action=HandoffAction.RETRY if retryable else HandoffAction.FAIL,
             error_code=exc.code,
