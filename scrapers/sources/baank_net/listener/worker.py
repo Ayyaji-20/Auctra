@@ -15,7 +15,7 @@ from scrapers.sources.baank_net.run.preflight import PreflightError, validate_ru
 from scrapers.sources.baank_net.listener.loop import PropertyWorkerLoop
 from scrapers.sources.baank_net.listener.processor import dead_letter_poison_message, dead_letter_received_message
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
 from scrapers.sources.baank_net.work_queue.backoff import release_delay_seconds
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
@@ -57,8 +57,8 @@ def _run_worker_loop(
     logger,
 ) -> None:
     queue = create_property_work_queue(settings, queue_name=source_config.sqs_queue_name)
-    shutdown = ShutdownSignal()
-    shutdown.install_handlers()
+    shutdown = ShutdownFlag()
+    shutdown.install()
     scraper = BaankNetScraper(settings, source_config=source_config)
     poison_metrics = RunMetrics()
 

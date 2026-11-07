@@ -19,7 +19,7 @@ from scrapers.base.schedule import (
     utc_now,
 )
 from scrapers.sources.baank_net.handoff import HandoffError
-from utils.interrupt_signals import install_interrupt_handlers
+from utils.shutdown import ShutdownFlag
 from utils.logger import get_logger
 
 
@@ -32,18 +32,6 @@ class DaemonState(str, Enum):
     RUN_CRAWL = "run_crawl"
 
 
-@dataclass
-class ShutdownController:
-    requested: bool = False
-
-    def install_handlers(self) -> None:
-        install_interrupt_handlers(self._on_signal)
-
-    def _on_signal(self, _signum: int, _frame: object) -> None:
-        self.requested = True
-        raise KeyboardInterrupt
-
-
 class RuntimeConfigSource(Protocol):
     def fetch(self) -> ScraperRuntimeConfig: ...
 
@@ -54,7 +42,7 @@ class DaemonContext:
 
     config: DaemonConfig
     run_crawl: Callable[[], None]
-    shutdown: ShutdownController = field(default_factory=ShutdownController)
+    shutdown: ShutdownFlag = field(default_factory=ShutdownFlag)
     logger: logging.Logger = field(default_factory=lambda: get_logger("daemon"))
     now_fn: Callable[[], datetime] = utc_now
     sleep_fn: Callable[[float], None] = time.sleep
@@ -75,7 +63,7 @@ class DaemonContext:
 
 def sleep_polling_interval(
     seconds: int,
-    shutdown: ShutdownController,
+    shutdown: ShutdownFlag,
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
     monotonic_fn: Callable[[], float] = time.monotonic,
@@ -96,7 +84,7 @@ def resolve_daemon_state(
     runtime: ScraperRuntimeConfig | None,
     *,
     now: datetime,
-    shutdown: ShutdownController,
+    shutdown: ShutdownFlag,
 ) -> DaemonState:
     if shutdown.requested:
         return DaemonState.SHUTDOWN
@@ -168,7 +156,7 @@ def handle_run_crawl(
         ctx.sleep_until_next_poll()
         return
     except KeyboardInterrupt:
-        ctx.shutdown.requested = True
+        ctx.shutdown.request()
         return
     ctx.logger.info(
         "Crawl finished; sleeping %ss before next config poll",
@@ -207,7 +195,7 @@ def run_daemon_loop(
     config_client: RuntimeConfigSource,
     run_crawl: Callable[[], None],
     logger_name: str,
-    shutdown: ShutdownController | None = None,
+    shutdown: ShutdownFlag | None = None,
     now_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     maintenance_callback: Callable[[], None] | None = None,
@@ -216,13 +204,13 @@ def run_daemon_loop(
     ctx = DaemonContext(
         config=daemon_config,
         run_crawl=run_crawl,
-        shutdown=shutdown or ShutdownController(),
+        shutdown=shutdown or ShutdownFlag(),
         logger=get_logger(logger_name),
         now_fn=now_fn or utc_now,
         sleep_fn=sleep_fn or time.sleep,
     )
     if shutdown is None:
-        ctx.shutdown.install_handlers()
+        ctx.shutdown.install()
 
     ctx.logger.info(
         "Daemon starting (poll=%ss, checkpointMaxAge=%sh)",
@@ -247,7 +235,7 @@ def run_daemon_loop(
             monotonic_fn=ctx.monotonic_fn,
         )
     except KeyboardInterrupt:
-        ctx.shutdown.requested = True
+        ctx.shutdown.request()
 
     ctx.logger.warning("Daemon shutting down")
 

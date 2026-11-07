@@ -15,7 +15,7 @@ from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
@@ -225,7 +225,7 @@ def test_session_registry_discards_cancelled_session_on_idle(tmp_path: Path):
     registry = WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
     registry.session_for("run-cancelled")
     assert len(registry.all_sessions()) == 1

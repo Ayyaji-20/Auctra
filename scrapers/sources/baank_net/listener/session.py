@@ -31,7 +31,7 @@ from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net.listener.message_handler import extract_dlq_identity
 from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
 from scrapers.sources.baank_net.listener.recovery import recovery_evidence
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError
@@ -523,7 +523,7 @@ class WorkerSessionRegistry:
         *,
         open_session: Callable[[str], WorkerRunSession],
         logger: logging.Logger,
-        shutdown: ShutdownSignal,
+        shutdown: ShutdownFlag,
         control: WorkerControl | None = None,
         recovery_dir: Path | None = None,
     ) -> None:

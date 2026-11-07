@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from config.settings import Settings
-from scrapers.sources.baank_net.daemon_loop import ShutdownController
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from services.auctra_api.runtime_config import (
@@ -91,7 +91,7 @@ def _build_page_policy_check(
 
 
 def _build_should_continue(
-    shutdown: ShutdownController,
+    shutdown: ShutdownFlag,
     page_policy_check: Callable[[], bool] | None,
 ) -> Callable[[], bool]:
     """Stop at page boundaries on policy change or termination signals."""
@@ -188,15 +188,15 @@ def run_to_completion(
     now: datetime | None = None,
     config_client: RuntimeConfigClient | None = None,
     runtime_loader: RuntimePolicyLoader | None = None,
-    shutdown: ShutdownController | None = None,
+    shutdown: ShutdownFlag | None = None,
 ) -> int:
     """Execute one configured BAANKNET crawl and return a documented exit code."""
     logger = get_logger(LOGGER_NAME)
     app_settings = settings or Settings()
     config = source_config or load_baank_net_config(app_settings)
     resolved_daemon_config = daemon_config or DaemonConfig.from_settings(app_settings)
-    controller = shutdown or ShutdownController()
-    controller.install_handlers()
+    controller = shutdown or ShutdownFlag()
+    controller.install()
 
     try:
         validate_run_preflight(app_settings, config)
@@ -247,7 +247,7 @@ def run_to_completion(
         logger.exception("BaankNet scrape failed")
         return codes.RUNTIME_FAILURE
     except KeyboardInterrupt:
-        controller.requested = True
+        controller.request()
         _log_interrupt(logger, scraper)
         return codes.INTERRUPTED
 

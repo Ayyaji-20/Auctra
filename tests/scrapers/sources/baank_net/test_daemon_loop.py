@@ -10,7 +10,6 @@ import pytest
 from scrapers.sources.baank_net.daemon_loop import (
     DaemonContext,
     DaemonState,
-    ShutdownController,
     dispatch_daemon_state,
     poll_runtime_config,
     resolve_daemon_state,
@@ -19,6 +18,7 @@ from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError, ScrapeError
 from services.auctra_api.runtime_config import ScraperRuntimeConfig
 from utils.logger import get_logger
+from utils.shutdown import ShutdownFlag
 
 NOW = datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc)
 
@@ -53,7 +53,7 @@ def _context(run_crawl=None, clock: FakeClock | None = None) -> DaemonContext:
     return DaemonContext(
         config=DaemonConfig(polling_interval_seconds=1),
         run_crawl=run_crawl or MagicMock(),
-        shutdown=ShutdownController(),
+        shutdown=ShutdownFlag(),
         logger=get_logger("test.daemon"),
         sleep_fn=fake.sleep,
         monotonic_fn=fake.monotonic,
@@ -74,13 +74,13 @@ def _context(run_crawl=None, clock: FakeClock | None = None) -> DaemonContext:
     ],
 )
 def test_resolve_daemon_state(runtime, expected):
-    state = resolve_daemon_state(runtime, now=NOW, shutdown=ShutdownController())
+    state = resolve_daemon_state(runtime, now=NOW, shutdown=ShutdownFlag())
     assert state is expected
 
 
 def test_resolve_daemon_state_shutdown_wins():
-    shutdown = ShutdownController()
-    shutdown.requested = True
+    shutdown = ShutdownFlag()
+    shutdown.request()
     assert (
         resolve_daemon_state(_runtime(), now=NOW, shutdown=shutdown)
         is DaemonState.SHUTDOWN

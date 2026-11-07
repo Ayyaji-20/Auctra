@@ -9,7 +9,7 @@ import pytest
 
 from scrapers.sources.baank_net.handoff import HandoffError, HandoffFailure
 from scrapers.sources.baank_net.listener.loop import PropertyWorkerLoop
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import ReceiptOwnershipTracker, ReceiptStage
@@ -33,7 +33,7 @@ def test_loop_keeps_polling_after_unexpected_batch_error():
             raw_body="{}",
         )
     ]
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -54,7 +54,7 @@ def test_loop_keeps_polling_after_unexpected_batch_error():
 
 
 def test_loop_keeps_polling_after_idle_hook_error():
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     idle_calls = {"n": 0}
 
     def idle_hook() -> None:
@@ -101,7 +101,7 @@ def test_loop_keeps_polling_after_handoff_error():
         retryable=False,
         crawl_run_id=None,
     )
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -121,7 +121,7 @@ def test_loop_keeps_polling_after_handoff_error():
 
 
 def test_loop_runs_stop_hook_on_shutdown():
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     stop = MagicMock()
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -156,7 +156,7 @@ def test_loop_calls_on_receipt_hook_before_processing():
             raw_body="{}",
         )
     ]
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     order = []
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -179,7 +179,7 @@ def test_loop_calls_on_receipt_hook_before_processing():
 
 
 def test_loop_recovers_from_transient_receive_error():
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -208,7 +208,7 @@ def test_loop_recovers_from_transient_receive_error():
 
 
 def test_loop_handles_shutdown_during_backoff():
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
         pass
@@ -224,18 +224,18 @@ def test_loop_handles_shutdown_during_backoff():
         max_messages=1,
     )
 
-    original_wait = shutdown.wait
+    original_wait = shutdown.sleep
     def fake_wait(delay):
         shutdown.request()
         return True
-    shutdown.wait = fake_wait
+    shutdown.sleep = fake_wait
 
     loop.run_forever()
     assert queue.receive.call_count == 1
 
 
 def test_loop_processes_messages_even_if_monitoring_fails():
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -263,7 +263,7 @@ def test_loop_processes_messages_even_if_monitoring_fails():
 
 def test_loop_unowned_receipt_released_for_retry_after_unexpected_error():
 
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     def handle_batch(_items: list[ReceivedWorkItem]) -> None:
@@ -298,7 +298,7 @@ def test_loop_unowned_receipt_released_for_retry_after_unexpected_error():
 
 def test_loop_explicitly_owned_receipt_preserved_after_unexpected_error():
 
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     calls = {"n": 0}
 
     tracker = ReceiptOwnershipTracker()
@@ -344,7 +344,7 @@ def test_escalation_during_receive_stops_admission_and_preserves_receipt():
     queue.receive.side_effect = receive
     handle = MagicMock()
     stop = MagicMock()
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     PropertyWorkerLoop(
         queue=queue, handle_batch=handle, shutdown=shutdown,
         logger=logging.getLogger(__name__), max_messages=1,
@@ -364,7 +364,7 @@ def test_escalation_during_batch_stops_next_receive():
     queue = _queue_with([received])
     loop = PropertyWorkerLoop(
         queue=queue, handle_batch=lambda items: control.signal_ownership_uncertain(),
-        shutdown=ShutdownSignal(), logger=logging.getLogger(__name__), max_messages=1,
+        shutdown=ShutdownFlag(), logger=logging.getLogger(__name__), max_messages=1,
         control=control,
     )
     loop.run_forever()
@@ -375,7 +375,7 @@ def test_escalation_during_batch_stops_next_receive():
 
 def test_escalation_during_receive_backoff_stops_polling():
     control = WorkerControl()
-    shutdown = ShutdownSignal()
+    shutdown = ShutdownFlag()
     queue = MagicMock()
     queue.receive.side_effect = TransientWorkQueueError("timeout")
 
@@ -383,7 +383,7 @@ def test_escalation_during_receive_backoff_stops_polling():
         control.signal_ownership_uncertain()
         return False
 
-    shutdown.wait = wait
+    shutdown.sleep = wait
     PropertyWorkerLoop(
         queue=queue, handle_batch=MagicMock(), shutdown=shutdown,
         logger=logging.getLogger(__name__), max_messages=1, control=control,
@@ -394,8 +394,8 @@ def test_escalation_during_receive_backoff_stops_polling():
 
 def test_poll_backoff_stays_capped_through_thousands_of_failures(monkeypatch):
     monkeypatch.setattr("scrapers.sources.baank_net.listener.loop.random.uniform", lambda low, high: high)
-    shutdown = ShutdownSignal()
-    shutdown.wait = lambda _: False
+    shutdown = ShutdownFlag()
+    shutdown.sleep = lambda _: False
     queue = MagicMock()
     logger = MagicMock()
     failures = 0
@@ -422,8 +422,8 @@ def test_poll_backoff_stays_capped_through_thousands_of_failures(monkeypatch):
 
 def test_poll_backoff_resets_after_empty_success(monkeypatch):
     monkeypatch.setattr("scrapers.sources.baank_net.listener.loop.random.uniform", lambda *_: 0)
-    shutdown = ShutdownSignal()
-    shutdown.wait = lambda _: False
+    shutdown = ShutdownFlag()
+    shutdown.sleep = lambda _: False
     queue = MagicMock()
     logger = MagicMock()
     queue.receive.side_effect = [
@@ -444,5 +444,5 @@ def test_poll_backoff_resets_after_empty_success(monkeypatch):
 def test_poll_backoff_requires_finite_positive_cap(maximum):
     with pytest.raises(ValueError):
         PropertyWorkerLoop(queue=MagicMock(), handle_batch=MagicMock(),
-                           shutdown=ShutdownSignal(), logger=MagicMock(),
+                           shutdown=ShutdownFlag(), logger=MagicMock(),
                            max_messages=1, max_backoff_seconds=maximum)

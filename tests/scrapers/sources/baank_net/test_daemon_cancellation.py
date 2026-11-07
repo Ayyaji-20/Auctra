@@ -12,7 +12,6 @@ from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.sources.baank_net.daemon_loop import (
     DaemonContext,
     DaemonState,
-    ShutdownController,
     dispatch_daemon_state,
     run_daemon_loop,
 )
@@ -24,6 +23,7 @@ from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.checkpoint_policy import plan_run_resume
 from scrapers.sources.baank_net.daemon import build_cancellation_coordinator
+from utils.shutdown import ShutdownFlag
 
 NOW = datetime(2026, 10, 12, 12, 0, 0, tzinfo=timezone.utc)
 SCOPE = {"cityId": 3974, "bankId": 11}
@@ -43,10 +43,10 @@ def test_daemon_loop_executes_maintenance_callback_before_polling():
 
     mock_client.fetch.side_effect = mock_fetch
 
-    shutdown = ShutdownController()
+    shutdown = ShutdownFlag()
     # Request shutdown after first maintenance
     def stop_sleep(_seconds):
-        shutdown.requested = True
+        shutdown.request()
 
     run_daemon_loop(
         daemon_config=DaemonConfig(polling_interval_seconds=1),
@@ -76,9 +76,9 @@ def test_daemon_loop_survives_maintenance_callback_error():
 
     mock_client.fetch.side_effect = mock_fetch
 
-    shutdown = ShutdownController()
+    shutdown = ShutdownFlag()
     def stop_sleep(_seconds):
-        shutdown.requested = True
+        shutdown.request()
 
     run_daemon_loop(
         daemon_config=DaemonConfig(polling_interval_seconds=1),
@@ -95,7 +95,7 @@ def test_daemon_loop_survives_maintenance_callback_error():
 
 
 def test_dispatch_daemon_state_handles_crawl_cancelled_error():
-    shutdown = ShutdownController()
+    shutdown = ShutdownFlag()
     ctx = DaemonContext(
         config=DaemonConfig(polling_interval_seconds=1),
         run_crawl=MagicMock(side_effect=CrawlCancelledError("Run expired and cancelled")),

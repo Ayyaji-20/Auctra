@@ -29,7 +29,7 @@ from scrapers.sources.baank_net.listener.worker import (
 )
 from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
@@ -552,7 +552,7 @@ def test_empty_queue_restart_closes_enumerated_run_after_final_ack(tmp_path):
     registry = WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
     assert registry.all_sessions() == []
 
@@ -714,7 +714,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
     registry = WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     def recoverable_client_run_ids():
@@ -816,7 +816,7 @@ def test_cold_recovery_persists_accepted_completion_totals(
     registry = WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     registry.on_idle(
@@ -905,7 +905,7 @@ def test_restart_completion_failure_keeps_checkpoint_active_until_retry(tmp_path
     registry = WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     def recoverable_client_run_ids():
@@ -963,7 +963,7 @@ def test_production_heartbeat_callback_uses_shared_worker_control(tmp_path):
     source = MagicMock()
     with patch("scrapers.sources.baank_net.listener.worker.create_property_work_queue"), \
          patch("scrapers.sources.baank_net.listener.worker.BaankNetScraper") as scraper, \
-         patch("scrapers.sources.baank_net.listener.worker.ShutdownSignal"), \
+         patch("scrapers.sources.baank_net.listener.worker.ShutdownFlag"), \
          patch("scrapers.sources.baank_net.listener.worker.VisibilityHeartbeat") as heartbeat, \
          patch("scrapers.sources.baank_net.listener.worker.PropertyWorkerLoop") as loop, \
          patch("scrapers.sources.baank_net.listener.worker.DaemonConfig"):

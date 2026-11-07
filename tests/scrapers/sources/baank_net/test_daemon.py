@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scrapers.sources.baank_net.daemon_loop import ShutdownController, sleep_polling_interval
+from scrapers.sources.baank_net.daemon_loop import sleep_polling_interval
 from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError
 from services.auctra_api.runtime_config import ScraperRuntimeConfig
@@ -19,6 +19,7 @@ from scrapers.sources.baank_net.daemon import (
     run_one_crawl,
 )
 from tests.scrapers.sources.baank_net.helpers import make_settings
+from utils.shutdown import ShutdownFlag
 
 # HTTP-sink runs must pass preflight (base URL + scraper credential).
 _HTTP_RUN_SETTINGS: dict[str, object] = {
@@ -41,8 +42,8 @@ def _runtime(
 
 
 def test_sleep_polling_interval_honors_shutdown():
-    shutdown = ShutdownController()
-    shutdown.requested = True
+    shutdown = ShutdownFlag()
+    shutdown.request()
     sleep_fn = MagicMock()
     sleep_polling_interval(300, shutdown, sleep_fn=sleep_fn)
     sleep_fn.assert_not_called()
@@ -57,8 +58,8 @@ def test_run_daemon_starts_crawl_when_ready(mock_plan, mock_run):
     client = MagicMock()
     due_at = datetime(2026, 9, 3, 19, 0, tzinfo=timezone.utc)
     client.fetch.return_value = _runtime(next_run_at=due_at)
-    shutdown = ShutdownController()
-    mock_run.side_effect = lambda *_a, **_kw: setattr(shutdown, "requested", True)
+    shutdown = ShutdownFlag()
+    mock_run.side_effect = lambda *_a, **_kw: shutdown.request()
 
     run_daemon(
         make_settings(**_HTTP_RUN_SETTINGS),
@@ -78,11 +79,11 @@ def test_run_daemon_starts_crawl_when_ready(mock_plan, mock_run):
 def test_run_daemon_waits_when_inactive(mock_build, mock_run):
     client = MagicMock()
     client.fetch.return_value = _runtime(status="DISABLED")
-    shutdown = ShutdownController()
+    shutdown = ShutdownFlag()
     mock_build.return_value = MagicMock()
 
     def stop_after_sleep(*_args, **_kwargs):
-        shutdown.requested = True
+        shutdown.request()
 
     run_daemon(
         make_settings(**_HTTP_RUN_SETTINGS),
@@ -102,11 +103,11 @@ def test_run_daemon_waits_when_inactive(mock_build, mock_run):
 def test_run_daemon_waits_when_config_fetch_fails(mock_build, mock_run):
     client = MagicMock()
     client.fetch.side_effect = RuntimeError("control plane down")
-    shutdown = ShutdownController()
+    shutdown = ShutdownFlag()
     mock_build.return_value = MagicMock()
 
     def stop_after_sleep(*_args, **_kwargs):
-        shutdown.requested = True
+        shutdown.request()
 
     run_daemon(
         make_settings(**_HTTP_RUN_SETTINGS),
@@ -153,3 +154,20 @@ def test_run_one_crawl_raises_pause_from_scraper(mock_scraper_cls):
         )
 
     scraper.enumerate_inventory.assert_called_once()
+
+
+@patch("scrapers.sources.baank_net.daemon.run_daemon_loop")
+@patch("utils.shutdown.install_interrupt_handlers")
+def test_run_daemon_installs_signal_handlers_that_set_a_flag(mock_install, mock_loop):
+    run_daemon(
+        make_settings(**_HTTP_RUN_SETTINGS),
+        BaankNetConfig(),
+        config_client=MagicMock(),
+        maintenance_callback=lambda: None,
+    )
+
+    mock_install.assert_called_once()
+    shutdown = mock_loop.call_args.kwargs["shutdown"]
+    assert shutdown.requested is False
+    mock_install.call_args.args[0](15, None)
+    assert shutdown.requested is True

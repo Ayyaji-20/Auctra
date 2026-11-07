@@ -6,7 +6,7 @@ import random
 import time
 from collections.abc import Callable
 
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
@@ -20,7 +20,7 @@ class PropertyWorkerLoop:
         *,
         queue: PropertyWorkQueue,
         handle_batch: Callable[[list[ReceivedWorkItem]], None],
-        shutdown: ShutdownSignal,
+        shutdown: ShutdownFlag,
         logger: logging.Logger,
         max_messages: int,
         idle_hook: Callable[[], None] | None = None,
@@ -76,7 +76,7 @@ class PropertyWorkerLoop:
                         if self._observe_control():
                             break
                         step = min(remaining, 0.5)
-                        if self._shutdown.wait(step):
+                        if self._shutdown.sleep(step):
                             break
                         remaining -= step
                     if self._shutdown.requested:

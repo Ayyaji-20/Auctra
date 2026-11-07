@@ -47,7 +47,7 @@ from scrapers.sources.baank_net.run import (
 from scrapers.sources.baank_net.run.context import elapsed_seconds
 from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, RunFailureReporter
 from scrapers.sources.baank_net.listener.session import WorkerRunSession
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from utils.http_client import HttpResponse
@@ -434,7 +434,7 @@ class BaankNetScraper(BaseScraper):
         client_run_id: str,
         *,
         queue: PropertyWorkQueue,
-        shutdown: ShutdownSignal,
+        shutdown: ShutdownFlag,
     ) -> WorkerRunSession:
         """Attach to an in-flight crawl run and process its queued properties."""
         checkpoint_store = self._create_checkpoint_store()

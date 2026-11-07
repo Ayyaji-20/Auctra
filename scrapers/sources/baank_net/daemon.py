@@ -7,7 +7,6 @@ from typing import Callable
 
 from config.settings import Settings
 from scrapers.sources.baank_net.daemon_loop import (
-    ShutdownController,
     poll_runtime_config,
     run_daemon_loop,
     utc_now,
@@ -23,6 +22,7 @@ from scrapers.sources.baank_net.checkpoint_policy import log_run_resume_plan, pl
 from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
 from services.auctra_api import IngestionService
 from utils.logger import get_logger
+from utils.shutdown import ShutdownFlag
 
 LOGGER_NAME = "baank_net.daemon"
 SCRAPER_NAME = "baank_net"
@@ -31,7 +31,7 @@ SCRAPER_NAME = "baank_net"
 def build_should_continue(
     config_client: RuntimeConfigClient,
     *,
-    shutdown: ShutdownController | None = None,
+    shutdown: ShutdownFlag | None = None,
 ) -> Callable[[], bool]:
     """Pause at page boundaries when runtime permission is unavailable."""
     logger = get_logger(LOGGER_NAME)
@@ -64,7 +64,7 @@ def run_one_crawl(
     *,
     config_client: RuntimeConfigClient,
     resume_client_run_id: str | None,
-    shutdown: ShutdownController | None = None,
+    shutdown: ShutdownFlag | None = None,
 ) -> None:
     """Execute exactly one crawl, fresh or resumed, and log its outcome."""
     scraper = BaankNetScraper(
@@ -100,7 +100,7 @@ def build_run_crawl(
     *,
     config_client: RuntimeConfigClient,
     daemon_config: DaemonConfig,
-    shutdown: ShutdownController,
+    shutdown: ShutdownFlag,
 ) -> Callable[[], None]:
     """Adapt one BaankNet crawl into the callback the shared loop expects."""
     scope_probe = BaankNetScraper(settings, source_config=source_config)
@@ -178,7 +178,7 @@ def run_daemon(
     *,
     daemon_config: DaemonConfig | None = None,
     config_client: RuntimeConfigClient | None = None,
-    shutdown: ShutdownController | None = None,
+    shutdown: ShutdownFlag | None = None,
     now_fn: Callable[[], datetime] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     maintenance_callback: Callable[[], None] | None = None,
@@ -193,7 +193,7 @@ def run_daemon(
         settings,
         scraper_name=SCRAPER_NAME,
     )
-    resolved_shutdown = shutdown or ShutdownController()
+    resolved_shutdown = shutdown or ShutdownFlag().install()
     if maintenance_callback is None:
         coordinator = cancellation_coordinator or build_cancellation_coordinator(
             settings,

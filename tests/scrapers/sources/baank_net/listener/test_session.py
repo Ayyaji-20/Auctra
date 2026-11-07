@@ -16,7 +16,7 @@ from scrapers.sources.baank_net.handoff import HandoffConfig, PageHandoffCoordin
 from scrapers.sources.baank_net.handoff.failure import HandoffError, HandoffFailure
 from scrapers.sources.baank_net.listener.processor import PendingLease, WorkQueueDrainState
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import OutcomeStoreError, RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
@@ -34,7 +34,7 @@ def _registry(session: MagicMock) -> WorkerSessionRegistry:
     return WorkerSessionRegistry(
         open_session=lambda _client_run_id: session,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
 
@@ -131,7 +131,7 @@ def test_session_for_reopens_after_handoff_failed_flag():
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     assert registry.session_for("run-1") is first
@@ -147,7 +147,7 @@ def test_session_for_keeps_session_with_unconfirmed_handoff():
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     assert registry.session_for("run-1") is first
@@ -237,7 +237,7 @@ def test_on_idle_replays_exact_batch_after_accepted_response_lost():
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
     assert registry.session_for("run-1") is session
 
@@ -277,7 +277,7 @@ def test_on_idle_recovers_enumerated_session_when_queue_empty():
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     assert registry.all_sessions() == []
@@ -300,7 +300,7 @@ def test_on_idle_skips_recovery_when_queue_not_empty():
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=MagicMock(),
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     registry.on_idle(
@@ -328,7 +328,7 @@ def test_registry_blocks_run_and_preserves_damaged_file_on_outcome_store_error(t
     registry = WorkerSessionRegistry(
         open_session=opener,
         logger=logger,
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
 
     with pytest.raises(OutcomeStoreError):
@@ -377,7 +377,7 @@ def test_registry_on_idle_blocks_finalization_for_blocked_runs():
     registry = WorkerSessionRegistry(
         open_session=lambda _rid: session,
         logger=logger,
-        shutdown=ShutdownSignal(),
+        shutdown=ShutdownFlag(),
     )
     # Manually register session and mark run as blocked
     registry._sessions["run-blocked"] = session
@@ -560,7 +560,7 @@ def test_uncertain_submission_survives_shutdown_and_blocks_restart(tmp_path):
     session.processor.state.pending_leases["BAANKNET:1"] = PendingLease(lease, "1")
     recovery_dir = tmp_path / "recovery"
     registry = WorkerSessionRegistry(
-        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownSignal(),
+        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownFlag(),
         control=control, recovery_dir=recovery_dir,
     )
     registry.session_for("run-1")
@@ -580,7 +580,7 @@ def test_uncertain_submission_survives_shutdown_and_blocks_restart(tmp_path):
     assert saved["pending_leases"]["BAANKNET:1"]["property_detail_id"] == "1"
     opener = MagicMock()
     restarted = WorkerSessionRegistry(
-        open_session=opener, logger=MagicMock(), shutdown=ShutdownSignal(),
+        open_session=opener, logger=MagicMock(), shutdown=ShutdownFlag(),
         recovery_dir=recovery_dir, control=WorkerControl(),
     )
     with pytest.raises(OutcomeStoreError, match="requires ownership/submission reconciliation"):
@@ -593,7 +593,7 @@ def test_shutdown_preserves_pending_records_without_flushing(tmp_path):
     handoff = MagicMock()
     session = _real_session(handoff=handoff)
     registry = WorkerSessionRegistry(
-        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownSignal(),
+        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownFlag(),
         control=control, recovery_dir=tmp_path,
     )
     registry.session_for("run-1")
@@ -618,7 +618,7 @@ def test_escalation_during_remote_call_parks_batch_before_shutdown(tmp_path):
 
     session.batch_sink.accept_batch.side_effect = lose_response
     registry = WorkerSessionRegistry(
-        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownSignal(),
+        open_session=lambda _: session, logger=MagicMock(), shutdown=ShutdownFlag(),
         control=control, recovery_dir=tmp_path,
     )
     registry.session_for("run-1")
@@ -641,7 +641,7 @@ def test_workers_preserve_separate_recovery_evidence_for_same_run(tmp_path):
         session = _real_session(handoff=MagicMock())
         registry = WorkerSessionRegistry(
             open_session=lambda _, session=session: session,
-            logger=MagicMock(), shutdown=ShutdownSignal(),
+            logger=MagicMock(), shutdown=ShutdownFlag(),
             control=WorkerControl(), recovery_dir=tmp_path,
         )
         registry.session_for("run-1")

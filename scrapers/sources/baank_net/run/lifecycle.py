@@ -22,7 +22,7 @@ from scrapers.sources.baank_net.listener.processor import (
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.messages import PropertyWorkItem
 
 if TYPE_CHECKING:
@@ -54,8 +54,8 @@ def open_crawl_run_context(
     assert_no_foreign_run_messages(work_queue, identity.client_run_id)
     scraper._active_queue_processor = None
     if drain_queue:
-        shutdown = ShutdownSignal()
-        shutdown.install_handlers()
+        shutdown = ShutdownFlag()
+        shutdown.install()
         scraper._active_queue_processor = PropertyWorkQueueProcessor(
             settings=scraper.settings,
             queue=work_queue,

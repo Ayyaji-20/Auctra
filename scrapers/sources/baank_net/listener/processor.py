@@ -21,7 +21,7 @@ from scrapers.sinks.base import BatchSink
 from scrapers.sources.baank_net.listener import drain as drain_mod, message_handler as handler_mod
 from scrapers.sources.baank_net.listener.failure_policy import parse_poison_body
 from scrapers.sources.baank_net.listener.recovery import recovery_evidence
-from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.listener.types import PendingLease, RunFailureReporter
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
@@ -75,7 +75,7 @@ class PropertyWorkQueueProcessor:
             [JsonObject, str, int],
             AuctionSubmission | None,
         ],
-        shutdown: ShutdownSignal | None = None,
+        shutdown: ShutdownFlag | None = None,
         on_run_failure: RunFailureReporter | None = None,
         on_batch_committed: Callable[[BatchMeta], None] | None = None,
         on_dead_lettered: Callable[[], None] | None = None,
@@ -91,7 +91,7 @@ class PropertyWorkQueueProcessor:
         self._logger = logger
         self._client_run_id = client_run_id
         self._process_listing = process_listing
-        self._shutdown = shutdown or ShutdownSignal()
+        self._shutdown = shutdown or ShutdownFlag()
         self._on_run_failure = on_run_failure
         self._on_batch_committed = on_batch_committed
         self._on_dead_lettered = on_dead_lettered
