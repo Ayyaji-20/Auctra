@@ -222,7 +222,7 @@ def _run_worker_loop(
     reason = run_consumer(
         queue.message_queue(),
         handler,
-        settings=consumer_settings(settings, max_messages=1),
+        settings=consumer_settings(settings, max_messages=settings.sqs_max_messages_per_receive),
         shutdown=shutdown,
         logger=logger,
     )

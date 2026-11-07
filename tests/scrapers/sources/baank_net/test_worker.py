@@ -956,7 +956,7 @@ def test_dispatch_stops_before_admitting_next_item_after_escalation():
 
 
 def test_worker_runs_on_the_shared_consumer_and_stops_when_ownership_is_lost(tmp_path):
-    settings = make_settings(ingestion_checkpoint_dir=str(tmp_path))
+    settings = make_settings(ingestion_checkpoint_dir=str(tmp_path), sqs_max_messages_per_receive=7)
     queue = MagicMock()
     with patch("scrapers.sources.baank_net.listener.worker.create_property_work_queue", return_value=queue), \
          patch("scrapers.sources.baank_net.listener.worker.BaankNetScraper") as scraper, \
@@ -967,7 +967,7 @@ def test_worker_runs_on_the_shared_consumer_and_stops_when_ownership_is_lost(tmp
         scraper.return_value.checkpoint_dir = tmp_path
         _run_worker_loop(settings, MagicMock(), MagicMock())
     assert consumer.call_args.args[0] is queue.message_queue.return_value
-    assert consumer.call_args.kwargs["settings"].max_messages == 1
+    assert consumer.call_args.kwargs["settings"].max_messages == 7
     handler = consumer.call_args.args[1]
     shutdown = flag_cls.return_value.install.return_value
     handler.on_lost([MagicMock(receipt_handle="h1")])

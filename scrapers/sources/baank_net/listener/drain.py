@@ -175,7 +175,7 @@ def drain_until_idle(
 def _drain_settings(processor: PropertyWorkQueueProcessor) -> ConsumerSettings:
     settings = processor._settings
     return ConsumerSettings(
-        max_messages=1,
+        max_messages=settings.sqs_max_messages_per_receive,
         wait_time_seconds=settings.sqs_wait_time_seconds,
         visibility_timeout_seconds=settings.sqs_visibility_timeout_seconds,
         heartbeat_interval_seconds=settings.sqs_heartbeat_interval_seconds,

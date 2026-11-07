@@ -694,3 +694,15 @@ def test_inconsistent_acknowledgement_settles_records_as_failed():
     assert resolved == [("h1", LeaseResolution.COMPLETE), ("h2", LeaseResolution.COMPLETE)]
     assert processor._state.pending_leases == {}
     handoff.confirm_local_commit.assert_called_once()
+
+
+def test_one_shot_drain_receives_up_to_the_configured_batch():
+    processor = _processor(InMemoryPropertyWorkQueue())
+    processor._settings = make_settings(sqs_max_messages_per_receive=4, sqs_empty_receive_streak=1)
+    with patch("scrapers.sources.baank_net.listener.drain.run_consumer") as consumer:
+        processor.drain_until_idle(
+            batch_buffer=BatchBuffer(10, client_run_id="run-mine", source_name="BAANKNET", scope={}),
+            batch_sink=MagicMock(), handoff=MagicMock(), observed_at=datetime.now(timezone.utc),
+            page=None, crawl_run_id=None, submit_incomplete_records=True,
+        )
+    assert consumer.call_args.kwargs["settings"].max_messages == 4
