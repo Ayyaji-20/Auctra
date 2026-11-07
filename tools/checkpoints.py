@@ -158,6 +158,15 @@ def _build_parser() -> argparse.ArgumentParser:
     quarantine_parser.add_argument("--apply", action="store_true")
     quarantine_parser.set_defaults(handler=_quarantine)
 
+    reconcile_parser = subparsers.add_parser(
+        "reconcile",
+        help="clear a run's leftover hand-off journal and recovery evidence (stop its listener first)",
+    )
+    reconcile_parser.add_argument("--run-id", required=True)
+    reconcile_parser.add_argument("--source")
+    reconcile_parser.add_argument("--apply", action="store_true")
+    reconcile_parser.set_defaults(handler=_reconcile)
+
     delete_parser = subparsers.add_parser("delete", help="delete one checkpoint")
     delete_parser.add_argument("--run-id", required=True)
     delete_parser.add_argument("--source")
@@ -304,6 +313,55 @@ def _quarantine(args: argparse.Namespace) -> int:
     if not args.apply and invalid:
         print("No files changed. Re-run with --apply to execute.")
     return 1 if invalid else 0
+
+
+def recovery_dir_for(checkpoint_dir: Path, run_id: str) -> Path:
+    validate_run_id(run_id)
+    return checkpoint_dir / "worker-recovery" / sha256(run_id.encode("utf-8")).hexdigest()
+
+
+def _describe_recovery_file(path: Path) -> str:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"unreadable ({exc})"
+    if not isinstance(payload, dict):
+        return "unexpected content"
+    if path.name.startswith("batch-"):
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        records = payload.get("batch", {}).get("records", []) if isinstance(payload.get("batch"), dict) else []
+        return (
+            f"hand-off journal: sequence={meta.get('sequence')} stage={payload.get('stage')} "
+            f"records={len(records) if isinstance(records, list) else '?'}"
+        )
+    leases = payload.get("pending_leases")
+    return (
+        f"recovery evidence: {payload.get('recovery_problem')} "
+        f"pendingLeases={len(leases) if isinstance(leases, dict) else '?'}"
+    )
+
+
+def _reconcile(args: argparse.Namespace) -> int:
+    """Records behind these files were never acknowledged to SQS, so their messages come back."""
+    _, checkpoint_dir = _settings_and_dir(args)
+    root = recovery_dir_for(checkpoint_dir, args.run_id)
+    files = sorted(root.glob("*.json")) if root.is_dir() else []
+    if not files:
+        print(f"Nothing to reconcile for run {args.run_id}")
+        return 0
+    action = "Deleting" if args.apply else "Would delete"
+    for path in files:
+        print(f"{action} {path.name}: {_describe_recovery_file(path)}")
+    if not args.apply:
+        print("Re-run with --apply after stopping the run's listener.")
+        return 0
+    for path in files:
+        path.unlink()
+    print(
+        f"Reconciled run {args.run_id}: messages that were never acknowledged return from "
+        "the queue and are processed again."
+    )
+    return 0
 
 
 def _delete(args: argparse.Namespace) -> int:

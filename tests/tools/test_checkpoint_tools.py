@@ -208,3 +208,28 @@ def test_restore_rejects_oversized_member(tmp_path, monkeypatch):
     monkeypatch.setattr(zipfile.ZipFile, "infolist", oversized)
     with pytest.raises(SystemExit):
         main(["restore", "--archive", str(archive_path)])
+
+
+def test_reconcile_lists_then_clears_a_runs_recovery_files(tmp_path, capsys):
+    root = tmp_path / "worker-recovery" / sha256(b"run-x").hexdigest()
+    root.mkdir(parents=True)
+    (root / "batch-00000002.json").write_text(json.dumps({
+        "stage": "prepared", "meta": {"sequence": 2}, "batch": {"records": [{}, {}]},
+    }))
+    (root / "abc.json").write_text(json.dumps({
+        "recovery_problem": "Heartbeat failure", "pending_leases": {"k": {}},
+    }))
+
+    assert main(["--checkpoint-dir", str(tmp_path), "reconcile", "--run-id", "run-x"]) == 0
+    out = capsys.readouterr().out
+    assert "Would delete batch-00000002.json: hand-off journal: sequence=2 stage=prepared records=2" in out
+    assert "Would delete abc.json: recovery evidence: Heartbeat failure pendingLeases=1" in out
+    assert len(list(root.glob("*.json"))) == 2
+
+    assert main(["--checkpoint-dir", str(tmp_path), "reconcile", "--run-id", "run-x", "--apply"]) == 0
+    assert list(root.glob("*.json")) == []
+
+
+def test_reconcile_with_nothing_to_do(tmp_path, capsys):
+    assert main(["--checkpoint-dir", str(tmp_path), "reconcile", "--run-id", "run-y"]) == 0
+    assert "Nothing to reconcile" in capsys.readouterr().out

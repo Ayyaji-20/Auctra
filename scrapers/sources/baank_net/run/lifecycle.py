@@ -40,8 +40,17 @@ def open_crawl_run_context(
     checkpoint_dir = getattr(checkpoint_store, "checkpoint_dir", None) or scraper.checkpoint_dir
     recovery_key = sha256(identity.client_run_id.encode("utf-8")).hexdigest()
     recovery_dir = Path(checkpoint_dir) / "worker-recovery" / recovery_key
-    if any(recovery_dir.glob("*.json")):
-        raise ScrapeError(f"Run {identity.client_run_id} requires submission reconciliation from {recovery_dir}")
+    # The daemon only enqueues, so the listener's in-flight hand-off journal isn't its business;
+    # a one-shot run submits its own batches and must not continue over its own leftovers.
+    blocking = [
+        path for path in recovery_dir.glob("*.json")
+        if drain_queue or not path.name.startswith("batch-")
+    ]
+    if blocking:
+        raise ScrapeError(
+            f"Run {identity.client_run_id} requires reconciliation from {recovery_dir}: "
+            f"checkpointctl --source baanknet reconcile --run-id {identity.client_run_id}"
+        )
     batch_sink = scraper._create_batch_sink(identity)
     scraper.logger.info(
         "Ingestion sink: %s",

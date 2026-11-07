@@ -568,9 +568,9 @@ class WorkerSessionRegistry:
             self._control.check()
         path = self.recovery_path(client_run_id)
         if client_run_id not in self._sessions and path is not None and any(path.parent.glob("*.json")):
-            self._blocked_runs.add(client_run_id)
             raise OutcomeStoreError(
-                f"Run {client_run_id} requires ownership/submission reconciliation from {path.parent}"
+                f"Run {client_run_id} requires ownership/submission reconciliation from {path.parent}: "
+                f"checkpointctl --source baanknet reconcile --run-id {client_run_id}"
             )
         if client_run_id in self._blocked_runs:
             raise OutcomeStoreError(

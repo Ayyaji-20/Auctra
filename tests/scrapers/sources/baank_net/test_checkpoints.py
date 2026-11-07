@@ -491,6 +491,33 @@ def test_inline_resume_blocks_on_uncertain_submission_evidence(tmp_path):
     scraper = MagicMock()
     scraper._create_checkpoint_store.return_value = store
     scraper._resolve_run_identity.return_value.client_run_id = "run-uncertain"
-    with pytest.raises(ScrapeError, match="requires submission reconciliation"):
+    with pytest.raises(ScrapeError, match="requires reconciliation"):
         open_crawl_run_context(scraper, drain_queue=True)
     scraper._create_batch_sink.assert_not_called()
+
+
+def test_daemon_is_not_blocked_by_the_listeners_in_flight_hand_off(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path)
+    key = sha256(b"run-busy").hexdigest()
+    journal = tmp_path / "worker-recovery" / key / "batch-00000003.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text("{}")
+    scraper = MagicMock()
+    scraper._create_checkpoint_store.return_value = store
+    scraper._resolve_run_identity.return_value.client_run_id = "run-busy"
+    scraper._create_batch_sink.side_effect = RuntimeError("reached sink")
+    with pytest.raises(RuntimeError, match="reached sink"):
+        open_crawl_run_context(scraper, drain_queue=False)
+
+
+def test_one_shot_run_is_blocked_by_its_own_leftover_hand_off(tmp_path):
+    store = LocalFileCheckpointStore(tmp_path)
+    key = sha256(b"run-crashed").hexdigest()
+    journal = tmp_path / "worker-recovery" / key / "batch-00000003.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text("{}")
+    scraper = MagicMock()
+    scraper._create_checkpoint_store.return_value = store
+    scraper._resolve_run_identity.return_value.client_run_id = "run-crashed"
+    with pytest.raises(ScrapeError, match="checkpointctl --source baanknet reconcile --run-id run-crashed"):
+        open_crawl_run_context(scraper, drain_queue=True)

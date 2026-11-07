@@ -586,6 +586,11 @@ def test_uncertain_submission_survives_shutdown_and_blocks_restart(tmp_path):
     with pytest.raises(OutcomeStoreError, match="requires ownership/submission reconciliation"):
         restarted.session_for("run-1")
     opener.assert_not_called()
+    assert not restarted.is_blocked("run-1")
+    for leftover in recovery_dir.rglob("*.json"):
+        leftover.unlink()
+    restarted.session_for("run-1")
+    opener.assert_called_once_with("run-1")
 
 
 def test_shutdown_preserves_pending_records_without_flushing(tmp_path):
