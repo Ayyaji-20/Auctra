@@ -357,6 +357,12 @@ def _cleanup_receipt_on_failure(
     tracker.mark_released(handle)
 
 
+def _release_and_pause(queue: PropertyWorkQueue, handle: str, settings: Settings) -> None:
+    """The run's outcome store is unusable; stop receiving instead of burning receive counts."""
+    pause = settings.sqs_max_backoff_seconds
+    queue.release(handle, delay_seconds=pause, pause_seconds=pause)
+
+
 def _dispatch_batch(
     received: list[ReceivedWorkItem],
     *,
@@ -414,12 +420,12 @@ def _dispatch_batch(
                 if control is not None:
                     control.check()
                 logger.error(
-                    "Run %s outcome store error (%s); releasing message with backoff",
+                    "Run %s outcome store error (%s); pausing the listener",
                     item.item.client_run_id,
                     exc,
                 )
                 heartbeat.deregister(handle)
-                queue.release(handle, delay_seconds=settings.sqs_visibility_timeout_seconds)
+                _release_and_pause(queue, handle, settings)
                 tracker.mark_released(handle)
                 continue
             except ScrapeError as exc:
@@ -466,12 +472,12 @@ def _dispatch_batch(
                 if control is not None:
                     control.check()
                 logger.error(
-                    "Run %s outcome store error during processing (%s); releasing message with backoff",
+                    "Run %s outcome store error during processing (%s); pausing the listener",
                     item.item.client_run_id,
                     exc,
                 )
                 heartbeat.deregister(handle)
-                queue.release(handle, delay_seconds=settings.sqs_visibility_timeout_seconds)
+                _release_and_pause(queue, handle, settings)
                 tracker.mark_released(handle)
                 continue
 

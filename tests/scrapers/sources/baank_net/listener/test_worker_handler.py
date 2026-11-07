@@ -152,3 +152,16 @@ def test_cancelled_run_message_is_deleted_through_the_box(tmp_path):
         handler.handle(_message(settled=settled))
     session_for.assert_not_called()
     assert settled == [("h1", Done())]
+
+
+def test_outcome_store_error_pauses_instead_of_cycling_the_message(tmp_path):
+    from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
+
+    settled: list = []
+    handler, *_ = _handler(tmp_path)
+    handler._registry.session_for.side_effect = OutcomeStoreError("store unreadable")
+
+    handler.handle(_message(settled=settled))
+
+    pause = handler._settings.sqs_max_backoff_seconds
+    assert settled == [("h1", Retry(delay_seconds=pause, pause_seconds=pause))]
