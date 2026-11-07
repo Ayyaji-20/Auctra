@@ -182,6 +182,10 @@ unless it's marked **✱** (intended change, own commit, own test).
     30-min window with backoff (1 s → 60 s); exit code 2 (config failure) isn't restarted.
 14. Roles `daemon` + `listener`; `worker` kept as an alias (VM and supervisor keep working).
 
+**Status: done** (`f9b5720`, `08e9c5a`). A source whose child exits with code 2, or more than 5 times
+in 30 minutes, has its daemon and listener stopped; other sources keep running. The supervisor exits
+on a signal or when no source is left (with the last failure code).
+
 ### Phase 5: behaviour fixes (✱ each its own commit and test)
 
 | Fix | Today |
@@ -202,6 +206,28 @@ unless it's marked **✱** (intended change, own commit, own test).
 
 Product decisions needed before fixing (section 7): crawl completeness when listings shift (bug 9),
 `start_page > 1` (bug 10), reserve-price fallback (bug 11), CDN 403 dropping documents (bug 12).
+
+**Status: done**, one commit each:
+
+| Commit | Fix |
+|---|---|
+| `1a006eb` | One `ShutdownFlag` in BaankNet (no `KeyboardInterrupt` from signals); `run_daemon` installs its handlers |
+| `82793d7` | Listener and one-shot drain on `run_consumer`. BaankNet's delete/release calls settle the held message through `HeldMessageQueue`; leases and ownership tracking stay BaankNet's batching logic. Old loop, visibility heartbeat and their unit tests removed |
+| `2c7de49` | Abort / tripped breaker: message waits the max backoff, receiving pauses as long; abort reported once |
+| `a8a3a5d` | Outcome-store error pauses instead of cycling messages |
+| `0b37fa5` | No peek: a new run refuses a non-empty queue (depth); a resumed run isn't checked |
+| `6ab9333` | Inconsistent batch acknowledgement settles its records as failed |
+| `7433c6b` | Schedule loop logs and retries any poll/crawl exception (lock timeout, full disk) |
+| `d0c417f` | Nothing discovered → `isComplete=false` (`nothing_discovered`) |
+| `722cb6e` | Replay of a COMPLETED/FAILED server run: checkpoint closed, not enumerated |
+| `720c6f5` | `SQS_MAX_MESSAGES_PER_RECEIVE` honoured (default 10) |
+| `902e2e5` | Daemon ignores the listener's in-flight journal; listener re-checks instead of blocking until restart; `checkpointctl reconcile` |
+| `9dc1a2f` | Idempotency conflicts a retry resolves are retried; `IDEMPOTENCY_KEY_REUSED` stays permanent |
+
+Not done: "one stale receipt doesn't fail the whole heartbeat". The consumer reports each lost
+message, but BaankNet still stops and preserves its runs on any lost message, because a lost record
+that sits in a pending batch would otherwise be submitted twice. Bugs 9–12 wait for the product
+decisions above.
 
 ### Phase 6: C1 ([plan_parts/c1.md](plan_parts/c1.md))
 
