@@ -9,7 +9,7 @@ import threading
 import time
 from sys import stdout as sys_stdout
 from dataclasses import dataclass
-from typing import IO, Callable
+from typing import IO
 
 from scrapers.supervisor.jobs import ChildJob
 from scrapers.supervisor.paths import REPO_ROOT
@@ -17,7 +17,6 @@ from utils.logger import get_logger
 
 _GRACEFUL_WAIT_SECONDS = 180.0
 _TERMINATE_WAIT_SECONDS = 5.0
-_POLL_SECONDS = 0.25
 
 logger = get_logger("scrapers.supervisor")
 
@@ -51,20 +50,6 @@ def start_child(job: ChildJob, *, python_executable: str | None = None) -> Child
     )
     log_thread.start()
     return ChildHandle(job=job, process=process, log_thread=log_thread)
-
-
-def wait_until_any_exits(
-    children: tuple[ChildHandle, ...],
-    *,
-    should_stop: Callable[[], bool],
-    sleep: Callable[[float], None] = time.sleep,
-) -> ChildHandle | None:
-    while not should_stop():
-        for child in children:
-            if child.poll() is not None:
-                return child
-        sleep(_POLL_SECONDS)
-    return None
 
 
 def stop_children(children: tuple[ChildHandle, ...], *, graceful_wait_seconds: float | None = None) -> None:
