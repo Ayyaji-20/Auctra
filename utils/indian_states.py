@@ -61,7 +61,6 @@ INDIAN_STATE_MAP: dict[str, str] = {
     "pondicherry": "Puducherry",
     "chandigarh": "Chandigarh",
     "ch": "Chandigarh",
-    # C1 Bankeauctions spellings
     "kerela": "Kerala",
     "madhaya pradesh": "Madhya Pradesh",
     "jammu & kashmir": "Jammu and Kashmir",
