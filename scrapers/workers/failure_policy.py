@@ -15,7 +15,7 @@ from services.auctra_api import (
     ApiResponseError,
     AuctraApiError,
 )
-from utils.http_client import HttpError
+from utils.http_client import DEFAULT_RETRYABLE_STATUS_CODES, HttpError
 
 
 class WorkFailureAction(str, Enum):
@@ -131,7 +131,7 @@ def classify_work_failure(exc: Exception) -> WorkFailureDecision:
                 error_code="HTTP_404",
                 message=str(exc),
             )
-        if exc.status_code in {408, 425, 429, 500, 502, 503, 504}:
+        if exc.status_code in DEFAULT_RETRYABLE_STATUS_CODES:
             return WorkFailureDecision(
                 action=WorkFailureAction.RETRY,
                 error_code=f"HTTP_{exc.status_code}",

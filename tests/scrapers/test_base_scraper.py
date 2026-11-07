@@ -6,7 +6,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.base_scraper import BaseScraper
-from scrapers.base.exceptions import ScrapeError
+from scrapers.base.exceptions import FetchError, ScrapeError
 
 
 def _mock_urlopen_response(status: int = 200, body: bytes = b"{}"):
@@ -40,10 +40,29 @@ def test_fetch_raises_scrape_error_from_http_failure(mock_urlopen, mock_sleep, s
         fp=fp,  # type: ignore[arg-type]
     )
 
-    with pytest.raises(ScrapeError, match="HTTP request failed"):
+    with pytest.raises(ScrapeError, match="HTTP request failed") as caught:
         DummyScraper(settings).fetch()
 
     assert mock_sleep.called
+    assert isinstance(caught.value, FetchError)
+    assert caught.value.status_code == 500
+
+
+@patch("utils.http_client.urlopen")
+def test_fetch_keeps_404_status(mock_urlopen, settings):
+    mock_urlopen.side_effect = UrllibHTTPError(
+        url="https://api.bank-a.example",
+        code=404,
+        msg="Not Found",
+        hdrs={},  # type: ignore[arg-type]
+        fp=BytesIO(b"gone"),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(FetchError) as caught:
+        DummyScraper(settings).fetch()
+
+    assert caught.value.status_code == 404
+    assert mock_urlopen.call_count == 1
 
 
 def test_missing_scraper_name_raises_not_implemented(settings):

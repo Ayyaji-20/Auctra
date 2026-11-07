@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Transport-level statuses worth another attempt once HttpClient retries are exhausted.
-RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
+from utils.http_client import DEFAULT_RETRYABLE_STATUS_CODES as RETRYABLE_STATUS_CODES
 
 
 class AuctraApiError(Exception):

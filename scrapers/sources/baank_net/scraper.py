@@ -13,7 +13,7 @@ from ingestion.v1.batching import BatchBuffer, BatchRunSummary
 from ingestion.v1.inventory import DiscoveryInventory
 from models.auction import AuctionSubmission
 from scrapers.base.base_scraper import BaseScraper
-from scrapers.base.exceptions import ScrapeError
+from scrapers.base.exceptions import FetchError, ScrapeError
 from scrapers.crawl.checkpoint import CheckpointStore, CrawlCheckpoint
 from scrapers.crawl.run_metrics import RunMetrics, record_source_http_retry
 from scrapers.crawl.run_state import CrawlRunState
@@ -187,7 +187,9 @@ class BaankNetScraper(BaseScraper):
             raise ValueError(f"Unsupported HTTP method: {method}")
         except HttpError as exc:
             self.logger.error("HTTP fetch failed: %s", exc)
-            raise ScrapeError(f"HTTP request failed: {exc}") from exc
+            raise FetchError(
+                f"HTTP request failed: {exc}", status_code=exc.status_code
+            ) from exc
 
     def _begin_crawl_run(self) -> CrawlRunState:
         self.crawl_run = CrawlRunState(source_name=SOURCE_LISTING_PREFIX)

@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.message import Message
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from utils.bounded_read import (
@@ -13,17 +12,12 @@ from utils.bounded_read import (
     DEFAULT_DIAGNOSTIC_MAX_BYTES,
     ResponseTooLargeError,
     read_bounded,
-    read_error_diagnostic,
     validate_byte_limit,
 )
 from utils.etag import normalize_etag
-from utils.http_client import (
-    DEFAULT_RETRYABLE_STATUS_CODES,
-    TRANSIENT_NETWORK_ERRORS,
-    HttpError,
-)
+from utils.http_client import HttpError, send_with_retries
+from utils.http_headers import header_value
 from utils.logger import redact_url
-from utils.retry import retry_after_delay
 
 SleepFn = Callable[[float], None]
 _DEFAULT_RETRIES = 4
@@ -95,7 +89,7 @@ def head_etag(
 
     return HeadEtagResult(
         skipped=False,
-        etag=normalize_etag(_header_value(response_headers, "etag")),
+        etag=normalize_etag(header_value(response_headers, "etag")),
         status_code=status,
     )
 
@@ -171,58 +165,42 @@ def _send_with_retry(
     safe_url = redact_url(url)
     request_headers = headers or {}
 
-    for attempt in range(retries + 1):
-        try:
-            request = Request(
-                url,
-                data=data,
-                method=method,
-                headers=request_headers,
-            )
-            with urlopen(request, timeout=timeout) as response:
-                resp_headers = _header_map(response.headers)
-                # HEAD's Content-Length describes the asset, not a response body.
-                if method == "HEAD":
-                    body = b""
-                else:
-                    cl_header = _header_value(resp_headers, "content-length")
-                    try:
-                        advertised_size = int(cl_header) if cl_header else None
-                    except ValueError:
-                        advertised_size = None
-                    if advertised_size is not None and advertised_size > max_bytes:
-                        raise OversizedAssetError(f"Content-Length {cl_header} exceeds limit {max_bytes}")
-                    try:
-                        body = read_bounded(response, max_bytes)
-                    except ResponseTooLargeError as exc:
-                        raise OversizedAssetError(str(exc)) from exc
-                return int(response.status), body, resp_headers
-        except HTTPError as exc:
-            body = read_error_diagnostic(exc, diagnostic_max_bytes)
-            if exc.code not in DEFAULT_RETRYABLE_STATUS_CODES or attempt >= retries:
-                raise HttpError(
-                    f"{method} {safe_url} failed with HTTP {exc.code}",
-                    status_code=exc.code,
-                    body=body,
-                ) from exc
-            delay = retry_after_delay(attempt, exc)
-        except TRANSIENT_NETWORK_ERRORS as exc:
-            if attempt >= retries:
-                raise HttpError(
-                    f"{method} {safe_url} failed after {retries + 1} attempt(s): {exc}"
-                ) from exc
-            delay = retry_after_delay(attempt, None)
+    def attempt_once() -> tuple[int, bytes, dict[str, str]]:
+        request = Request(
+            url,
+            data=data,
+            method=method,
+            headers=request_headers,
+        )
+        with urlopen(request, timeout=timeout) as response:
+            resp_headers = _header_map(response.headers)
+            # HEAD's Content-Length describes the asset, not a response body.
+            if method == "HEAD":
+                return int(response.status), b"", resp_headers
+            cl_header = header_value(resp_headers, "content-length")
+            try:
+                advertised_size = int(cl_header) if cl_header else None
+            except ValueError:
+                advertised_size = None
+            if advertised_size is not None and advertised_size > max_bytes:
+                raise OversizedAssetError(f"Content-Length {cl_header} exceeds limit {max_bytes}")
+            try:
+                body = read_bounded(response, max_bytes)
+            except ResponseTooLargeError as exc:
+                raise OversizedAssetError(str(exc)) from exc
+            return int(response.status), body, resp_headers
 
-        sleep(delay)
-
-    raise AssertionError("unreachable")
+    return send_with_retries(
+        attempt_once,
+        method=method,
+        safe_url=safe_url,
+        retries=retries,
+        diagnostic_max_bytes=diagnostic_max_bytes,
+        sleep=sleep,
+    )
 
 
 def _header_map(headers: Mapping[str, str] | Message | None) -> dict[str, str]:
     if headers is None:
         return {}
     return {str(key).lower(): str(value) for key, value in headers.items()}
-
-
-def _header_value(headers: dict[str, str], name: str) -> str | None:
-    return headers.get(name.lower())

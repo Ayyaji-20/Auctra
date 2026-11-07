@@ -5,7 +5,7 @@ from typing import ClassVar
 from urllib.parse import urlencode
 
 from config.settings import Settings
-from scrapers.base.exceptions import ScrapeError
+from scrapers.base.exceptions import FetchError, ScrapeError
 from utils.http_client import HttpClient, HttpError, HttpResponse
 from utils.json_types import JsonValue, QueryParamValue
 from utils.logger import get_logger, redact_url
@@ -120,5 +120,7 @@ class BaseScraper:
             raise ValueError(f"Unsupported HTTP method: {method}")
         except HttpError as exc:
             self.logger.error("HTTP fetch failed: %s", exc)
-            raise ScrapeError(f"HTTP request failed: {exc}") from exc
+            raise FetchError(
+                f"HTTP request failed: {exc}", status_code=exc.status_code
+            ) from exc
 

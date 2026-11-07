@@ -1,8 +1,5 @@
 # HTTP client with retries and backoff. JSON and text/HTML responses.
 
-
-# Status codes we retry (timeouts, rate limits, server errors).
-
 from __future__ import annotations
 
 import http.client
@@ -12,6 +9,7 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -24,6 +22,7 @@ from utils.bounded_read import (
     read_error_diagnostic,
     validate_byte_limit,
 )
+from utils.http_headers import header_value
 from utils.json_types import JsonValue
 from utils.logger import get_logger, redact_secrets, redact_url
 from utils.retry import retry_after_delay
@@ -40,6 +39,18 @@ TRANSIENT_NETWORK_ERRORS: tuple[type[Exception], ...] = (
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
     {408, 425, 429, 500, 502, 503, 504}
 )
+
+__all__ = [
+    "DEFAULT_RETRYABLE_STATUS_CODES",
+    "TRANSIENT_NETWORK_ERRORS",
+    "HttpClient",
+    "HttpError",
+    "HttpResponse",
+    "OversizedResponseError",
+    "send_with_retries",
+]
+
+T = TypeVar("T")
 
 
 class HttpError(RuntimeError):
@@ -140,7 +151,7 @@ class HttpClient:
                     status_code=response.status,
                 ) from exc
             text = raw.decode("utf-8", errors="replace") if raw else ""
-            content_type = _header_value(response.headers, "Content-Type")
+            content_type = header_value(response.headers, "Content-Type")
             try:
                 parsed = _parse_response_body(text, content_type)
             except json.JSONDecodeError as exc:
@@ -155,24 +166,6 @@ class HttpClient:
                 text=text,
                 body=parsed,
             )
-
-    def _reject_http_error(
-        self,
-        exc: HTTPError,
-        *,
-        method: str,
-        safe_url: str,
-        attempt: int,
-    ) -> None:
-        """Convert a final or non-retryable HTTP status into HttpError."""
-        body_text = read_error_diagnostic(exc, self.diagnostic_max_bytes)
-        if exc.code in self.retryable_status_codes and attempt < self.retries:
-            return
-        raise HttpError(
-            f"{method} {safe_url} failed with HTTP {exc.code}",
-            status_code=exc.code,
-            body=body_text,
-        ) from exc
 
     def _log_retry(
         self,
@@ -206,33 +199,7 @@ class HttpClient:
         safe_url = redact_url(url)
         data, request_headers = self._build_request_parts(json_body, form_data, headers)
 
-        for attempt in range(self.retries + 1):
-            try:
-                return self._send_once(
-                    method,
-                    url,
-                    safe_url=safe_url,
-                    data=data,
-                    headers=request_headers,
-                )
-            except HTTPError as exc:
-                self._reject_http_error(
-                    exc,
-                    method=method,
-                    safe_url=safe_url,
-                    attempt=attempt,
-                )
-                error: Exception = exc
-                delay = retry_after_delay(attempt, exc)
-            except TRANSIENT_NETWORK_ERRORS as exc:
-                if attempt == self.retries:
-                    raise HttpError(
-                        f"{method} {safe_url} failed after "
-                        f"{self.retries + 1} attempt(s): {exc}"
-                    ) from exc
-                error = exc
-                delay = retry_after_delay(attempt, None)
-
+        def before_retry(error: Exception, delay: float, attempt: int) -> None:
             self._log_retry(
                 method=method,
                 safe_url=safe_url,
@@ -242,9 +209,23 @@ class HttpClient:
             )
             if self.on_retry is not None:
                 self.on_retry()
-            time.sleep(delay)
 
-        raise AssertionError("unreachable")
+        return send_with_retries(
+            lambda: self._send_once(
+                method,
+                url,
+                safe_url=safe_url,
+                data=data,
+                headers=request_headers,
+            ),
+            method=method,
+            safe_url=safe_url,
+            retries=self.retries,
+            retryable_status_codes=self.retryable_status_codes,
+            diagnostic_max_bytes=self.diagnostic_max_bytes,
+            sleep=lambda delay: time.sleep(delay),
+            before_retry=before_retry,
+        )
 
     def _build_url(self, path: str) -> str:
         if not path:
@@ -279,16 +260,44 @@ class HttpClient:
         return data, headers
 
 
-def _header_value(headers: object, name: str) -> str:
-    if headers is None:
-        return ""
-    getter = getattr(headers, "get", None)
-    if not callable(getter):
-        return ""
-    value = getter(name)
-    if not isinstance(value, str) or value == "":
-        value = getter(name.lower())
-    return value.strip() if isinstance(value, str) else ""
+def send_with_retries(
+    attempt_once: Callable[[], T],
+    *,
+    method: str,
+    safe_url: str,
+    retries: int,
+    retryable_status_codes: frozenset[int] = DEFAULT_RETRYABLE_STATUS_CODES,
+    diagnostic_max_bytes: int = DEFAULT_DIAGNOSTIC_MAX_BYTES,
+    sleep: Callable[[float], None],
+    before_retry: Callable[[Exception, float, int], None] | None = None,
+) -> T:
+    """Run one HTTP attempt up to retries+1 times; retry retryable statuses and network errors."""
+    for attempt in range(retries + 1):
+        try:
+            return attempt_once()
+        except HTTPError as exc:
+            body = read_error_diagnostic(exc, diagnostic_max_bytes)
+            if exc.code not in retryable_status_codes or attempt >= retries:
+                raise HttpError(
+                    f"{method} {safe_url} failed with HTTP {exc.code}",
+                    status_code=exc.code,
+                    body=body,
+                ) from exc
+            error: Exception = exc
+            delay = retry_after_delay(attempt, exc)
+        except TRANSIENT_NETWORK_ERRORS as exc:
+            if attempt >= retries:
+                raise HttpError(
+                    f"{method} {safe_url} failed after {retries + 1} attempt(s): {exc}"
+                ) from exc
+            error = exc
+            delay = retry_after_delay(attempt, None)
+
+        if before_retry is not None:
+            before_retry(error, delay, attempt)
+        sleep(delay)
+
+    raise AssertionError("unreachable")
 
 
 def _is_json_content_type(content_type: str) -> bool:
