@@ -98,7 +98,8 @@ def run_schedule_loop(
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> None:
     """Loop until shutdown. on_due runs the source's crawl and returns True to wait one
-    interval before the next poll. Exceptions from poll/on_due are the caller's to handle."""
+    interval before the next poll. An exception from poll or on_due is logged and the loop
+    tries again after one interval; the daemon never dies on one bad tick."""
 
     def wait() -> None:
         sleep_until_shutdown(
@@ -111,20 +112,24 @@ def run_schedule_loop(
                 on_tick()
             except Exception:
                 logger.exception("Daemon maintenance callback failed; continuing loop")
-        runtime = poll()
-        if shutdown.requested:
-            return
-        due = is_due(runtime, now_fn())
-        if due is Due.DUE:
-            assert runtime is not None
-            if on_due(runtime):
+        try:
+            runtime = poll()
+            if shutdown.requested:
+                return
+            due = is_due(runtime, now_fn())
+            if due is Due.DUE:
+                assert runtime is not None
+                if on_due(runtime):
+                    wait()
+            else:
+                logger.info(
+                    "Waiting: %s; sleeping %ss before next config poll",
+                    describe_due(due, runtime),
+                    interval_seconds,
+                )
                 wait()
-        else:
-            logger.info(
-                "Waiting: %s; sleeping %ss before next config poll",
-                describe_due(due, runtime),
-                interval_seconds,
-            )
+        except Exception:
+            logger.exception("Daemon tick failed; retrying after %ss", interval_seconds)
             wait()
         if shutdown.requested:
             return

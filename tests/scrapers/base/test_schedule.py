@@ -103,3 +103,56 @@ def test_runtime_client_from_credential():
     assert isinstance(client, HttpRuntimeConfigClient)
     with pytest.raises(ValueError):
         HttpRuntimeConfigClient.for_credential(settings, "")
+
+
+@pytest.mark.parametrize("error", [TimeoutError("checkpoint lock timeout"), OSError(28, "No space left on device")])
+def test_crawl_error_is_logged_and_retried_on_the_next_tick(error):
+    stop = _Stop()
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def on_due(_runtime):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise error
+        stop.requested = True
+        return False
+
+    clock = iter(range(0, 10_000))
+    run_schedule_loop(
+        poll=lambda: _runtime(),
+        on_due=on_due,
+        interval_seconds=5,
+        shutdown=stop,
+        logger=get_logger("test"),
+        now_fn=lambda: NOW,
+        sleep_fn=sleeps.append,
+        monotonic_fn=lambda: float(next(clock)),
+    )
+    assert len(attempts) == 2
+    assert sleeps
+
+
+def test_poll_error_does_not_kill_the_loop():
+    stop = _Stop()
+    polls: list[int] = []
+
+    def poll():
+        polls.append(1)
+        if len(polls) == 1:
+            raise RuntimeError("config endpoint exploded")
+        stop.requested = True
+        return None
+
+    clock = iter(range(0, 10_000))
+    run_schedule_loop(
+        poll=poll,
+        on_due=MagicMock(),
+        interval_seconds=5,
+        shutdown=stop,
+        logger=get_logger("test"),
+        now_fn=lambda: NOW,
+        sleep_fn=lambda _s: None,
+        monotonic_fn=lambda: float(next(clock)),
+    )
+    assert len(polls) == 2
