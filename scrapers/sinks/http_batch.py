@@ -54,6 +54,7 @@ class HttpBatchSink:
         )
         if not run_start.created:
             live = service.get_run(run_start.crawl_run_id)
+            run_start = replace(run_start, status=live.status)
             if live.last_accepted_sequence != run_start.last_accepted_sequence:
                 logger = logger or get_logger("ingestion.http_sink")
                 logger.info(
@@ -90,6 +91,11 @@ class HttpBatchSink:
     @property
     def crawl_run_id(self) -> str:
         return self._run_start.crawl_run_id
+
+    @property
+    def server_run_status(self) -> str:
+        """Live status of the server run (run-start replays always say STARTED)."""
+        return self._run_start.status
 
     @property
     def ingestion_service(self) -> IngestionService:

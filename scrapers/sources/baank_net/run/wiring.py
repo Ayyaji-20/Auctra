@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
 
 
+TERMINAL_RUN_STATUSES = frozenset({"COMPLETED", "FAILED"})
+
+
 def create_checkpoint_store(scraper: BaankNetScraper) -> CheckpointStore:
     if scraper._checkpoint_store_factory is not None:
         return scraper._checkpoint_store_factory()
@@ -224,6 +227,19 @@ def bind_server_crawl_run(
         return
 
     crawl_run_id = batch_sink.crawl_run_id
+    if isinstance(batch_sink, HttpBatchSink) and batch_sink.server_run_status in TERMINAL_RUN_STATUSES:
+        checkpoint = scraper.last_checkpoint
+        if checkpoint is not None and checkpoint.status in ("active", "cancelling"):
+            checkpoint_store.update(
+                checkpoint.client_run_id,
+                lambda current: current.mark_cancelled(
+                    reason="SERVER_RUN_FINISHED", backend_confirmed=True
+                ),
+            )
+        raise ScrapeError(
+            f"Crawl run {crawl_run_id} is already {batch_sink.server_run_status} on the server; "
+            "its checkpoint is closed so the next run starts fresh"
+        )
     scraper.last_crawl_run_id = crawl_run_id
     checkpoint = scraper.last_checkpoint
     if checkpoint is None:
