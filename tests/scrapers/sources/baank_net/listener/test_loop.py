@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from scrapers.sources.baank_net.handoff import HandoffError, HandoffFailure
-from scrapers.workers.loop import PropertyWorkerLoop
-from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.loop import PropertyWorkerLoop
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
 from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import ReceiptOwnershipTracker, ReceiptStage
@@ -393,7 +393,7 @@ def test_escalation_during_receive_backoff_stops_polling():
 
 
 def test_poll_backoff_stays_capped_through_thousands_of_failures(monkeypatch):
-    monkeypatch.setattr("scrapers.workers.loop.random.uniform", lambda low, high: high)
+    monkeypatch.setattr("scrapers.sources.baank_net.listener.loop.random.uniform", lambda low, high: high)
     shutdown = ShutdownSignal()
     shutdown.wait = lambda _: False
     queue = MagicMock()
@@ -421,7 +421,7 @@ def test_poll_backoff_stays_capped_through_thousands_of_failures(monkeypatch):
 
 
 def test_poll_backoff_resets_after_empty_success(monkeypatch):
-    monkeypatch.setattr("scrapers.workers.loop.random.uniform", lambda *_: 0)
+    monkeypatch.setattr("scrapers.sources.baank_net.listener.loop.random.uniform", lambda *_: 0)
     shutdown = ShutdownSignal()
     shutdown.wait = lambda _: False
     queue = MagicMock()

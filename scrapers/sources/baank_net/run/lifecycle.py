@@ -18,11 +18,11 @@ from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import BaankNetListingRef
 from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
-from scrapers.workers.processor import (
+from scrapers.sources.baank_net.listener.processor import (
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
-from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
 from scrapers.sources.baank_net.messages import PropertyWorkItem
 
 if TYPE_CHECKING:

@@ -11,13 +11,13 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net.run_metrics import RunMetrics
-from scrapers.sources.baank_net.worker import _dispatch_batch
-from scrapers.workers.processor import (
+from scrapers.sources.baank_net.listener.worker import _dispatch_batch
+from scrapers.sources.baank_net.listener.processor import (
     PendingLease,
     PropertyWorkQueueProcessor,
     assert_no_foreign_run_messages,
 )
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import (
@@ -251,7 +251,7 @@ def test_process_one_identity_resolution_failure_cleans_up():
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
-    with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
+    with patch("scrapers.sources.baank_net.listener.message_handler.resolve_listing_identity") as mock_identity:
         mock_identity.side_effect = RuntimeError("identity failed")
         processor.process_one(
             received,
@@ -295,9 +295,9 @@ def test_process_one_serialization_failure_cleans_up():
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
-    with patch("scrapers.workers.message_handler.resolve_listing_identity") as mock_identity:
+    with patch("scrapers.sources.baank_net.listener.message_handler.resolve_listing_identity") as mock_identity:
         mock_identity.return_value = MagicMock(record_key="key-1")
-        with patch("scrapers.workers.message_handler.serialize_record") as mock_serialize:
+        with patch("scrapers.sources.baank_net.listener.message_handler.serialize_record") as mock_serialize:
             mock_serialize.side_effect = RuntimeError("serialize failed")
             processor.process_one(
                 received,
@@ -596,7 +596,7 @@ def test_inline_heartbeat_escalation_preserves_parked_batch_and_stops_admission(
     batch, meta = buffer.flush()[0]
     buffer.park_unconfirmed(meta, batch)
     handoff = MagicMock()
-    with patch("scrapers.workers.drain.VisibilityHeartbeat") as heartbeat_factory:
+    with patch("scrapers.sources.baank_net.listener.drain.VisibilityHeartbeat") as heartbeat_factory:
         heartbeat_factory.return_value.start.side_effect = lambda: heartbeat_factory.call_args.kwargs["on_sustained_failure"]()
         with pytest.raises(OwnershipUncertainError):
             processor.drain_until_idle(

@@ -13,9 +13,9 @@ from ingestion.v1.batching import BatchBuffer
 from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
 from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net.run_metrics import RunMetrics
-from scrapers.workers.processor import PropertyWorkQueueProcessor
-from scrapers.workers.session import WorkerRunSession
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
+from scrapers.sources.baank_net.listener.session import WorkerRunSession
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
@@ -159,7 +159,7 @@ def test_mark_failed_flush_does_not_make_is_processed_true(tmp_path: Path):
     # Simulate write failure by mocking atomic_write_json
     bad_store = RunOutcomeStore(store_file)
     bad_store.mark("prop-test-2", "failed")
-    with patch("scrapers.workers.stores.atomic_write_json", side_effect=OSError("write error")):
+    with patch("scrapers.sources.baank_net.listener.stores.atomic_write_json", side_effect=OSError("write error")):
         with pytest.raises(OSError, match="write error"):
             bad_store.flush()
 

@@ -20,13 +20,13 @@ from scrapers.sources.baank_net.run_metrics import (
 )
 from scrapers.sources.baank_net.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
-from scrapers.workers.failure_policy import (
+from scrapers.sources.baank_net.listener.failure_policy import (
     WorkFailureAction,
     classify_work_failure,
     parse_poison_body,
 )
-from scrapers.workers.stores import OutcomeType
-from scrapers.workers.types import PendingLease, RunFailureContext
+from scrapers.sources.baank_net.listener.stores import OutcomeType
+from scrapers.sources.baank_net.listener.types import PendingLease, RunFailureContext
 from scrapers.sources.baank_net.work_queue.backoff import release_delay_seconds
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from scrapers.sources.baank_net.work_queue.lease import (
@@ -41,7 +41,7 @@ from utils.json_types import JsonObject
 from utils.logger import redact_secrets
 
 if TYPE_CHECKING:
-    from scrapers.workers.processor import PropertyWorkQueueProcessor
+    from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
 
 
 def process_one(

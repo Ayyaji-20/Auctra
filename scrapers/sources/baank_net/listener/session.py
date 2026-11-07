@@ -28,11 +28,11 @@ from scrapers.sources.baank_net.handoff.run_lifecycle import (
 )
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
-from scrapers.workers.message_handler import extract_dlq_identity
-from scrapers.workers.processor import PropertyWorkQueueProcessor
-from scrapers.workers.recovery import recovery_evidence
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import OutcomeStoreError
+from scrapers.sources.baank_net.listener.message_handler import extract_dlq_identity
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
+from scrapers.sources.baank_net.listener.recovery import recovery_evidence
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem

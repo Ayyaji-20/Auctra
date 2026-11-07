@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from scrapers.workers.stores import OutcomeStoreError, RunOutcomeStore
+from scrapers.sources.baank_net.listener.stores import OutcomeStoreError, RunOutcomeStore
 
 
 def test_processed_marker_store_tracks_ids_in_memory():
@@ -170,7 +170,7 @@ def test_outcome_store_persistence_failure_leaves_committed_state_unchanged(tmp_
     assert store.get_outcome("prop-2") is None
 
     # Simulate write error on flush
-    with patch("scrapers.workers.stores.atomic_write_json", side_effect=OSError("disk error")):
+    with patch("scrapers.sources.baank_net.listener.stores.atomic_write_json", side_effect=OSError("disk error")):
         with pytest.raises(OSError, match="disk error"):
             store.flush()
 

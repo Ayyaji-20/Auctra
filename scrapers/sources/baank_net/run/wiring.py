@@ -20,8 +20,8 @@ from scrapers.sinks.local_json import LocalJsonBatchSink, max_accepted_batch_seq
 from scrapers.sources.baank_net import request_builder
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import CrawlRunIdentity
-from scrapers.workers.session import WorkerSessionRegistry
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.session import WorkerSessionRegistry
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.factory import create_property_work_queue
 from services.auctra_api import AuctraApiError

@@ -13,10 +13,10 @@ from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
 from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net.run_metrics import RunMetrics
-from scrapers.workers.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
-from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
+from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import LeaseResolution

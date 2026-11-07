@@ -22,8 +22,8 @@ from scrapers.sources.baank_net.handoff.run_lifecycle import (
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.http_batch import HttpBatchSink
 from utils.identifiers import run_artifact_path
-from scrapers.workers.processor import PropertyWorkQueueProcessor
-from scrapers.workers.types import RunFailureContext, RunFailureReporter
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
+from scrapers.sources.baank_net.listener.types import RunFailureContext, RunFailureReporter
 
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper

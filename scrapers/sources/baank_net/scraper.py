@@ -45,10 +45,10 @@ from scrapers.sources.baank_net.run import (
     wiring,
 )
 from scrapers.sources.baank_net.run.context import elapsed_seconds
-from scrapers.workers.processor import PropertyWorkQueueProcessor, RunFailureReporter
-from scrapers.workers.session import WorkerRunSession
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, RunFailureReporter
+from scrapers.sources.baank_net.listener.session import WorkerRunSession
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from utils.http_client import HttpResponse
 from utils.json_types import JsonValue

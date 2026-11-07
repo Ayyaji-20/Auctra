@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scrapers.workers.failure_policy import WorkFailureAction, classify_work_failure
+from scrapers.sources.baank_net.listener.failure_policy import WorkFailureAction, classify_work_failure
 from scrapers.sources.baank_net.work_queue.backoff import release_delay_seconds
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.messages import KIND_ENUMERATION_COMPLETE, PropertyWorkItem

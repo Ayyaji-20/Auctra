@@ -22,15 +22,15 @@ from scrapers.sources.baank_net.checkpoint_policy import (
     list_awaiting_worker_checkpoints,
     plan_run_resume,
 )
-from scrapers.sources.baank_net.worker import (
+from scrapers.sources.baank_net.listener.worker import (
     _dispatch_batch,
     _is_retryable_session_start_error,
     _run_worker_loop,
 )
-from scrapers.workers.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
-from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import RunOutcomeStore
+from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
+from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
@@ -480,7 +480,7 @@ def test_send_run_complete_posts_queue_aware_is_complete_false():
         "isComplete": False,
     }
     with patch(
-        "scrapers.workers.session.report_run_complete_with_retry",
+        "scrapers.sources.baank_net.listener.session.report_run_complete_with_retry",
         return_value=accepted_request,
     ) as report:
         assert session._send_run_complete(summary, inventory) == accepted_request
@@ -961,12 +961,12 @@ def test_dispatch_stops_before_admitting_next_item_after_escalation():
 def test_production_heartbeat_callback_uses_shared_worker_control(tmp_path):
     settings = MagicMock()
     source = MagicMock()
-    with patch("scrapers.sources.baank_net.worker.create_property_work_queue"), \
-         patch("scrapers.sources.baank_net.worker.BaankNetScraper") as scraper, \
-         patch("scrapers.sources.baank_net.worker.ShutdownSignal"), \
-         patch("scrapers.sources.baank_net.worker.VisibilityHeartbeat") as heartbeat, \
-         patch("scrapers.sources.baank_net.worker.PropertyWorkerLoop") as loop, \
-         patch("scrapers.sources.baank_net.worker.DaemonConfig"):
+    with patch("scrapers.sources.baank_net.listener.worker.create_property_work_queue"), \
+         patch("scrapers.sources.baank_net.listener.worker.BaankNetScraper") as scraper, \
+         patch("scrapers.sources.baank_net.listener.worker.ShutdownSignal"), \
+         patch("scrapers.sources.baank_net.listener.worker.VisibilityHeartbeat") as heartbeat, \
+         patch("scrapers.sources.baank_net.listener.worker.PropertyWorkerLoop") as loop, \
+         patch("scrapers.sources.baank_net.listener.worker.DaemonConfig"):
         scraper.return_value.checkpoint_dir = tmp_path
         _run_worker_loop(settings, source, MagicMock())
     control = loop.call_args.kwargs["control"]

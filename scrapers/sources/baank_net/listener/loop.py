@@ -6,7 +6,7 @@ import random
 import time
 from collections.abc import Callable
 
-from scrapers.workers.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl

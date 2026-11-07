@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ingestion.v1.batching import BatchBuffer
-from scrapers.workers.types import PendingLease
+from scrapers.sources.baank_net.listener.types import PendingLease
 from utils.json_types import JsonObject
 
 

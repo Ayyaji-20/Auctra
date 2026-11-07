@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING
 from ingestion.v1.batching import BatchBuffer
 from scrapers.sources.baank_net.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
-from scrapers.workers import message_handler
+from scrapers.sources.baank_net.listener import message_handler
 from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from scrapers.sources.baank_net.messages import ReceivedWorkItem
 
 if TYPE_CHECKING:
-    from scrapers.workers.processor import PropertyWorkQueueProcessor
+    from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
 
 
 def drain_until_idle(

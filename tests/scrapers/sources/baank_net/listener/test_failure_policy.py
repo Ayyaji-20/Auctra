@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from scrapers.base.exceptions import ScrapeError
-from scrapers.workers.failure_policy import (
+from scrapers.sources.baank_net.listener.failure_policy import (
     WorkFailureAction,
     classify_work_failure,
     parse_poison_body,

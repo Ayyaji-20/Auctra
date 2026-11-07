@@ -14,10 +14,10 @@ from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
 from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net.handoff import HandoffConfig, PageHandoffCoordinator
 from scrapers.sources.baank_net.handoff.failure import HandoffError, HandoffFailure
-from scrapers.workers.processor import PendingLease, WorkQueueDrainState
-from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
-from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workers.stores import OutcomeStoreError, RunOutcomeStore
+from scrapers.sources.baank_net.listener.processor import PendingLease, WorkQueueDrainState
+from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
+from scrapers.sources.baank_net.listener.shutdown import ShutdownSignal
+from scrapers.sources.baank_net.listener.stores import OutcomeStoreError, RunOutcomeStore
 from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import (
