@@ -47,5 +47,6 @@ def test_main_help_lists_supervisor(capsys: pytest.CaptureFixture[str]):
     assert exited.value.code == 0
     out = capsys.readouterr().out
     assert "python run.py scrapers" in out
-    assert "baanknet daemon" in out
+    assert "<source> daemon" in out
+    assert "<source> listener" in out
     assert "combined" not in out.lower()
