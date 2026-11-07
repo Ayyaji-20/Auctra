@@ -89,6 +89,7 @@ class BaseScraper(ABC):
         headers: dict[str, str] | None = None,
         params: dict[str, QueryParamValue] | None = None,
         body: JsonValue = None,
+        form_data: dict[str, str] | None = None,
     ) -> HttpResponse:
         self.rate_limiter.wait(should_stop=self.rate_limit_should_stop)
 
@@ -114,6 +115,8 @@ class BaseScraper(ABC):
             if method_upper == "GET":
                 return self.http.get(path, headers=req_headers)
             if method_upper == "POST":
+                if form_data is not None:
+                    return self.http.post(path, form_data=form_data, headers=req_headers)
                 actual_body = self.build_payload() if body is None else body
                 return self.http.post(path, body=actual_body, headers=req_headers)
             raise ValueError(f"Unsupported HTTP method: {method}")

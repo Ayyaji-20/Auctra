@@ -2,6 +2,7 @@ from __future__ import annotations
 
 SOURCES: dict[str, str] = {
     "baanknet": "scrapers.sources.baank_net.cli",
+    "c1bankeauction": "scrapers.sources.c1_bankeauction.cli",
 }
 
 

@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> None:
         print("  python run.py baanknet run              Local one-shot (tests / local JSON sink)")
         print("  python run.py baanknet --once           Same as run")
         print("  python run.py baanknet run --resume ID  Resume a local one-shot crawl")
+        print("  python run.py c1_bankeauction run --limit 10   C1 local one-shot (development cap)")
         raise SystemExit(0 if args else 2)
 
     if args[0] == "scrapers":

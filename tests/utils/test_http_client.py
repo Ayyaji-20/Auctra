@@ -1,5 +1,6 @@
 """Tests for the stdlib HttpClient retry/backoff logic."""
 
+import http.client
 import logging
 from email.message import Message
 from io import BytesIO
@@ -90,6 +91,24 @@ def test_post_sends_json_body_and_content_type(mock_urlopen):
     request = mock_urlopen.call_args.args[0]
     assert request.get_header("Content-type") == "application/json"
     assert b'"title"' in request.data
+
+
+@patch("utils.http_client.urlopen")
+def test_post_sends_form_data_urlencoded(mock_urlopen):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"")
+
+    client = HttpClient("https://api.example.com")
+    client.post("/items", form_data={"iDisplayStart": 10, "bank_id": "Organisation/Bank Name"})
+
+    request = mock_urlopen.call_args.args[0]
+    assert request.get_header("Content-type") == "application/x-www-form-urlencoded; charset=UTF-8"
+    assert request.data == b"iDisplayStart=10&bank_id=Organisation%2FBank+Name"
+
+
+def test_post_rejects_body_and_form_data_together():
+    client = HttpClient("https://api.example.com")
+    with pytest.raises(ValueError, match="either body or form_data"):
+        client.post("/items", body={"a": 1}, form_data={"a": "1"})
 
 
 @patch("utils.http_client.urlopen")
@@ -357,3 +376,35 @@ def test_error_diagnostic_read_failure_keeps_http_status():
 def test_http_response_limits_must_be_positive(limit):
     with pytest.raises(ValueError):
         HttpClient(max_response_bytes=limit)
+
+
+_DROPPED_CONNECTION_ERRORS = [
+    pytest.param(http.client.RemoteDisconnected("closed"), id="remote-disconnected"),
+    pytest.param(ConnectionResetError("reset"), id="connection-reset"),
+    pytest.param(http.client.IncompleteRead(b"partial"), id="incomplete-read"),
+]
+
+
+@pytest.mark.parametrize("error", _DROPPED_CONNECTION_ERRORS)
+@patch("utils.http_client.time.sleep")
+@patch("utils.http_client.urlopen")
+def test_dropped_connection_is_retried(mock_urlopen, mock_sleep, error):
+    mock_urlopen.side_effect = [error, _mock_urlopen_response(body=b'{"ok": true}')]
+
+    response = HttpClient("https://api.example.com", retries=2).post("/batches", body={})
+
+    assert response.body == {"ok": True}
+    assert mock_urlopen.call_count == 2
+
+
+@pytest.mark.parametrize("error", _DROPPED_CONNECTION_ERRORS)
+@patch("utils.http_client.time.sleep")
+@patch("utils.http_client.urlopen")
+def test_dropped_connection_raises_http_error_after_retries(mock_urlopen, mock_sleep, error):
+    mock_urlopen.side_effect = error
+
+    with pytest.raises(HttpError) as caught:
+        HttpClient("https://api.example.com", retries=1).get("/items")
+
+    assert caught.value.status_code is None
+    assert mock_urlopen.call_count == 2

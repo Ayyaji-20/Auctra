@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
@@ -68,6 +69,20 @@ def test_put_bytes_retries_transport_error():
             )
 
     assert status == 200
+
+
+def test_download_bytes_retries_a_dropped_connection():
+    from http.client import RemoteDisconnected
+
+    with patch("utils.binary_http.urlopen") as urlopen:
+        urlopen.side_effect = [
+            RemoteDisconnected("Remote end closed connection without response"),
+            _response_mock(status=200, body=b"PK-data"),
+        ]
+        with patch("utils.binary_http.time.sleep"):
+            body = download_bytes("https://example.test/file.zip", retries=1)
+
+    assert body == b"PK-data"
 
 
 def test_head_etag_strips_quotes():
@@ -174,3 +189,20 @@ def test_binary_large_error_retries_and_closes_before_success():
         assert download_bytes("https://asset.test/a", retries=1, diagnostic_max_bytes=32, sleep=lambda _: None) == b"ok"
     assert opening.call_count == 2
     assert stream.closed
+
+
+def test_put_bytes_retries_dropped_connection():
+    with patch("utils.binary_http.urlopen") as urlopen:
+        urlopen.side_effect = [
+            http.client.RemoteDisconnected("closed"),
+            _response_mock(status=200, body=b""),
+        ]
+        with patch("utils.binary_http.time.sleep"):
+            status = put_bytes(
+                "https://example.test/upload",
+                b"data",
+                headers={"Content-Type": "image/jpeg"},
+                retries=1,
+            )
+
+    assert status == 200

@@ -232,6 +232,27 @@ def test_fetch_post_uses_build_payload_for_body(mock_urlopen, settings):
     assert b'"query"' in request.data
 
 
+@patch("utils.http_client.urlopen")
+def test_fetch_post_sends_form_data_instead_of_payload(mock_urlopen, settings):
+    mock_urlopen.return_value = _mock_urlopen_response(body=b"{}")
+
+    class FormScraper(BaseScraper):
+        scraper_name = "bank_a"
+        endpoint = "https://api.bank-a.example"
+
+        def build_payload(self):
+            return {"ignored": True}
+
+        def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
+            return []
+
+    FormScraper(settings).fetch("/search", method="POST", form_data={"iDisplayStart": "20"})
+
+    request = mock_urlopen.call_args.args[0]
+    assert request.get_header("Content-type") == "application/x-www-form-urlencoded; charset=UTF-8"
+    assert request.data == b"iDisplayStart=20"
+
+
 def test_per_scraper_rate_limit_is_applied(settings):
     tuned = Settings(
         scraper_request_delay_seconds=1.0,

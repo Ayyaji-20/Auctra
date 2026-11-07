@@ -6,3 +6,4 @@ __pycache__/
 baank_net_properties.json
 baank_net_auctions.json
 output/
+.DS_Store

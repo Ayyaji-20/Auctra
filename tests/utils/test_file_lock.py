@@ -4,7 +4,6 @@ import threading
 
 import pytest
 
-from utils import file_lock
 from utils.file_lock import InterProcessFileLock
 
 
@@ -33,9 +32,13 @@ def test_unexpected_lock_error_is_not_retried(tmp_path, monkeypatch):
         calls.append(args)
         raise OSError(errno.EBADF, "bad descriptor")
     if os.name == "nt":
-        monkeypatch.setattr(file_lock.msvcrt, "locking", fail)
+        import msvcrt
+
+        monkeypatch.setattr(msvcrt, "locking", fail)
     else:
-        monkeypatch.setattr(file_lock.fcntl, "flock", fail)
+        import fcntl
+
+        monkeypatch.setattr(fcntl, "flock", fail)
     lock = InterProcessFileLock(tmp_path / "run.lock")
     with pytest.raises(OSError, match="bad descriptor"):
         lock.acquire()

@@ -5,13 +5,15 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from utils.bounded_read import (
@@ -25,6 +27,15 @@ from utils.bounded_read import (
 from utils.json_types import JsonValue
 from utils.logger import get_logger, redact_secrets, redact_url
 from utils.retry import retry_after_delay
+
+# urllib wraps only connect-time failures in URLError; a connection dropped while
+# reading the response surfaces as one of the others.
+TRANSIENT_NETWORK_ERRORS: tuple[type[Exception], ...] = (
+    URLError,
+    TimeoutError,
+    ConnectionError,
+    http.client.HTTPException,
+)
 
 DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
     {408, 425, 429, 500, 502, 503, 504}
@@ -99,9 +110,15 @@ class HttpClient:
         path: str,
         *,
         body: JsonValue = None,
+        form_data: Mapping[str, object] | None = None,
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
-        return self._request("POST", path, json_body=body, headers=headers)
+        """POST a JSON body (default) or, with form_data, an application/x-www-form-urlencoded body."""
+        if body is not None and form_data is not None:
+            raise ValueError("Pass either body or form_data, not both")
+        return self._request(
+            "POST", path, json_body=body, form_data=form_data, headers=headers
+        )
 
     def _send_once(
         self,
@@ -182,11 +199,12 @@ class HttpClient:
         path: str,
         *,
         json_body: JsonValue = None,
+        form_data: Mapping[str, object] | None = None,
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         url = self._build_url(path)
         safe_url = redact_url(url)
-        data, request_headers = self._build_request_parts(json_body, headers)
+        data, request_headers = self._build_request_parts(json_body, form_data, headers)
 
         for attempt in range(self.retries + 1):
             try:
@@ -206,7 +224,7 @@ class HttpClient:
                 )
                 error: Exception = exc
                 delay = retry_after_delay(attempt, exc)
-            except (URLError, TimeoutError) as exc:
+            except TRANSIENT_NETWORK_ERRORS as exc:
                 if attempt == self.retries:
                     raise HttpError(
                         f"{method} {safe_url} failed after "
@@ -239,6 +257,7 @@ class HttpClient:
     def _build_request_parts(
         self,
         json_body: JsonValue,
+        form_data: Mapping[str, object] | None,
         extra_headers: dict[str, str] | None,
     ) -> tuple[bytes | None, dict[str, str]]:
 
@@ -250,7 +269,10 @@ class HttpClient:
 
         data: bytes | None = None
 
-        if json_body is not None:
+        if form_data is not None:
+            data = urlencode({key: str(value) for key, value in form_data.items()}).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
+        elif json_body is not None:
             data = json.dumps(json_body).encode("utf-8")
             headers["Content-Type"] = "application/json"
 

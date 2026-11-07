@@ -44,6 +44,11 @@ def test_classifies_retryable_transport_error():
     assert decision.action is HandoffAction.RETRY
 
 
+def test_classifies_dropped_connection_as_retryable():
+    decision = classify_handoff_error(ApiTransportError("connection reset"))
+    assert decision.action is HandoffAction.RETRY
+
+
 def test_classifies_contract_error_as_permanent():
     decision = classify_handoff_error(ApiContractError("schema mismatch"))
     assert decision.action is HandoffAction.FAIL

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from urllib.error import HTTPError, URLError
+from email.message import Message
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from utils.bounded_read import (
@@ -16,7 +17,11 @@ from utils.bounded_read import (
     validate_byte_limit,
 )
 from utils.etag import normalize_etag
-from utils.http_client import DEFAULT_RETRYABLE_STATUS_CODES, HttpError
+from utils.http_client import (
+    DEFAULT_RETRYABLE_STATUS_CODES,
+    TRANSIENT_NETWORK_ERRORS,
+    HttpError,
+)
 from utils.logger import redact_url
 from utils.retry import retry_after_delay
 
@@ -201,7 +206,7 @@ def _send_with_retry(
                     body=body,
                 ) from exc
             delay = retry_after_delay(attempt, exc)
-        except (URLError, TimeoutError) as exc:
+        except TRANSIENT_NETWORK_ERRORS as exc:
             if attempt >= retries:
                 raise HttpError(
                     f"{method} {safe_url} failed after {retries + 1} attempt(s): {exc}"
@@ -213,11 +218,10 @@ def _send_with_retry(
     raise AssertionError("unreachable")
 
 
-def _header_map(headers: object) -> dict[str, str]:
-    items = getattr(headers, "items", None)
-    if not callable(items):
+def _header_map(headers: Mapping[str, str] | Message | None) -> dict[str, str]:
+    if headers is None:
         return {}
-    return {str(key).lower(): str(value) for key, value in items()}
+    return {str(key).lower(): str(value) for key, value in headers.items()}
 
 
 def _header_value(headers: dict[str, str], name: str) -> str | None:
