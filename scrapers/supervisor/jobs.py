@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from scrapers.supervisor.config import SupervisorConfig
 from scrapers.supervisor.paths import RUN_PY
 
-ROLES: tuple[str, ...] = ("worker", "daemon")  # worker first so SQS drains before enqueue
+ROLES: tuple[str, ...] = ("listener", "daemon")  # listener first so SQS drains before enqueue
 
 
 @dataclass(frozen=True)

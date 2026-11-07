@@ -13,7 +13,7 @@ from scrapers.sources.baank_net.listener.worker import run_worker
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "BAANKNET ingestion. Production is daemon + worker "
+            "BAANKNET ingestion. Production is daemon + listener "
             "(python run.py scrapers)."
         ),
     )
@@ -35,8 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser(
-        "worker",
-        help="Long-lived worker: poll SQS and process queued property details.",
+        "listener",
+        aliases=["worker"],
+        help="Long-lived listener: poll SQS and process queued property details.",
     )
 
     # Backward-compatible flags when no subcommand is given.
@@ -56,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _resolve_mode(args: argparse.Namespace, settings: Settings) -> str:
     if args.command == "daemon":
         return "daemon"
-    if args.command == "worker":
-        return "worker"
+    if args.command in ("listener", "worker"):
+        return "listener"
     if args.command == "run" or args.once or args.resume is not None:
         return "run"
     if settings.ingestion_sink == "http":
@@ -80,7 +81,7 @@ def main(argv: list[str] | None = None) -> None:
         run_daemon(settings, source_config)
         raise SystemExit(0)
 
-    if mode == "worker":
+    if mode == "listener":
         run_worker(settings, source_config)
         raise SystemExit(0)
 

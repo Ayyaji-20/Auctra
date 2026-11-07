@@ -17,7 +17,7 @@ logger = get_logger("scrapers.supervisor")
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Start enabled scrapers (daemon + worker) from config/scrapers.yaml.",
+        description="Start enabled scrapers (daemon + listener) from config/scrapers.yaml.",
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     parser.add_argument("--dry-run", action="store_true")

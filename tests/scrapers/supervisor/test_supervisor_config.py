@@ -49,7 +49,7 @@ def test_jobs_expand_worker_and_daemon():
     config = SupervisorConfig.model_validate({"scrapers": {"baanknet": True}})
     jobs = jobs_from_config(config)
     assert [(job.source, job.role) for job in jobs] == [
-        ("baanknet", "worker"),
+        ("baanknet", "listener"),
         ("baanknet", "daemon"),
     ]
 

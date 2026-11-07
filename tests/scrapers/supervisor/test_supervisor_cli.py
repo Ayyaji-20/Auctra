@@ -21,7 +21,7 @@ def test_dry_run_prints_planned_processes(
     with pytest.raises(SystemExit) as exited:
         supervisor_main(["--config", str(path), "--dry-run"])
     assert exited.value.code == 0
-    assert "Would start baanknet.worker" in caplog.text
+    assert "Would start baanknet.listener" in caplog.text
     assert "Would start baanknet.daemon" in caplog.text
 
 

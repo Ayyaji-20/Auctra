@@ -29,7 +29,8 @@ def test_resolve_mode_daemon_subcommand():
 
 def test_resolve_mode_worker_subcommand():
     settings = Settings(ingestion_sink="local", _env_file=None)
-    assert _resolve_mode(_Args(command="worker"), settings) == "worker"
+    assert _resolve_mode(_Args(command="listener"), settings) == "listener"
+    assert _resolve_mode(_Args(command="worker"), settings) == "listener"
 
 
 def test_resolve_mode_http_default_is_daemon():
@@ -55,10 +56,11 @@ def test_main_run_subcommand(mock_run):
     mock_run.assert_called_once()
 
 
+@pytest.mark.parametrize("role", ["listener", "worker"])
 @patch("scrapers.sources.baank_net.cli.run_worker")
-def test_main_worker_subcommand(mock_worker):
+def test_main_listener_subcommand_and_worker_alias(mock_worker, role):
     with pytest.raises(SystemExit) as exc:
-        main(["worker"])
+        main([role])
     assert exc.value.code == 0
     mock_worker.assert_called_once()
 

@@ -1,3 +1,3 @@
-# Each enabled source starts a worker and a daemon: python run.py scrapers
+# Each enabled source starts a listener and a daemon: python run.py scrapers
 scrapers:
   baanknet: true
