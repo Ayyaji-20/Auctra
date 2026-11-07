@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from scrapers.workqueue.consumer import StopReason
-
 import json
 import logging
 from datetime import datetime, timezone
@@ -32,6 +30,8 @@ from scrapers.sources.baank_net.work_queue.lease import (
 )
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult, RecordResult
+from scrapers.workqueue.consumer import StopReason
+from tests.scrapers.sources.baank_net.helpers import make_settings
 
 
 def _processor(
@@ -163,8 +163,8 @@ def test_process_one_stops_after_mapping_breaker():
     )
 
     assert processed == []
-    assert queue.pending_count() == 1
-    assert queue.not_visible_count() == 0
+    assert queue.pending_count() == 0
+    assert queue.not_visible_count() == 1
 
 
 def test_circuit_breaker_reports_run_failure():
@@ -598,3 +598,78 @@ def test_inline_heartbeat_escalation_preserves_parked_batch_and_stops_admission(
     evidence = json.loads(next(tmp_path.rglob("*.json")).read_text())
     assert evidence["buffer"]["unconfirmed_handoff"]["batch"] == batch
     assert processor._processed_store.outcomes == {}
+
+
+def _held_processor(settings_overrides=None):
+    from scrapers.sources.baank_net.listener.held import HeldMessageQueue
+
+    inner = InMemoryPropertyWorkQueue()
+    held = HeldMessageQueue(inner)
+    processor = PropertyWorkQueueProcessor(
+        settings=make_settings(sqs_max_backoff_seconds=300, **(settings_overrides or {})),
+        queue=held,
+        processed_store=RunOutcomeStore(),
+        metrics=RunMetrics(),
+        logger=logging.getLogger("test.workqueue"),
+        client_run_id="run-mine",
+        process_listing=lambda raw, pid, page: None,
+        on_run_failure=MagicMock(),
+    )
+    return processor, held
+
+
+def _held_message(handle, settled):
+    from scrapers.workqueue.message import Message
+
+    body = '{"schemaVersion":1,"kind":"property","clientRunId":"run-mine","propertyDetailId":"%s","discoveredOnPage":1,"listing":{"propertyId":"%s"}}' % (handle, handle)
+    return Message(message_id=handle, body=body, receive_count=1, sent_at=None, is_last_attempt=False,
+                   receipt_handle=handle, _settle=lambda m, o: settled.append((m.receipt_handle, o)))
+
+
+def _process(processor, received):
+    processor.process_one(
+        received,
+        heartbeat=RecordingHeartbeat(),
+        batch_buffer=BatchBuffer(10, client_run_id="run-mine", source_name="BAANKNET", scope={}),
+        batch_sink=MagicMock(),
+        handoff=MagicMock(),
+        observed_at=datetime.now(timezone.utc),
+        crawl_run_id=None,
+        submit_incomplete_records=True,
+    )
+
+
+def test_tripped_breaker_pauses_receiving_instead_of_flooding_the_dlq():
+    from scrapers.workqueue.message import Retry
+
+    processor, held = _held_processor()
+    processor.state.circuit_breaker_tripped = True
+    settled: list = []
+    for handle in ("a", "b"):
+        _process(processor, held.hold(_held_message(handle, settled)))
+
+    assert settled == [
+        ("a", Retry(delay_seconds=300, pause_seconds=300)),
+        ("b", Retry(delay_seconds=300, pause_seconds=300)),
+    ]
+
+
+def test_run_abort_is_reported_once_and_pauses():
+    from scrapers.base.exceptions import ScrapeError
+    from scrapers.workqueue.message import Retry
+    from services.auctra_api.errors import ApiEnvelopeError
+
+    processor, held = _held_processor()
+    unauthorized = ApiEnvelopeError("denied", code="UNAUTHORIZED", status_code=401, retryable=False)
+    processor._process_listing = MagicMock(side_effect=unauthorized)
+    settled: list = []
+
+    with pytest.raises(ScrapeError):
+        _process(processor, held.hold(_held_message("a", settled)))
+    _process(processor, held.hold(_held_message("b", settled)))
+
+    assert processor._on_run_failure.call_count == 1
+    assert settled == [
+        ("a", Retry(delay_seconds=300, pause_seconds=300)),
+        ("b", Retry(delay_seconds=300, pause_seconds=300)),
+    ]

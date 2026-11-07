@@ -66,12 +66,14 @@ class HeldMessageQueue:
         if unheld:
             self._inner.delete(unheld)
 
-    def release(self, receipt_handle: str, *, delay_seconds: int) -> None:
+    def release(self, receipt_handle: str, *, delay_seconds: int, pause_seconds: int = 0) -> None:
         message = self._take(receipt_handle)
         if message is None:
             self._inner.release(receipt_handle, delay_seconds=delay_seconds)
         else:
-            message.settle(Retry(delay_seconds=max(0, int(delay_seconds))))
+            message.settle(
+                Retry(delay_seconds=max(0, int(delay_seconds)), pause_seconds=max(0, int(pause_seconds)))
+            )
 
     def heartbeat(self, receipt_handles: list[str], *, seconds: int) -> None:
         unheld = [handle for handle in receipt_handles if not self.is_held(handle)]

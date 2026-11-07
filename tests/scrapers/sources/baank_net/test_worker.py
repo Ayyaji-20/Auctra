@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from scrapers.workqueue.consumer import StopReason
-from tests.scrapers.sources.baank_net.helpers import make_settings
-
 import logging
 import time
 from datetime import datetime, timezone
@@ -40,6 +37,8 @@ from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.errors import ApiContractError, ApiEnvelopeError, ApiTransportError
+from scrapers.workqueue.consumer import StopReason
+from tests.scrapers.sources.baank_net.helpers import make_settings
 
 
 def _dispatch_settings() -> MagicMock:

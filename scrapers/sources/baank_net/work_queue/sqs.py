@@ -94,7 +94,7 @@ class SqsPropertyWorkQueue:
     def delete(self, receipt_handles: list[str]) -> None:
         _call(lambda: self._queue.delete(receipt_handles))
 
-    def release(self, receipt_handle: str, *, delay_seconds: int) -> None:
+    def release(self, receipt_handle: str, *, delay_seconds: int, pause_seconds: int = 0) -> None:
         _call(lambda: self._queue.change_visibility(receipt_handle, delay_seconds))
 
     def heartbeat(self, receipt_handles: list[str], *, seconds: int) -> None:

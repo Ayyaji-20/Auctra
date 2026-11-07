@@ -15,7 +15,8 @@ class PropertyWorkQueue(Protocol):
 
     def delete(self, receipt_handles: list[str]) -> None: ...
 
-    def release(self, receipt_handle: str, *, delay_seconds: int) -> None: ...
+    def release(self, receipt_handle: str, *, delay_seconds: int, pause_seconds: int = 0) -> None:
+        """pause_seconds asks the consumer to stop receiving for a while; plain queues ignore it."""
 
     def heartbeat(self, receipt_handles: list[str], *, seconds: int) -> None: ...
 

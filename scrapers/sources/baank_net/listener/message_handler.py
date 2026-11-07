@@ -76,9 +76,10 @@ def process_one(
     if (
         processor._state.circuit_breaker_tripped
         or processor._state.mapping_breaker_tripped
+        or processor._state.aborted_run
     ):
         heartbeat.deregister(received.receipt_handle)
-        processor._queue.release(received.receipt_handle, delay_seconds=0)
+        release_and_pause(processor, received.receipt_handle)
         return
     handle_message(
         processor,
@@ -467,13 +468,16 @@ def resolve_failure(
     property_id = received.item.property_detail_id
     in_flight_remove(processor, property_id)
     if decision.action is WorkFailureAction.ABORT_RUN:
+        first_abort = not processor._state.aborted_run
         processor._state.aborted_run = True
-        notify_run_failure(
-            processor,
-            error_code=decision.error_code,
-            message=decision.message,
-        )
-        lease.resolve(LeaseResolution.ABANDON)
+        if first_abort:
+            notify_run_failure(
+                processor,
+                error_code=decision.error_code,
+                message=decision.message,
+            )
+        lease.resolve(LeaseResolution.RETRY)
+        release_and_pause(processor, received.receipt_handle)
         raise ScrapeError(decision.message) from exc
     if decision.action is WorkFailureAction.DEAD_LETTER:
         resolve_permanent(
@@ -503,7 +507,8 @@ def resolve_failure(
                 f"{processor._state.consecutive_transient_failures} consecutive errors"
             ),
         )
-        lease.resolve(LeaseResolution.ABANDON)
+        lease.resolve(LeaseResolution.RETRY)
+        release_and_pause(processor, received.receipt_handle)
         processor._logger.warning(
             "Transient circuit breaker tripped after %s consecutive failures "
             "propertyDetailId=%s clientRunId=%s",
@@ -731,6 +736,12 @@ def resolve_permanent(
         raise ScrapeError(
             "Source mapping failed repeatedly; source contract may have changed"
         )
+
+
+def release_and_pause(processor: PropertyWorkQueueProcessor, receipt_handle: str) -> None:
+    """Hold the rest of the run back instead of cycling it into the DLQ."""
+    pause = processor._settings.sqs_max_backoff_seconds
+    processor._queue.release(receipt_handle, delay_seconds=pause, pause_seconds=pause)
 
 
 def notify_run_failure(

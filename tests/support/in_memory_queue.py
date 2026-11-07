@@ -72,7 +72,7 @@ class InMemoryPropertyWorkQueue:
             if message.receipt_handle not in handles
         ]
 
-    def release(self, receipt_handle: str, *, delay_seconds: int) -> None:
+    def release(self, receipt_handle: str, *, delay_seconds: int, pause_seconds: int = 0) -> None:
         for message in self._messages:
             if message.receipt_handle == receipt_handle:
                 message.visible_at = time.monotonic() + max(0, delay_seconds)
