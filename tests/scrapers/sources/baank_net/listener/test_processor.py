@@ -661,3 +661,36 @@ def test_run_abort_is_reported_once_and_pauses():
         ("a", Retry(delay_seconds=300, pause_seconds=300)),
         ("b", Retry(delay_seconds=300, pause_seconds=300)),
     ]
+
+
+def test_inconsistent_acknowledgement_settles_records_as_failed():
+    from scrapers.sources.baank_net.listener import message_handler
+
+    store = RunOutcomeStore()
+    processor = _processor(InMemoryPropertyWorkQueue(), store=store)
+    resolved: list[tuple[str, LeaseResolution]] = []
+    for key, handle, pid in (("k1", "h1", "p1"), ("k2", "h2", "p2")):
+        lease = MessageLease(handle, on_resolve=lambda h, r: resolved.append((h, r)))
+        processor._state.pending_leases[key] = PendingLease(lease=lease, property_detail_id=pid)
+        processor._state.in_flight_ids.add(pid)
+    bad_ack = BatchAcceptResult(
+        crawl_run_id="run-1", batch_id="run-1:0001", sequence=1, status="ACCEPTED",
+        record_count=3, valid_count=2, invalid_count=0,
+        results=[RecordResult(record_key="k1", status="VALID"), RecordResult(record_key="k2", status="VALID")],
+        created=True,
+    )
+    buffer = BatchBuffer(10, client_run_id="run-1", source_name="BAANKNET", scope={})
+    buffer.add({"recordKey": "k1", "sourceRecordId": "1", "sourceName": "BAANKNET"})
+    buffer.add({"recordKey": "k2", "sourceRecordId": "2", "sourceName": "BAANKNET"})
+    handoff = MagicMock()
+    handoff.submit_batch.return_value = bad_ack
+
+    message_handler.submit_pending(
+        processor, buffer.flush(), batch_buffer=buffer, batch_sink=MagicMock(),
+        handoff=handoff, page=None, crawl_run_id="run-1",
+    )
+
+    assert store.get_outcome("p1") == "failed" and store.get_outcome("p2") == "failed"
+    assert resolved == [("h1", LeaseResolution.COMPLETE), ("h2", LeaseResolution.COMPLETE)]
+    assert processor._state.pending_leases == {}
+    handoff.confirm_local_commit.assert_called_once()

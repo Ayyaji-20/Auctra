@@ -95,6 +95,10 @@ def process_one(
     )
 
 
+class InvalidAcknowledgementError(ValueError):
+    """The API accepted a batch but its per-record results don't add up."""
+
+
 def complete_batch(
     processor: PropertyWorkQueueProcessor,
     records: list[str] | list[RecordResult] | BatchAcceptResult,
@@ -106,7 +110,7 @@ def complete_batch(
                 or records.invalid_count != invalid or records.valid_count != len(keys) - invalid
                 or records.status != "ACCEPTED"
                 or any(result.status not in ("VALID", "INVALID") for result in records.results)):
-            raise ValueError("Invalid batch acknowledgement results/counts")
+            raise InvalidAcknowledgementError("Invalid batch acknowledgement results/counts")
         results_map = {res.record_key: res for res in records.results}
     elif isinstance(records, list):
         results_map = {}
@@ -450,11 +454,24 @@ def submit_pending(
         if processor._on_batch_committed is not None:
             processor._on_batch_committed(meta)
         batch_buffer.commit_accepted(meta)
-        complete_batch(processor, accept_result if accept_result is not None else [
+        record_keys = [
             record["recordKey"]
             for record in batch.get("records", [])
             if isinstance(record.get("recordKey"), str)
-        ])
+        ]
+        try:
+            complete_batch(processor, accept_result if accept_result is not None else record_keys)
+        except InvalidAcknowledgementError as exc:
+            processor._logger.error(
+                "Batch sequence=%s was accepted but its acknowledgement is inconsistent (%s); "
+                "settling its records as failed so the run can finish",
+                meta.sequence,
+                exc,
+            )
+            complete_batch(processor, [
+                RecordResult(record_key=key, status="INVALID", errors=[{"code": "INCONSISTENT_ACKNOWLEDGEMENT"}])
+                for key in record_keys
+            ])
         handoff.confirm_local_commit(meta)
 
 
