@@ -33,7 +33,8 @@ from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProce
 from scrapers.sources.baank_net.listener.recovery import recovery_evidence
 from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.sources.baank_net.listener.types import ReceiptHeartbeat
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult
@@ -103,7 +104,7 @@ class WorkerRunSession:
         self,
         received: ReceivedWorkItem,
         *,
-        heartbeat: VisibilityHeartbeat,
+        heartbeat: ReceiptHeartbeat,
     ) -> None:
         self.check_worker_control()
         if self.is_cancelled():

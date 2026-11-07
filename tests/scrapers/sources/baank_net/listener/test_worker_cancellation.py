@@ -17,7 +17,7 @@ from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProce
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
 from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
+from tests.support.recording_heartbeat import RecordingHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import LeaseResolution
 from scrapers.sources.baank_net.messages import PropertyWorkItem
@@ -74,7 +74,7 @@ def test_processor_discards_and_deletes_current_run_cancelled_messages(tmp_path:
     )
     processor._state.in_flight_ids.add("1001")
 
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     batch_buffer = BatchBuffer(
         10,
         client_run_id=client_run_id,
@@ -138,7 +138,7 @@ def test_processor_discards_and_deletes_foreign_cancelled_messages(tmp_path: Pat
     )
     processor._state.in_flight_ids.add("9999")
 
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     batch_buffer = BatchBuffer(
         10,
         client_run_id=client_run_id,

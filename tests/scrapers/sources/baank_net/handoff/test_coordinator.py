@@ -6,7 +6,7 @@ import pytest
 
 from ingestion.v1.batching import BatchBuffer, BatchMeta
 from scrapers.sources.baank_net.handoff import HandoffConfig, HandoffError, PageHandoffCoordinator
-from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError
 from services.auctra_api import ApiEnvelopeError, ApiTransportError
 from services.auctra_api.models import BatchAcceptResult, RecordResult

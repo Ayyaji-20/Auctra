@@ -11,6 +11,7 @@ from scrapers.sources.baank_net.messages import (
     ReceivedWorkItem,
     original_message_payload,
 )
+from scrapers.workqueue.queue import QueueDepth, RawMessage
 from utils.json_types import JsonObject
 
 
@@ -170,3 +171,57 @@ class InMemoryPropertyWorkQueue:
     @property
     def dead_letters(self) -> list[JsonObject]:
         return list(self._dlq)
+
+    def message_queue(self) -> _InMemoryMessageQueue:
+        return _InMemoryMessageQueue(self)
+
+
+class _InMemoryMessageQueue:
+    """MessageQueue view of InMemoryPropertyWorkQueue for run_consumer."""
+
+    def __init__(self, owner: InMemoryPropertyWorkQueue) -> None:
+        self._owner = owner
+
+    def send_many(self, bodies: list[str]) -> None:
+        from scrapers.sources.baank_net.messages import parse_message_body
+
+        self._owner.enqueue_many([parse_message_body(body) for body in bodies])
+
+    def receive(self, *, max_messages: int, wait_seconds: int, visibility_seconds: int) -> list[RawMessage]:
+        received = self._owner.receive(max_messages=max_messages)
+        if not received:
+            time.sleep(0.001)
+        return [
+            RawMessage(
+                message_id=item.receipt_handle,
+                receipt_handle=item.receipt_handle,
+                body=item.raw_body,
+                receive_count=item.receive_count,
+            )
+            for item in received
+        ]
+
+    def delete(self, receipt_handles: list[str]) -> None:
+        self._owner.delete(receipt_handles)
+
+    def change_visibility(self, receipt_handle: str, seconds: int) -> None:
+        self._owner.release(receipt_handle, delay_seconds=seconds)
+
+    def extend_visibility(self, receipt_handles: list[str], seconds: int) -> list[str]:
+        return []
+
+    def send_dead_letter(self, body: str) -> None:
+        self._owner._dlq.append(json.loads(body))
+
+    def receive_dead_letter(self, *, max_messages: int, visibility_seconds: int) -> list[RawMessage]:
+        return [
+            RawMessage(item.receipt_handle, item.receipt_handle, item.raw_body, item.receive_count)
+            for item in self._owner.receive_dead_letter(max_messages=max_messages)
+        ]
+
+    def delete_dead_letter(self, receipt_handles: list[str]) -> None:
+        self._owner.delete_dead_letter(receipt_handles)
+
+    def depth(self) -> QueueDepth:
+        visible, in_flight = self._owner.depth_snapshot()
+        return QueueDepth(visible=visible, in_flight=in_flight)

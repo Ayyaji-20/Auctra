@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from scrapers.workqueue.consumer import StopReason
+
 import json
 import logging
 from datetime import datetime, timezone
@@ -18,7 +20,8 @@ from scrapers.sources.baank_net.listener.processor import (
     assert_no_foreign_run_messages,
 )
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
+from tests.support.recording_heartbeat import RecordingHeartbeat
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import (
     LeaseResolution,
@@ -95,11 +98,7 @@ def test_foreign_run_releases_message_instead_of_deleting():
         ]
     )
     processor = _processor(queue)
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     processor.process_one(
         received,
@@ -145,11 +144,7 @@ def test_process_one_stops_after_mapping_breaker():
         process_listing=lambda raw, pid, page: processed.append(pid) or None,
     )
     processor.state.mapping_breaker_tripped = True
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     processor.process_one(
         received,
@@ -203,11 +198,7 @@ def test_circuit_breaker_reports_run_failure():
     )
     settings = processor._settings
     settings.sqs_circuit_breaker_threshold = 1
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     processor.process_one(
         received,
@@ -243,11 +234,7 @@ def test_process_one_identity_resolution_failure_cleans_up():
     )
     processor = _processor(queue)
     processor._process_listing = MagicMock(return_value=MagicMock())
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -287,11 +274,7 @@ def test_process_one_serialization_failure_cleans_up():
     processor = _processor(queue)
     processor._process_listing = MagicMock(return_value=MagicMock())
 
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -576,7 +559,7 @@ def test_escalation_during_detail_stops_before_outcome_or_submission():
     with pytest.raises(OwnershipUncertainError):
         processor.process_one(
             queue.receive(max_messages=1)[0],
-            heartbeat=VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120),
+            heartbeat=RecordingHeartbeat(),
             batch_buffer=BatchBuffer(10, client_run_id="run-mine", source_name="BAANKNET", scope={}),
             batch_sink=MagicMock(), handoff=handoff, observed_at=datetime.now(timezone.utc),
             crawl_run_id=None, submit_incomplete_records=True,
@@ -596,8 +579,12 @@ def test_inline_heartbeat_escalation_preserves_parked_batch_and_stops_admission(
     batch, meta = buffer.flush()[0]
     buffer.park_unconfirmed(meta, batch)
     handoff = MagicMock()
-    with patch("scrapers.sources.baank_net.listener.drain.VisibilityHeartbeat") as heartbeat_factory:
-        heartbeat_factory.return_value.start.side_effect = lambda: heartbeat_factory.call_args.kwargs["on_sustained_failure"]()
+    def lose_ownership(_queue, handler, **_kwargs):
+        handler.on_lost([])
+        handler.on_stop(StopReason.OWNERSHIP_LOST)
+        return StopReason.OWNERSHIP_LOST
+
+    with patch("scrapers.sources.baank_net.listener.drain.run_consumer", side_effect=lose_ownership):
         with pytest.raises(OwnershipUncertainError):
             processor.drain_until_idle(
                 batch_buffer=buffer, batch_sink=MagicMock(), handoff=handoff,

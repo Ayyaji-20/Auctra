@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from config.settings import Settings
 from scrapers.sources.baank_net.daemon_config import DaemonConfig
@@ -12,7 +13,7 @@ from scrapers.sources.baank_net.run_metrics import RunMetrics, record_queue_hear
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.checkpoint_policy import list_awaiting_worker_checkpoints
 from scrapers.sources.baank_net.run.preflight import PreflightError, validate_run_preflight
-from scrapers.sources.baank_net.listener.loop import PropertyWorkerLoop
+from scrapers.sources.baank_net.listener.held import HeldMessageQueue
 from scrapers.sources.baank_net.listener.processor import dead_letter_poison_message, dead_letter_received_message
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
 from utils.shutdown import ShutdownFlag
@@ -20,8 +21,16 @@ from scrapers.sources.baank_net.listener.stores import OutcomeStoreError
 from scrapers.sources.baank_net.work_queue.backoff import release_delay_seconds
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.factory import create_property_work_queue
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
-from scrapers.sources.baank_net.work_queue.lease import ReceiptOwnershipTracker, ReceiptStage
+from scrapers.sources.baank_net.listener.types import NO_HEARTBEAT, ReceiptHeartbeat
+from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError
+from scrapers.sources.baank_net.work_queue.lease import (
+    OwnershipUncertainError,
+    ReceiptOwnershipTracker,
+    ReceiptStage,
+    WorkerControl,
+)
+from scrapers.workqueue.consumer import ConsumerSettings, StopReason, run_consumer
+from scrapers.workqueue.message import Hold, Message
 from scrapers.sources.baank_net.messages import ReceivedWorkItem
 from services.auctra_api.errors import AuctraApiError, RETRYABLE_STATUS_CODES
 from utils.logger import get_logger, redact_secrets
@@ -51,25 +60,131 @@ def run_worker(
     _run_worker_loop(settings, source_config, logger)
 
 
+def consumer_settings(settings: Settings, *, max_messages: int, stop_when_idle_after: int | None = None) -> ConsumerSettings:
+    return ConsumerSettings(
+        max_messages=max_messages,
+        wait_time_seconds=settings.sqs_wait_time_seconds,
+        visibility_timeout_seconds=settings.sqs_visibility_timeout_seconds,
+        heartbeat_interval_seconds=settings.sqs_heartbeat_interval_seconds,
+        receive_backoff_max_seconds=settings.sqs_poll_max_backoff_seconds,
+        stop_when_idle_after=stop_when_idle_after,
+    )
+
+
+class _WorkerHandler:
+    """BaankNet's decisions for each message; run_consumer only moves them."""
+
+    def __init__(
+        self,
+        *,
+        held: HeldMessageQueue,
+        registry: WorkerSessionRegistry,
+        control: WorkerControl,
+        tracker: ReceiptOwnershipTracker,
+        shutdown: ShutdownFlag,
+        settings: Settings,
+        checkpoint_store: LocalFileCheckpointStore,
+        poison_metrics: RunMetrics,
+        worker_metrics: RunMetrics,
+        recoverable_client_run_ids: Callable[[], list[str]],
+        logger: logging.Logger,
+    ) -> None:
+        self._held = held
+        self._registry = registry
+        self._control = control
+        self._tracker = tracker
+        self._shutdown = shutdown
+        self._settings = settings
+        self._checkpoint_store = checkpoint_store
+        self._poison_metrics = poison_metrics
+        self._worker_metrics = worker_metrics
+        self._recoverable_client_run_ids = recoverable_client_run_ids
+        self._logger = logger
+
+    def handle(self, message: Message) -> Hold:
+        received = self._held.hold(message)
+        self._tracker.forget_resolved()
+        try:
+            _dispatch_batch(
+                [received],
+                queue=self._held,
+                registry=self._registry,
+                heartbeat=NO_HEARTBEAT,
+                logger=self._logger,
+                poison_metrics=self._poison_metrics,
+                settings=self._settings,
+                checkpoint_store=self._checkpoint_store,
+                tracker=self._tracker,
+                control=self._control,
+            )
+        except OwnershipUncertainError:
+            self._logger.warning("Stopping worker for uncertain receipt ownership")
+            self._shutdown.request()
+        except Exception:
+            self._logger.exception("Unexpected message handler failure")
+        if self._control.ownership_uncertain:
+            self._shutdown.request()
+        elif self._held.is_held(received.receipt_handle) and not self._tracker.is_accounted_for(
+            received.receipt_handle
+        ):
+            self._logger.warning(
+                "Receipt %s was left unowned after processing; releasing for retry",
+                received.receipt_handle,
+            )
+            self._held.release(received.receipt_handle, delay_seconds=0)
+        return Hold()
+
+    def on_idle(self) -> None:
+        self._tracker.forget_resolved()
+        self._registry.on_idle(
+            queue_pending=self._held.pending_count(),
+            queue_in_flight=self._held.not_visible_count(),
+            recoverable_client_run_ids=self._recoverable_client_run_ids,
+        )
+
+    def on_stop(self, reason: StopReason) -> None:
+        if reason is StopReason.OWNERSHIP_LOST:
+            self._control.signal_ownership_uncertain()
+        try:
+            if not self._control.ownership_uncertain:
+                self._registry.drain_on_shutdown(
+                    queue_pending=self._held.pending_count(),
+                    queue_in_flight=self._held.not_visible_count(),
+                )
+        finally:
+            if self._control.ownership_uncertain:
+                self._tracker.mark_all_uncertain()
+                self._registry.preserve_uncertain_sessions()
+
+    def on_lost(self, messages: list[Message]) -> None:
+        self._held.forget([message.receipt_handle for message in messages])
+        record_queue_heartbeat_failure(self._worker_metrics)
+        self._logger.error(
+            "Lost ownership of %d message(s); stopping the worker to preserve its runs",
+            len(messages),
+        )
+        self._control.signal_ownership_uncertain()
+        self._shutdown.request()
+
+
 def _run_worker_loop(
     settings: Settings,
     source_config: BaankNetConfig,
     logger,
 ) -> None:
     queue = create_property_work_queue(settings, queue_name=source_config.sqs_queue_name)
-    shutdown = ShutdownFlag()
-    shutdown.install()
+    held = HeldMessageQueue(queue)
+    shutdown = ShutdownFlag().install()
     scraper = BaankNetScraper(settings, source_config=source_config)
-    poison_metrics = RunMetrics()
+    control = WorkerControl()
 
     def open_session(client_run_id: str) -> WorkerRunSession:
         return scraper.open_worker_session(
             client_run_id,
-            queue=queue,
+            queue=held,
             shutdown=shutdown,
         )
 
-    control = WorkerControl()
     registry = WorkerSessionRegistry(
         open_session=open_session,
         control=control,
@@ -77,39 +192,10 @@ def _run_worker_loop(
         logger=logger,
         shutdown=shutdown,
     )
-    worker_metrics = RunMetrics()
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=settings.sqs_heartbeat_interval_seconds,
-        visibility_seconds=settings.sqs_visibility_timeout_seconds,
-        on_failure=lambda: record_queue_heartbeat_failure(worker_metrics),
-        on_sustained_failure=control.signal_ownership_uncertain,
-    )
-    heartbeat.start()
-
-    checkpoint_store = LocalFileCheckpointStore(scraper.checkpoint_dir)
-    worker_tracker = ReceiptOwnershipTracker(
-        uncertainty_requested=lambda: control.ownership_uncertain,
-    )
-
-    def handle_batch(received: list[ReceivedWorkItem]) -> None:
-        _dispatch_batch(
-            received,
-            queue=queue,
-            registry=registry,
-            heartbeat=heartbeat,
-            logger=logger,
-            poison_metrics=poison_metrics,
-            settings=settings,
-            checkpoint_store=checkpoint_store,
-            tracker=worker_tracker,
-            control=control,
-        )
-
     crawl_scope = scraper.crawl_scope()
     max_age_hours = DaemonConfig.from_settings(settings).checkpoint_max_age_hours
 
-    def recoverable_client_run_ids():
+    def recoverable_client_run_ids() -> list[str]:
         return [
             checkpoint.client_run_id
             for checkpoint in list_awaiting_worker_checkpoints(
@@ -119,45 +205,30 @@ def _run_worker_loop(
             )
         ]
 
-    def on_idle() -> None:
-        registry.on_idle(
-            queue_pending=queue.pending_count(),
-            queue_in_flight=queue.not_visible_count(),
-            recoverable_client_run_ids=recoverable_client_run_ids,
-        )
-
-    def on_stop() -> None:
-        try:
-            if not control.ownership_uncertain:
-                registry.drain_on_shutdown(
-                    queue_pending=queue.pending_count(),
-                    queue_in_flight=queue.not_visible_count(),
-                )
-        finally:
-            # Also catches escalation during queue-depth reads or lease draining.
-            if control.ownership_uncertain:
-                registry.preserve_uncertain_sessions()
-
-    def on_receipt(received_item: ReceivedWorkItem) -> None:
-        heartbeat.register(received_item.receipt_handle)
-
-    loop = PropertyWorkerLoop(
-        queue=queue,
-        handle_batch=handle_batch,
+    handler = _WorkerHandler(
+        held=held,
+        registry=registry,
+        control=control,
+        tracker=ReceiptOwnershipTracker(uncertainty_requested=lambda: control.ownership_uncertain),
+        shutdown=shutdown,
+        settings=settings,
+        checkpoint_store=LocalFileCheckpointStore(scraper.checkpoint_dir),
+        poison_metrics=RunMetrics(),
+        worker_metrics=RunMetrics(),
+        recoverable_client_run_ids=recoverable_client_run_ids,
+        logger=logger,
+    )
+    logger.info("Property worker loop started")
+    reason = run_consumer(
+        queue.message_queue(),
+        handler,
+        settings=consumer_settings(settings, max_messages=1),
         shutdown=shutdown,
         logger=logger,
-        max_messages=settings.sqs_max_messages_per_receive,
-        idle_hook=on_idle,
-        stop_hook=on_stop,
-        on_receipt_hook=on_receipt,
-        ownership_tracker=worker_tracker,
-        control=control,
-        max_backoff_seconds=settings.sqs_poll_max_backoff_seconds,
     )
-    try:
-        loop.run_forever()
-    finally:
-        heartbeat.stop()
+    logger.info("Property worker loop stopped (%s)", reason.value)
+    if reason is StopReason.QUEUE_FAILED:
+        raise PersistentWorkQueueError("Queue receive failed persistently")
 
 
 def _is_missing_checkpoint_error(exc: BaseException) -> bool:
@@ -216,7 +287,7 @@ def _retry_session_start(
     received: ReceivedWorkItem,
     *,
     settings: Settings,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     logger,
     exc: BaseException,
 ) -> None:
@@ -241,7 +312,7 @@ def _cleanup_receipt_on_failure(
     item: ReceivedWorkItem,
     *,
     tracker: ReceiptOwnershipTracker,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     queue: PropertyWorkQueue,
     settings: Settings,
     logger: logging.Logger,
@@ -291,7 +362,7 @@ def _dispatch_batch(
     *,
     queue: PropertyWorkQueue,
     registry: WorkerSessionRegistry,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     logger,
     poison_metrics: RunMetrics,
     settings: Settings,

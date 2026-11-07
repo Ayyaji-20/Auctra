@@ -25,7 +25,8 @@ from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
 from scrapers.sources.baank_net.listener.types import PendingLease, RunFailureReporter
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.sources.baank_net.listener.types import ReceiptHeartbeat
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import ReceiptOwnershipTracker
 from scrapers.sources.baank_net.messages import ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult, RecordResult
@@ -171,7 +172,7 @@ class PropertyWorkQueueProcessor:
         self,
         received: ReceivedWorkItem,
         *,
-        heartbeat: VisibilityHeartbeat,
+        heartbeat: ReceiptHeartbeat,
         batch_buffer: BatchBuffer,
         batch_sink: BatchSink,
         handoff: PageHandoffCoordinator,
@@ -209,7 +210,7 @@ def dead_letter_received_message(
     queue: PropertyWorkQueue,
     received: ReceivedWorkItem,
     *,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     logger: logging.Logger,
     metrics: RunMetrics,
     reason: str,
@@ -254,7 +255,7 @@ def dead_letter_poison_message(
     queue: PropertyWorkQueue,
     received: ReceivedWorkItem,
     *,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     logger: logging.Logger,
     metrics: RunMetrics,
 ) -> None:

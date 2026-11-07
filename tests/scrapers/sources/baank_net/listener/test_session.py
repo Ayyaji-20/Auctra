@@ -18,7 +18,7 @@ from scrapers.sources.baank_net.listener.processor import PendingLease, WorkQueu
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
 from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import OutcomeStoreError, RunOutcomeStore
-from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import (
     MessageLease,

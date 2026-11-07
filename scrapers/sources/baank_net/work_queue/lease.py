@@ -12,6 +12,24 @@ class OwnershipUncertainError(WorkQueueError):
     """The worker cannot safely act on its source receipts."""
 
 
+class WorkerControl:
+    """Sticky worker-wide pause set when receipt ownership can't be guaranteed."""
+
+    def __init__(self) -> None:
+        self._uncertain = threading.Event()
+
+    @property
+    def ownership_uncertain(self) -> bool:
+        return self._uncertain.is_set()
+
+    def signal_ownership_uncertain(self) -> None:
+        self._uncertain.set()
+
+    def check(self) -> None:
+        if self.ownership_uncertain:
+            raise OwnershipUncertainError("Receipt ownership is uncertain and requires recovery")
+
+
 class LeaseResolution(str, Enum):
     COMPLETE = "complete"
     RETRY = "retry"

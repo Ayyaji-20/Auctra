@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from scrapers.sources.baank_net.work_queue.errors import WorkQueueError
-from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from scrapers.sources.baank_net.work_queue.lease import (
     LeaseResolution,
     MessageLease,

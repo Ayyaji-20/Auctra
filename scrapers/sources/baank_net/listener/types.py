@@ -21,3 +21,22 @@ class RunFailureReporter(Protocol):
 class PendingLease:
     lease: MessageLease
     property_detail_id: str
+
+
+class ReceiptHeartbeat(Protocol):
+    def register(self, receipt_handle: str) -> None: ...
+
+    def deregister(self, receipt_handle: str) -> None: ...
+
+
+class NoHeartbeat:
+    """run_consumer keeps every unsettled message visible; nothing to do per receipt."""
+
+    def register(self, receipt_handle: str) -> None:
+        return None
+
+    def deregister(self, receipt_handle: str) -> None:
+        return None
+
+
+NO_HEARTBEAT = NoHeartbeat()

@@ -16,7 +16,7 @@ from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProcessor
 from scrapers.sources.baank_net.listener.session import WorkerRunSession
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
+from tests.support.recording_heartbeat import RecordingHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 
@@ -62,7 +62,7 @@ def test_permanent_failure_persists_outcome_and_deletes_source_message(tmp_path:
         store,
         process_listing=lambda *_args: None,  # unmappable -> permanent failure
     )
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -121,7 +121,7 @@ def test_failed_dlq_send_keeps_receipt_protected_and_no_outcome(tmp_path: Path):
     queue.publish_dead_letter = failing_publish
 
     processor = _make_processor(queue, store, process_listing=lambda *_args: None)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -185,7 +185,7 @@ def test_outcome_write_fails_then_retry_and_restart_remains_durable(tmp_path: Pa
     )
 
     processor = _make_processor(queue, store, process_listing=lambda *_args: None)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -257,7 +257,7 @@ def test_source_deletion_fails_after_persistence_safe_retry_without_lost_outcome
     )
 
     processor = _make_processor(queue, store, process_listing=lambda *_args: None)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -325,7 +325,7 @@ def test_crash_after_dlq_publication_before_persistence_allows_safe_replay(tmp_p
     )
 
     processor = _make_processor(queue, store, process_listing=lambda *_args: None)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -404,7 +404,7 @@ def test_already_failed_delivery_performs_exactly_one_source_deletion(tmp_path: 
     queue.delete = tracked_delete
 
     processor = _make_processor(queue, store, process_listing=lambda *_args: None)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     received = queue.receive(max_messages=1)[0]
     heartbeat.register(received.receipt_handle)
 
@@ -439,7 +439,7 @@ def test_poison_message_without_valid_identity_does_not_fabricate_outcome(tmp_pa
     )
 
     processor = _make_processor(queue, store)
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     heartbeat.register(poison_item.receipt_handle)
 
     processor.process_one(

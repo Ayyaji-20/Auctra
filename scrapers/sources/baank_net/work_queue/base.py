@@ -3,9 +3,12 @@ from __future__ import annotations
 from typing import Protocol
 
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
+from scrapers.workqueue.queue import MessageQueue
 
 
 class PropertyWorkQueue(Protocol):
+    def message_queue(self) -> MessageQueue: ...
+
     def enqueue_many(self, items: list[PropertyWorkItem]) -> None: ...
 
     def receive(self, *, max_messages: int) -> list[ReceivedWorkItem]: ...

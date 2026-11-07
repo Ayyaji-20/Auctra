@@ -74,6 +74,9 @@ class SqsPropertyWorkQueue:
         self._visibility_timeout_seconds = visibility_timeout_seconds
         self._wait_time_seconds = wait_time_seconds
 
+    def message_queue(self) -> SqsQueue:
+        return self._queue
+
     def enqueue_many(self, items: list[PropertyWorkItem]) -> None:
         bodies = [json.dumps(item.to_wire(), separators=(",", ":")) for item in items]
         _call(lambda: self._queue.send_many(bodies))

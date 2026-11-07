@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from scrapers.workqueue.consumer import StopReason
+from tests.scrapers.sources.baank_net.helpers import make_settings
+
 import logging
 import time
 from datetime import datetime, timezone
@@ -31,7 +34,8 @@ from scrapers.sources.baank_net.listener.processor import PropertyWorkQueueProce
 from scrapers.sources.baank_net.listener.session import WorkerRunSession, WorkerSessionRegistry
 from utils.shutdown import ShutdownFlag
 from scrapers.sources.baank_net.listener.stores import RunOutcomeStore
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
+from tests.support.recording_heartbeat import RecordingHeartbeat
+from scrapers.sources.baank_net.work_queue.lease import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
 from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
@@ -108,7 +112,7 @@ def _wire_complete_payload(session: WorkerRunSession) -> dict:
 
 def test_dispatch_batch_dead_letters_poison_messages():
     queue = InMemoryPropertyWorkQueue()
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     registry = MagicMock()
     poison = ReceivedWorkItem(
         item=None,
@@ -134,7 +138,7 @@ def test_dispatch_batch_dead_letters_poison_messages():
 
 def test_dispatch_batch_dead_letters_messages_without_checkpoint():
     queue = InMemoryPropertyWorkQueue()
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     registry = MagicMock()
     registry.session_for.side_effect = ScrapeError(
         "Cannot attach worker: no checkpoint for clientRunId='run-old'"
@@ -169,7 +173,7 @@ def test_dispatch_batch_dead_letters_messages_without_checkpoint():
 def test_dispatch_batch_retries_temporary_session_start_then_processes():
 
     queue = InMemoryPropertyWorkQueue()
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     registry = MagicMock()
     session = MagicMock()
 
@@ -241,7 +245,7 @@ def _sink_open_error(cause: BaseException) -> ScrapeError:
 def test_dispatch_batch_does_not_retry_auth_session_start_failures():
 
     queue = InMemoryPropertyWorkQueue()
-    heartbeat = VisibilityHeartbeat(queue, interval_seconds=30, visibility_seconds=120)
+    heartbeat = RecordingHeartbeat()
     registry = MagicMock()
     registry.session_for.side_effect = _sink_open_error(
         ApiEnvelopeError(
@@ -290,9 +294,7 @@ def test_dispatch_batch_does_not_retry_contract_or_config_session_start_failures
     ]
     for cause in cases:
         queue = InMemoryPropertyWorkQueue()
-        heartbeat = VisibilityHeartbeat(
-            queue, interval_seconds=30, visibility_seconds=120
-        )
+        heartbeat = RecordingHeartbeat()
         registry = MagicMock()
         registry.session_for.side_effect = _sink_open_error(cause)
         item = PropertyWorkItem(
@@ -623,11 +625,7 @@ def test_restart_after_dlq_reports_partial_complete_payload(tmp_path):
         ]
     )
     received = queue.receive(max_messages=1)[0]
-    heartbeat = VisibilityHeartbeat(
-        queue,
-        interval_seconds=30,
-        visibility_seconds=120,
-    )
+    heartbeat = RecordingHeartbeat()
     processor = PropertyWorkQueueProcessor(
         settings=Settings(_env_file=None),
         queue=queue,
@@ -958,19 +956,21 @@ def test_dispatch_stops_before_admitting_next_item_after_escalation():
     queue.delete.assert_not_called()
 
 
-def test_production_heartbeat_callback_uses_shared_worker_control(tmp_path):
-    settings = MagicMock()
-    source = MagicMock()
-    with patch("scrapers.sources.baank_net.listener.worker.create_property_work_queue"), \
+def test_worker_runs_on_the_shared_consumer_and_stops_when_ownership_is_lost(tmp_path):
+    settings = make_settings(ingestion_checkpoint_dir=str(tmp_path))
+    queue = MagicMock()
+    with patch("scrapers.sources.baank_net.listener.worker.create_property_work_queue", return_value=queue), \
          patch("scrapers.sources.baank_net.listener.worker.BaankNetScraper") as scraper, \
-         patch("scrapers.sources.baank_net.listener.worker.ShutdownFlag"), \
-         patch("scrapers.sources.baank_net.listener.worker.VisibilityHeartbeat") as heartbeat, \
-         patch("scrapers.sources.baank_net.listener.worker.PropertyWorkerLoop") as loop, \
+         patch("scrapers.sources.baank_net.listener.worker.ShutdownFlag") as flag_cls, \
+         patch("scrapers.sources.baank_net.listener.worker.run_consumer",
+               return_value=StopReason.SHUTDOWN) as consumer, \
          patch("scrapers.sources.baank_net.listener.worker.DaemonConfig"):
         scraper.return_value.checkpoint_dir = tmp_path
-        _run_worker_loop(settings, source, MagicMock())
-    control = loop.call_args.kwargs["control"]
-    assert not control.ownership_uncertain
-    heartbeat.call_args.kwargs["on_sustained_failure"]()
-    assert control.ownership_uncertain
-    heartbeat.return_value.stop.assert_called_once()
+        _run_worker_loop(settings, MagicMock(), MagicMock())
+    assert consumer.call_args.args[0] is queue.message_queue.return_value
+    assert consumer.call_args.kwargs["settings"].max_messages == 1
+    handler = consumer.call_args.args[1]
+    shutdown = flag_cls.return_value.install.return_value
+    handler.on_lost([MagicMock(receipt_handle="h1")])
+    assert handler._control.ownership_uncertain
+    shutdown.request.assert_called()

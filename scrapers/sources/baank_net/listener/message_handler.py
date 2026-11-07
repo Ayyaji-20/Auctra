@@ -28,7 +28,7 @@ from scrapers.sources.baank_net.listener.failure_policy import (
 from scrapers.sources.baank_net.listener.stores import OutcomeType
 from scrapers.sources.baank_net.listener.types import PendingLease, RunFailureContext
 from scrapers.sources.baank_net.work_queue.backoff import release_delay_seconds
-from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
+from scrapers.sources.baank_net.listener.types import ReceiptHeartbeat
 from scrapers.sources.baank_net.work_queue.lease import (
     LeaseResolution,
     MessageLease,
@@ -48,7 +48,7 @@ def process_one(
     processor: PropertyWorkQueueProcessor,
     received: ReceivedWorkItem,
     *,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     batch_buffer: BatchBuffer,
     batch_sink: BatchSink,
     handoff: PageHandoffCoordinator,
@@ -175,7 +175,7 @@ def handle_message(
     processor: PropertyWorkQueueProcessor,
     received: ReceivedWorkItem,
     *,
-    heartbeat: VisibilityHeartbeat,
+    heartbeat: ReceiptHeartbeat,
     batch_buffer: BatchBuffer,
     batch_sink: BatchSink,
     handoff: PageHandoffCoordinator,
