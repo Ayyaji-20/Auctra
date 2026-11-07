@@ -44,3 +44,9 @@ def require_iso_to_utc_datetime(value: object, field_name: str) -> datetime:
     if parsed is None:
         raise ValueError(f"Invalid ISO-8601 timestamp for {field_name}: {value!r}")
     return parsed
+
+
+# Lenient parse to an aware instant converted to UTC (offsets become +00:00).
+def parse_iso_instant_utc(value: object) -> datetime | None:
+    parsed = parse_iso_datetime_utc(value)
+    return parsed.astimezone(timezone.utc) if parsed is not None else None

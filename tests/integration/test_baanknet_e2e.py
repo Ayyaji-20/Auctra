@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from config.settings import Settings
-from scrapers.sources.baank_net import exit_codes as codes
+from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net.run.command import run_to_completion
 from tests.integration.helpers import build_ingestion_service, integration_env_ready
 from tests.scrapers.sources.baank_net.helpers import FAST_PACING, make_source_config

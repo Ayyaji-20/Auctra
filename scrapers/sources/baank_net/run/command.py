@@ -19,7 +19,7 @@ from scrapers.base.runtime_config import (
 )
 from scrapers.handoff import HandoffError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper, load_baank_net_config
-from scrapers.sources.baank_net import exit_codes as codes
+from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net.checkpoint_policy import (
     log_run_resume_plan,
     plan_run_resume,

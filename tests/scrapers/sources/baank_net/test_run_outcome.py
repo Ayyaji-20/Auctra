@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from scrapers.sources.baank_net import exit_codes as codes
+from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net.models import DiscoveryRunResult
 from scrapers.sources.baank_net.run.outcome import resolve_exit_code
 

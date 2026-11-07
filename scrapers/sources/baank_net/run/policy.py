@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from scrapers.base.runtime_config import ScraperRuntimeConfig
-from scrapers.sources.baank_net import exit_codes as codes
+from scrapers.base import exit_codes as codes
 
 
 # Whether a scheduled run should crawl now, or exit without source work.

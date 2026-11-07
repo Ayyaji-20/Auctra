@@ -1,4 +1,4 @@
-"""Documented process exit codes for the BAANKNET run-to-completion command."""
+"""Process exit codes shared by every source's run commands."""
 
 from __future__ import annotations
 

@@ -18,6 +18,7 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer, BatchMeta, BatchRunSummary
 from ingestion.v1.serializer import serialize_record
 from scrapers.base.exceptions import ScrapeError
+from scrapers.base.exit_codes import CONFIG_FAILURE, PARTIAL, RUNTIME_FAILURE, SUCCESS
 from scrapers.sinks.base import BatchSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink
 from scrapers.sources.c1_bankeauction.config import C1Config
@@ -30,11 +31,6 @@ from utils.logger import get_logger
 
 logger = get_logger(SOURCE_NAME)
 
-# Exit codes, matching BAANKNET's run command.
-SUCCESS = 0
-RUNTIME_FAILURE = 1
-CONFIG_FAILURE = 2
-PARTIAL = 3
 
 SinkFactory = Callable[[str, JsonObject], BatchSink]
 

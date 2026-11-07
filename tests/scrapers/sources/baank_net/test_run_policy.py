@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from scrapers.base.runtime_config import ScraperRuntimeConfig
-from scrapers.sources.baank_net import exit_codes as codes
+from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net.run.policy import evaluate_run_start
 
 NOW = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)

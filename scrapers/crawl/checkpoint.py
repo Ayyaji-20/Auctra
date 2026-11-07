@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable, Literal, Protocol
 
 from scrapers.workqueue.models import PropertyWorkItem
+from utils.datetime_utils import parse_iso_instant_utc
 from utils.identifiers import validate_run_id
 from utils.json_types import JsonObject
 
@@ -714,25 +715,13 @@ class CheckpointStore(Protocol):
     ) -> CrawlCheckpoint | None: ...
 
 
-def _parse_iso_utc(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(value)
-        if dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except (ValueError, TypeError):
-        return None
-
-
 def _latest_progress_iso(left: str | None, right: str | None) -> str | None:
     if not left:
         return right
     if not right:
         return left
-    left_dt = _parse_iso_utc(left)
-    right_dt = _parse_iso_utc(right)
+    left_dt = parse_iso_instant_utc(left)
+    right_dt = parse_iso_instant_utc(right)
     if left_dt is None:
         return right
     if right_dt is None:
@@ -741,15 +730,15 @@ def _latest_progress_iso(left: str | None, right: str | None) -> str | None:
 
 
 def checkpoint_last_progress_at(checkpoint: CrawlCheckpoint) -> datetime:
-    disc_dt = _parse_iso_utc(checkpoint.discovery_progress_at)
-    proc_dt = _parse_iso_utc(checkpoint.processing_progress_at)
+    disc_dt = parse_iso_instant_utc(checkpoint.discovery_progress_at)
+    proc_dt = parse_iso_instant_utc(checkpoint.processing_progress_at)
     candidates = [dt for dt in (disc_dt, proc_dt) if dt is not None]
     if candidates:
         return max(candidates)
-    start_dt = _parse_iso_utc(checkpoint.run_started_at)
+    start_dt = parse_iso_instant_utc(checkpoint.run_started_at)
     if start_dt is not None:
         return start_dt
-    upd_dt = _parse_iso_utc(checkpoint.updated_at)
+    upd_dt = parse_iso_instant_utc(checkpoint.updated_at)
     if upd_dt is not None:
         return upd_dt
     return datetime.now(timezone.utc)

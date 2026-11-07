@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from scrapers.sources.baank_net import BaankNetScraper, exit_codes as codes
+from scrapers.base import exit_codes as codes
+from scrapers.sources.baank_net import BaankNetScraper
 
 
 def resolve_exit_code(

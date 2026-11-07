@@ -17,6 +17,7 @@ from scrapers.crawl.artifacts import SIDECAR_SUFFIXES, checkpoint_paths
 from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
 from scrapers.dispatch import dispatch
 from scrapers.sources.baank_net import BaankNetConfig
+from utils.datetime_utils import parse_iso_instant_utc
 from utils.identifiers import run_artifact_path, validate_run_id
 
 _DURATION_RE = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>[mhdw])$")
@@ -520,13 +521,10 @@ def _statuses(raw: str | None) -> set[str] | None:
 
 
 def _parse_timestamp(value: str) -> datetime:
-    normalized = value.strip()
-    if normalized.endswith("Z"):
-        normalized = normalized[:-1] + "+00:00"
-    timestamp = datetime.fromisoformat(normalized)
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp.astimezone(timezone.utc)
+    timestamp = parse_iso_instant_utc(value)
+    if timestamp is None:
+        raise ValueError(f"Invalid isoformat string: {value!r}")
+    return timestamp
 
 
 def _now() -> datetime:

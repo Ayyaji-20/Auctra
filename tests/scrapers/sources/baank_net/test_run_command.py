@@ -9,7 +9,8 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.runtime_config import ScraperRuntimeConfig
-from scrapers.sources.baank_net import BaankNetConfig, exit_codes as codes
+from scrapers.base import exit_codes as codes
+from scrapers.sources.baank_net import BaankNetConfig
 from scrapers.sources.baank_net.checkpoint_policy import RunResumePlan
 from scrapers.sources.baank_net.run.command import run_to_completion
 from tests.scrapers.sources.baank_net.helpers import make_settings, make_source_config
