@@ -162,6 +162,19 @@ unless it's marked **✱** (intended change, own commit, own test).
 
     `run_schedule_loop`. Old loop, lease, tracker and heartbeat code deleted.
 
+**Status (phase 3 done in part):**
+- Steps 10–11 are done.
+- Step 12 is only partly done:
+  - BaankNet's queue client (`baank_net/work_queue/sqs.py`) now runs on the shared `SqsQueue`, so the repo has one SQS implementation.
+  - The switch of BaankNet's listener and one-shot drain to `run_consumer` (leases → `Hold`, deleting loop, heartbeat and tracker) **moves to phase 5**, because it can't keep today's behaviour:
+    - signals would stop raising `KeyboardInterrupt`;
+    - unsettled messages would be released when processing stops;
+    - a single stale receipt would count as lost instead of failing the heartbeat tick;
+    - delete or release errors would be logged instead of raised;
+    - transient receive errors in the one-shot drain would be retried.
+
+  These are the phase 5 fixes anyway, so the two land together. The daemon also keeps `ShutdownController` until phase 5.
+
 ### Phase 4: supervisor
 
 13. ✱ Failure isolation: a source that runs out of restarts stops only itself; restart budget per

@@ -11,16 +11,21 @@ from scrapers.sources.baank_net.messages import PropertyWorkItem
 from scrapers.sources.baank_net.work_queue.sqs import SqsPropertyWorkQueue
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_sleep(monkeypatch):
+    monkeypatch.setattr("scrapers.workqueue.sqs_queue.time.sleep", lambda _seconds: None)
+
+
 def _queue(client, *, visibility: int = 90) -> SqsPropertyWorkQueue:
-    queue = SqsPropertyWorkQueue(
+    client.get_queue_url.side_effect = lambda QueueName: {
+        "QueueUrl": "https://sqs.example/q-dlq" if QueueName.endswith("-dlq") else "https://sqs.example/q"
+    }
+    return SqsPropertyWorkQueue(
         client,
         queue_name="auctra-baanknet-properties",
         visibility_timeout_seconds=visibility,
         wait_time_seconds=2,
     )
-    queue._queue_url = "https://sqs.example/q"
-    queue._dlq_url = "https://sqs.example/q-dlq"
-    return queue
 
 
 def _item(property_detail_id: str) -> PropertyWorkItem:
@@ -53,7 +58,7 @@ def test_delete_raises_on_failed_entries():
     }
     queue = _queue(client)
 
-    with pytest.raises(WorkQueueError, match="delete_message_batch failed"):
+    with pytest.raises(WorkQueueError, match="delete failed"):
         queue.delete(["handle-1"])
 
 
@@ -85,7 +90,7 @@ def test_enqueue_many_caps_partial_send_retries():
     queue = _queue(client)
     items = [_item(str(index)) for index in range(50)]
 
-    with pytest.raises(WorkQueueError, match="partial retries"):
+    with pytest.raises(WorkQueueError, match="unsent after 5 attempt"):
         queue.enqueue_many(items)
 
     assert client.send_message_batch.call_count == 5
@@ -124,7 +129,9 @@ def test_factory_uses_explicit_queue_name(settings):
         queue_name="source-owned-queue",
         client=client,
     )
-    assert queue._queue_name == "source-owned-queue"
+    client.get_queue_attributes.return_value = {"Attributes": {}}
+    queue.depth_snapshot()
+    client.get_queue_url.assert_called_once_with(QueueName="source-owned-queue")
 
 
 def test_receive_dead_letter_valid_message():
@@ -147,7 +154,8 @@ def test_receive_dead_letter_valid_message():
         QueueUrl="https://sqs.example/q-dlq",
         MaxNumberOfMessages=5,
         WaitTimeSeconds=0,
-        AttributeNames=["ApproximateReceiveCount"],
+        VisibilityTimeout=30,
+        AttributeNames=["ApproximateReceiveCount", "SentTimestamp"],
     )
     assert len(items) == 1
     item = items[0]
