@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from config.settings import Settings
-from scrapers.base.runtime_config import HttpRuntimeConfigClient, ScraperRuntimeConfig
+from services.auctra_api.runtime_config import HttpRuntimeConfigClient, ScraperRuntimeConfig
 from scrapers.base.schedule import Due, describe_due, is_due, run_schedule_loop
 from utils.logger import get_logger
 

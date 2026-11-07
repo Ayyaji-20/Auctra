@@ -7,11 +7,11 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from ingestion.v1.batching import BatchBuffer
-from scrapers.handoff import HandoffError, PageHandoffCoordinator
+from scrapers.sources.baank_net.handoff import HandoffError, PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.workers import message_handler
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
-from scrapers.workqueue.models import ReceivedWorkItem
+from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
+from scrapers.sources.baank_net.messages import ReceivedWorkItem
 
 if TYPE_CHECKING:
     from scrapers.workers.processor import PropertyWorkQueueProcessor

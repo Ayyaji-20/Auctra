@@ -8,10 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetScraper
 from scrapers.sources.baank_net.run.lifecycle import on_page_accepted, on_page_listings
-from scrapers.workqueue.errors import WorkQueueError
+from scrapers.sources.baank_net.work_queue.errors import WorkQueueError
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,

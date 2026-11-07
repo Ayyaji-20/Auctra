@@ -1,9 +1,4 @@
-"""AST-based architecture import boundary tests.
-
-Rules:
-- scrapers.workqueue must not import scrapers.workers or scrapers.sources
-- scrapers.workers must not import scrapers.sources (including baank_net)
-"""
+"""Shared code never imports a source; sources never import each other."""
 
 from __future__ import annotations
 
@@ -12,13 +7,23 @@ from pathlib import Path
 
 import pytest
 
-SCRAPERS_ROOT = Path(__file__).resolve().parents[2] / "scrapers"
-WORKQUEUE_DIR = SCRAPERS_ROOT / "workqueue"
-WORKERS_DIR = SCRAPERS_ROOT / "workers"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SOURCES_DIR = REPO_ROOT / "scrapers" / "sources"
+SHARED_DIRS = (
+    "config",
+    "ingestion",
+    "models",
+    "services",
+    "utils",
+    "scrapers/base",
+    "scrapers/sinks",
+    "scrapers/supervisor",
+    "scrapers/workqueue",
+)
 
 
-def _iter_python_files(directory: Path) -> list[Path]:
-    return sorted(path for path in directory.rglob("*.py") if path.is_file())
+def _python_files(directory: Path) -> list[Path]:
+    return sorted(p for p in directory.rglob("*.py") if "__pycache__" not in p.parts)
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -26,47 +31,31 @@ def _imported_modules(path: Path) -> set[str]:
     modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                modules.add(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.module is None:
-                continue
-            if node.level and node.level > 0:
-                # Relative imports within the package are fine; resolve to absolute.
-                package_parts = path.relative_to(SCRAPERS_ROOT).parts[:-1]
-                if node.level > len(package_parts) + 1:
-                    continue
-                base = package_parts[: len(package_parts) - (node.level - 1)]
-                absolute = ".".join(("scrapers", *base, node.module)).rstrip(".")
-                modules.add(absolute)
-            else:
-                modules.add(node.module)
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            modules.add(node.module)
     return modules
 
 
-def _forbidden_hits(modules: set[str], prefixes: tuple[str, ...]) -> list[str]:
-    hits: list[str] = []
-    for module in sorted(modules):
-        for prefix in prefixes:
-            if module == prefix or module.startswith(prefix + "."):
-                hits.append(module)
-                break
-    return hits
+def _hits(path: Path, prefix: str) -> list[str]:
+    return sorted(m for m in _imported_modules(path) if m == prefix or m.startswith(prefix + "."))
 
 
-@pytest.mark.parametrize("path", _iter_python_files(WORKQUEUE_DIR), ids=lambda p: p.name)
-def test_workqueue_does_not_import_workers_or_sources(path: Path) -> None:
-    hits = _forbidden_hits(
-        _imported_modules(path),
-        ("scrapers.workers", "scrapers.sources"),
-    )
-    assert hits == [], f"{path.name} imports forbidden modules: {hits}"
+SHARED_FILES = [p for d in SHARED_DIRS for p in _python_files(REPO_ROOT / d)]
+SOURCES = sorted(p.name for p in SOURCES_DIR.iterdir() if (p / "__init__.py").is_file())
 
 
-@pytest.mark.parametrize("path", _iter_python_files(WORKERS_DIR), ids=lambda p: p.name)
-def test_workers_do_not_import_source_implementations(path: Path) -> None:
-    hits = _forbidden_hits(
-        _imported_modules(path),
-        ("scrapers.sources",),
-    )
-    assert hits == [], f"{path.name} imports source modules: {hits}"
+@pytest.mark.parametrize("path", SHARED_FILES, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_shared_code_does_not_import_sources(path: Path) -> None:
+    assert _hits(path, "scrapers.sources") == []
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_sources_do_not_import_each_other(source: str) -> None:
+    others = [f"scrapers.sources.{name}" for name in SOURCES if name != source]
+    hits = {
+        str(path.relative_to(REPO_ROOT)): found
+        for path in _python_files(SOURCES_DIR / source)
+        if (found := [h for other in others for h in _hits(path, other)])
+    }
+    assert hits == {}

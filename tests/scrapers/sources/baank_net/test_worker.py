@@ -14,9 +14,9 @@ from ingestion.v1.batching import BatchBuffer
 from ingestion.v1.constants import CONTRACT_VERSION
 from ingestion.v1.inventory import build_run_complete_request
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net.checkpoint_policy import (
     list_awaiting_worker_checkpoints,
@@ -31,10 +31,10 @@ from scrapers.workers.processor import PropertyWorkQueueProcessor, WorkQueueDrai
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
-from scrapers.workqueue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
-from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
+from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
+from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.errors import ApiContractError, ApiEnvelopeError, ApiTransportError
 
 

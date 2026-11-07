@@ -7,13 +7,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scrapers.handoff import HandoffError, HandoffFailure
+from scrapers.sources.baank_net.handoff import HandoffError, HandoffFailure
 from scrapers.workers.loop import PropertyWorkerLoop
 from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workqueue.errors import PersistentWorkQueueError, TransientWorkQueueError
-from scrapers.workqueue.heartbeat import WorkerControl
-from scrapers.workqueue.lease import ReceiptOwnershipTracker, ReceiptStage
-from scrapers.workqueue.models import ReceivedWorkItem
+from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
+from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.lease import ReceiptOwnershipTracker, ReceiptStage
+from scrapers.sources.baank_net.messages import ReceivedWorkItem
 
 
 def _queue_with(received: list[ReceivedWorkItem]) -> MagicMock:

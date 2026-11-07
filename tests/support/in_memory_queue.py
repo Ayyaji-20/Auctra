@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from scrapers.workqueue.models import (
+from scrapers.sources.baank_net.messages import (
     PropertyWorkItem,
     ReceivedWorkItem,
     original_message_payload,

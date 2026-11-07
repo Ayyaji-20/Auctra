@@ -6,7 +6,7 @@ from ingestion.assets import RecordAssetUploader
 from ingestion.v1.identity import resolve_listing_identity
 from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.run_metrics import record_asset_kind_classified
+from scrapers.sources.baank_net.run_metrics import record_asset_kind_classified
 from scrapers.sources.baank_net.source_snapshot import (
     BaankNetSourceSnapshot,
     build_source_snapshot_bytes,

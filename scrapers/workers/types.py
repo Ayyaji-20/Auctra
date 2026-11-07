@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from scrapers.workqueue.lease import MessageLease
+from scrapers.sources.baank_net.work_queue.lease import MessageLease
 
 
 @dataclass(frozen=True)

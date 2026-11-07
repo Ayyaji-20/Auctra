@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from scrapers.crawl.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
 from scrapers.sources.baank_net.checkpoint_policy import (
     find_resumable_checkpoint,
     is_checkpoint_expired,

@@ -10,7 +10,7 @@ import pytest
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.sources.baank_net.worker import _dispatch_batch
 from scrapers.workers.processor import (
     PendingLease,
@@ -18,16 +18,16 @@ from scrapers.workers.processor import (
     assert_no_foreign_run_messages,
 )
 from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
+from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat, WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
-from scrapers.workqueue.lease import (
+from scrapers.sources.baank_net.work_queue.lease import (
     LeaseResolution,
     MessageLease,
     OwnershipUncertainError,
     ReceiptOwnershipTracker,
     ReceiptStage,
 )
-from scrapers.workqueue.models import PropertyWorkItem, ReceivedWorkItem
+from scrapers.sources.baank_net.messages import PropertyWorkItem, ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult, RecordResult
 
 

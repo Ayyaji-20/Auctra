@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol
 
-from scrapers.base.runtime_config import ScraperRuntimeConfig
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
 
 __all__ = [
     "Due",

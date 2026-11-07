@@ -10,17 +10,17 @@ from unittest.mock import MagicMock
 import pytest
 
 from ingestion.v1.batching import BatchBuffer
-from scrapers.crawl.checkpoint import CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.handoff import HandoffConfig, PageHandoffCoordinator
-from scrapers.handoff.failure import HandoffError, HandoffFailure
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.handoff import HandoffConfig, PageHandoffCoordinator
+from scrapers.sources.baank_net.handoff.failure import HandoffError, HandoffFailure
 from scrapers.workers.processor import PendingLease, WorkQueueDrainState
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import OutcomeStoreError, RunOutcomeStore
-from scrapers.workqueue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
-from scrapers.workqueue.lease import (
+from scrapers.sources.baank_net.work_queue.lease import (
     MessageLease,
     OwnershipUncertainError,
     ReceiptOwnershipTracker,

@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 from ingestion.assets import RecordAssetUploader
 from ingestion.v1.batching import BatchBuffer
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CheckpointStore
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.crawl.run_metrics import RunMetrics
-from scrapers.handoff import PageHandoffCoordinator
-from scrapers.handoff.journal import SubmissionJournal
+from scrapers.sources.baank_net.checkpoint import CheckpointStore
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.run_metrics import RunMetrics
+from scrapers.sources.baank_net.handoff import PageHandoffCoordinator
+from scrapers.sources.baank_net.handoff.journal import SubmissionJournal
 from scrapers.sinks.base import BatchSink, ServerBoundSink
 from scrapers.sinks.factory import RunStartSpec, create_batch_sink as open_batch_sink
 from scrapers.sinks.http_batch import HttpBatchSink
@@ -22,8 +22,8 @@ from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import CrawlRunIdentity
 from scrapers.workers.session import WorkerSessionRegistry
 from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.factory import create_property_work_queue
+from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
+from scrapers.sources.baank_net.work_queue.factory import create_property_work_queue
 from services.auctra_api import AuctraApiError
 from utils.identifiers import run_artifact_path
 

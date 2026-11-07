@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint import CheckpointError, CheckpointStore, CrawlCheckpoint
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import CrawlRunIdentity
 

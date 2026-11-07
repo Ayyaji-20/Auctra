@@ -55,7 +55,7 @@ def test_credential_is_accepted(service):
 
 
 def test_me_parses_as_runtime_policy(service):
-    from scrapers.base.runtime_config import parse_runtime_config
+    from services.auctra_api.runtime_config import parse_runtime_config
 
     runtime = parse_runtime_config(service.whoami())
     assert runtime.status

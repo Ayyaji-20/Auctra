@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from scrapers.base.exceptions import CrawlPausedError
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetScraper
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,

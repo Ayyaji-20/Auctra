@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from scrapers.base.exceptions import CrawlCancelledError, CrawlPausedError, ScrapeError
-from scrapers.crawl.run_state import CrawlRunState
+from scrapers.sources.baank_net.run_state import CrawlRunState
 from scrapers.sources.baank_net.constants import LISTING_PATH
 from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryProgress,

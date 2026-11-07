@@ -10,17 +10,17 @@ import pytest
 from config.settings import Settings
 from ingestion.v1.batching import BatchBuffer
 from ingestion.v1.constants import CONTRACT_VERSION
-from scrapers.crawl.checkpoint import CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.workers.processor import PropertyWorkQueueProcessor, WorkQueueDrainState
 from scrapers.workers.session import WorkerRunSession, WorkerSessionRegistry
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workqueue.heartbeat import VisibilityHeartbeat
+from scrapers.sources.baank_net.work_queue.heartbeat import VisibilityHeartbeat
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue
-from scrapers.workqueue.lease import LeaseResolution
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.work_queue.lease import LeaseResolution
+from scrapers.sources.baank_net.messages import PropertyWorkItem
 
 SCOPE = {
     "cityId": 3974,

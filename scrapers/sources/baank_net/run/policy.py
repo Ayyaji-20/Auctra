@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from scrapers.base.runtime_config import ScraperRuntimeConfig
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
 from scrapers.base import exit_codes as codes
 
 

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from scrapers.base.daemon_config import DaemonConfig
+from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from config.settings import Settings
 from scrapers.sources.baank_net import BaankNetConfig, load_baank_net_config
 

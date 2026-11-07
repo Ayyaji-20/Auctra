@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from config.settings import Settings
-from scrapers.base.runtime_config import ScraperRuntimeConfig
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
 from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net import BaankNetConfig
 from scrapers.sources.baank_net.checkpoint_policy import RunResumePlan

@@ -7,10 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scrapers.base.daemon import ShutdownController, sleep_polling_interval
-from scrapers.base.daemon_config import DaemonConfig
+from scrapers.sources.baank_net.daemon_loop import ShutdownController, sleep_polling_interval
+from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlPausedError
-from scrapers.base.runtime_config import ScraperRuntimeConfig
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
 from scrapers.sources.baank_net.config import BaankNetConfig
 from scrapers.sources.baank_net.checkpoint_policy import RunResumePlan
 from scrapers.sources.baank_net.daemon import (

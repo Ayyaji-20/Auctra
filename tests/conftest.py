@@ -24,7 +24,7 @@ def _in_memory_sqs_by_default(monkeypatch: pytest.MonkeyPatch, request):
         return InMemoryPropertyWorkQueue()
 
     monkeypatch.setattr(
-        "scrapers.workqueue.factory.create_property_work_queue",
+        "scrapers.sources.baank_net.work_queue.factory.create_property_work_queue",
         lambda settings, **kwargs: _default_queue(),
     )
     # Wiring binds the factory at import time; patch the use-site too.

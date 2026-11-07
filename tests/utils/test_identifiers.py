@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.messages import PropertyWorkItem
 from utils.identifiers import source_id, validate_run_id
 
 

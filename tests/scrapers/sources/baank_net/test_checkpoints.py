@@ -13,9 +13,9 @@ import pytest
 from config.settings import Settings
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.crawl.run_metrics import RunMetrics
+from scrapers.sources.baank_net.checkpoint import CheckpointError, CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.run_metrics import RunMetrics
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import BaankNetListingRef
@@ -25,7 +25,7 @@ from scrapers.sources.baank_net.run.lifecycle import (
     on_page_listings,
     open_crawl_run_context,
 )
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.messages import PropertyWorkItem
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,
     make_settings,

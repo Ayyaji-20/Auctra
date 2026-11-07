@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ingestion.v1.batching import BatchBuffer
-from scrapers.crawl.checkpoint import CheckpointStore
-from scrapers.handoff import PageHandoffCoordinator
+from scrapers.sources.baank_net.checkpoint import CheckpointStore
+from scrapers.sources.baank_net.handoff import PageHandoffCoordinator
 from scrapers.sinks.base import BatchSink
 from scrapers.sources.baank_net.discovery.progress import (
     PAGE_LIMIT_REACHED,
@@ -17,7 +17,7 @@ from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryStop,
 )
 from scrapers.sources.baank_net.models import CrawlRunIdentity
-from scrapers.workqueue.base import PropertyWorkQueue
+from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 
 __all__ = [
     "CrawlRunContext",

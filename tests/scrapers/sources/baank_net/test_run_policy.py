@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from scrapers.base.runtime_config import ScraperRuntimeConfig
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
 from scrapers.base import exit_codes as codes
 from scrapers.sources.baank_net.run.policy import evaluate_run_start
 

@@ -10,7 +10,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from tests.scrapers.sources.baank_net.helpers import (
     LocalOnlySink,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from scrapers.crawl.run_state import CrawlRunState
+from scrapers.sources.baank_net.run_state import CrawlRunState
 from scrapers.sources.baank_net.models import (
     BaankNetListingRef,
     DiscoveryRunResult,

@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING
 
 from models.auction import AuctionSubmission
 from scrapers.base.exceptions import CrawlCancelledError, CrawlPausedError, ScrapeError
-from scrapers.crawl.checkpoint import CheckpointError
-from scrapers.crawl.run_metrics import record_queue_enqueued
-from scrapers.handoff import HandoffError
+from scrapers.sources.baank_net.checkpoint import CheckpointError
+from scrapers.sources.baank_net.run_metrics import record_queue_enqueued
+from scrapers.sources.baank_net.handoff import HandoffError
 from scrapers.sinks.http_batch import HttpBatchSink
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.models import BaankNetListingRef
@@ -23,7 +23,7 @@ from scrapers.workers.processor import (
     assert_no_foreign_run_messages,
 )
 from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.messages import PropertyWorkItem
 
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper

@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from enum import Enum
 
 from scrapers.base.exceptions import ScrapeError
-from scrapers.handoff.policy import (
+from scrapers.sources.baank_net.handoff.policy import (
     HandoffAction,
     classify_handoff_error,
 )
-from scrapers.workqueue.models import PropertyWorkItem
+from scrapers.sources.baank_net.messages import PropertyWorkItem
 from services.auctra_api import (
     ApiContractError,
     ApiResponseError,

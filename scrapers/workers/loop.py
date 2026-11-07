@@ -7,11 +7,11 @@ import time
 from collections.abc import Callable
 
 from scrapers.workers.shutdown import ShutdownSignal
-from scrapers.workqueue.base import PropertyWorkQueue
-from scrapers.workqueue.errors import PersistentWorkQueueError, TransientWorkQueueError
-from scrapers.workqueue.heartbeat import WorkerControl
-from scrapers.workqueue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
-from scrapers.workqueue.models import ReceivedWorkItem
+from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
+from scrapers.sources.baank_net.work_queue.errors import PersistentWorkQueueError, TransientWorkQueueError
+from scrapers.sources.baank_net.work_queue.heartbeat import WorkerControl
+from scrapers.sources.baank_net.work_queue.lease import OwnershipUncertainError, ReceiptOwnershipTracker
+from scrapers.sources.baank_net.messages import ReceivedWorkItem
 
 
 class PropertyWorkerLoop:

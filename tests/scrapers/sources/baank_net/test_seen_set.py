@@ -9,7 +9,7 @@ import pytest
 
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.run_state import CrawlRunState
+from scrapers.sources.baank_net.run_state import CrawlRunState
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from tests.scrapers.sources.baank_net.helpers import (
     load_fixture,

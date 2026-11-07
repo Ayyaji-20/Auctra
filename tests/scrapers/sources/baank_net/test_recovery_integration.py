@@ -13,9 +13,9 @@ from config.settings import Settings
 from ingestion.v1.batching import BatchMeta
 from ingestion.v1.constants import CONTRACT_VERSION
 from scrapers.base.exceptions import ScrapeError
-from scrapers.crawl.checkpoint import CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
-from scrapers.crawl.run_state import CrawlRunState
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
+from scrapers.sources.baank_net.run_state import CrawlRunState
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from tests.support.in_memory_queue import InMemoryPropertyWorkQueue

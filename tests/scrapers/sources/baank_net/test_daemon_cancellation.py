@@ -9,18 +9,18 @@ import pytest
 
 from config.settings import Settings
 from ingestion.v1.constants import CONTRACT_VERSION
-from scrapers.base.daemon import (
+from scrapers.sources.baank_net.daemon_loop import (
     DaemonContext,
     DaemonState,
     ShutdownController,
     dispatch_daemon_state,
     run_daemon_loop,
 )
-from scrapers.base.daemon_config import DaemonConfig
+from scrapers.sources.baank_net.daemon_config import DaemonConfig
 from scrapers.base.exceptions import CrawlCancelledError
-from scrapers.base.runtime_config import ScraperRuntimeConfig
-from scrapers.crawl.checkpoint import CrawlCheckpoint
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from services.auctra_api.runtime_config import ScraperRuntimeConfig
+from scrapers.sources.baank_net.checkpoint import CrawlCheckpoint
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
 from scrapers.sources.baank_net.checkpoint_policy import plan_run_resume
 from scrapers.sources.baank_net.daemon import build_cancellation_coordinator

@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Iterable
 
 from config.settings import Settings
-from scrapers.crawl.artifacts import SIDECAR_SUFFIXES, checkpoint_paths
-from scrapers.crawl.checkpoint import CheckpointError, CrawlCheckpoint
+from scrapers.sources.baank_net.artifacts import SIDECAR_SUFFIXES, checkpoint_paths
+from scrapers.sources.baank_net.checkpoint import CheckpointError, CrawlCheckpoint
 from scrapers.dispatch import dispatch
 from scrapers.sources.baank_net import BaankNetConfig
 from utils.datetime_utils import parse_iso_instant_utc

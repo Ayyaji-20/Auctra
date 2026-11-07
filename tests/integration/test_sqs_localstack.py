@@ -8,9 +8,9 @@ import uuid
 import pytest
 
 from config.settings import Settings
-from scrapers.workqueue.factory import create_property_work_queue
-from scrapers.workqueue.models import PropertyWorkItem
-from scrapers.workqueue.sqs import create_sqs_client
+from scrapers.sources.baank_net.work_queue.factory import create_property_work_queue
+from scrapers.sources.baank_net.messages import PropertyWorkItem
+from scrapers.sources.baank_net.work_queue.sqs import create_sqs_client
 
 
 def _localstack_available() -> bool:

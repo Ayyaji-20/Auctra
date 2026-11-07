@@ -6,14 +6,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ingestion.v1.constants import CONTRACT_VERSION
-from scrapers.crawl.artifacts import checkpoint_paths
-from scrapers.crawl.checkpoint import (
+from scrapers.sources.baank_net.artifacts import checkpoint_paths
+from scrapers.sources.baank_net.checkpoint import (
     CheckpointError,
     CheckpointStore,
     CrawlCheckpoint,
     checkpoint_last_progress_at,
 )
-from scrapers.crawl.local_checkpoint import LocalFileCheckpointStore
+from scrapers.sources.baank_net.checkpoint_store import LocalFileCheckpointStore
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from utils.json_types import JsonObject
 
