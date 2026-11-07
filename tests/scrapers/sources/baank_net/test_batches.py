@@ -97,7 +97,7 @@ def test_scrape_emits_multiple_batches_for_page_larger_than_batch_size(
     assert "endedAt" in checkpoint
 
 
-def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
+def test_scrape_with_zero_auctions_writes_no_batch_files_and_is_not_complete(tmp_path):
     empty_page = load_fixture("listing_empty_past_end.json")
     empty_page["data"]["currentPage"] = 1
     empty_page["data"]["totalPages"] = 0
@@ -124,12 +124,14 @@ def test_scrape_with_zero_auctions_writes_no_batch_files(tmp_path):
     assert auctions == []
     assert scraper.last_batch_run is not None
     assert scraper.last_batch_run.batch_count == 0
-    assert scraper.last_batch_run.run_state == "complete"
+    assert scraper.last_batch_run.run_state == "partial"
+    assert scraper.last_discovery.is_complete is False
+    assert scraper.last_discovery.stop_reason == "nothing_discovered"
     run_dir = scraper.batch_output_dir / scraper.last_batch_run.client_run_id
     assert list(run_dir.glob("batch-*.json")) == []
     summary = json.loads((run_dir / "run-summary.json").read_text(encoding="utf-8"))
     assert summary["batchCount"] == 0
-    assert summary["runState"] == "complete"
+    assert summary["runState"] == "partial"
 
 
 def test_scrape_with_unexpected_empty_page_with_nonzero_total_stops_incomplete(tmp_path):

@@ -10,6 +10,7 @@ from scrapers.sources.baank_net.constants import LISTING_PATH
 from scrapers.sources.baank_net.discovery.progress import (
     DiscoveryProgress,
     DiscoveryStop,
+    NOTHING_DISCOVERED,
     PAGE_LIMIT_REACHED,
     REPETITION_LIMIT_REACHED,
     SOURCE_EXHAUSTED,
@@ -352,6 +353,11 @@ def walk_listing_discovery(
             on_page_listings=on_page_listings,
             on_page_accepted=on_page_accepted,
         )
+        if stop.is_complete and progress.discovered_count == 0:
+            scraper.logger.warning(
+                "Source returned no listings; reporting the run as incomplete so nothing is marked stale"
+            )
+            stop = NOTHING_DISCOVERED
         result = publish_discovery(
             scraper,
             progress,

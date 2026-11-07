@@ -27,3 +27,5 @@ class DiscoveryStop:
 SOURCE_EXHAUSTED = DiscoveryStop("source_termination", "complete", True)
 PAGE_LIMIT_REACHED = DiscoveryStop("page_limit", "limited", False)
 REPETITION_LIMIT_REACHED = DiscoveryStop("repeated_content", "partial", False)
+# An empty listing is far likelier a site or filter problem than an empty source.
+NOTHING_DISCOVERED = DiscoveryStop("nothing_discovered", "partial", False)
