@@ -33,10 +33,6 @@ class LocalJsonBatchSink:
     def run_dir(self) -> Path:
         return self._run_dir
 
-    @property
-    def written_batches(self) -> list[LocalBatchFile]:
-        return list(self._written)
-
     def accept_batch(self, batch: JsonObject, *, meta: BatchMeta) -> BatchAcceptResult:
         validate_batch_request(batch, validator=self._validator)
         path = self._run_dir / f"batch-{meta.sequence:04d}.json"

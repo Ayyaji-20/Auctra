@@ -29,13 +29,6 @@ class DaemonState(str, Enum):
 
 
 # States where the daemon should wait instead of crawling.
-WAIT_STATES = frozenset(
-    {
-        DaemonState.WAIT_CONFIG_ERROR,
-        DaemonState.WAIT_INACTIVE,
-        DaemonState.WAIT_SCHEDULE,
-    }
-)
 
 
 @dataclass

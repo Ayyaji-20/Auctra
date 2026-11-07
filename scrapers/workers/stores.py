@@ -83,10 +83,6 @@ class RunOutcomeStore:
         return self.count_by_outcome("failed")
 
     @property
-    def skipped_count(self) -> int:
-        return self.count_by_outcome("skipped")
-
-    @property
     def outcomes(self) -> dict[str, OutcomeType]:
         return dict(self._persisted_outcomes)
 

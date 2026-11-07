@@ -17,7 +17,6 @@ from ingestion.v1.inventory import (
     DiscoveryInventory,
     build_run_complete_request,
     discovery_inventory,
-    may_report_run_complete,
     resolve_is_complete,
 )
 from scrapers.crawl.checkpoint import CheckpointStore
@@ -285,29 +284,24 @@ class WorkerRunSession:
                 exc,
             )
             return False
-        if may_report_run_complete(
-            scrape_error=None,
-            run_aborted=False,
-            http_sink=True,
-        ):
-            self.processor._logger.info(
-                "Reporting run-complete clientRunId=%s crawlRunId=%s discovered=%s isComplete=%s",
-                self.client_run_id,
-                self.crawl_run_id,
-                inventory.discovered_count,
-                inventory.is_complete,
+        self.processor._logger.info(
+            "Reporting run-complete clientRunId=%s crawlRunId=%s discovered=%s isComplete=%s",
+            self.client_run_id,
+            self.crawl_run_id,
+            inventory.discovered_count,
+            inventory.is_complete,
+        )
+        accepted_request = self._send_run_complete(summary, inventory)
+        if accepted_request is None:
+            self.run_complete_retry_at = (
+                time.monotonic() + _RUN_COMPLETE_RETRY_SECONDS
             )
-            accepted_request = self._send_run_complete(summary, inventory)
-            if accepted_request is None:
-                self.run_complete_retry_at = (
-                    time.monotonic() + _RUN_COMPLETE_RETRY_SECONDS
-                )
-                self.processor._logger.error(
-                    "Run-complete not accepted for clientRunId=%s; worker keeps polling",
-                    self.client_run_id,
-                )
-                return False
-            apply_accepted_complete_request(summary, accepted_request)
+            self.processor._logger.error(
+                "Run-complete not accepted for clientRunId=%s; worker keeps polling",
+                self.client_run_id,
+            )
+            return False
+        apply_accepted_complete_request(summary, accepted_request)
         self.batch_sink.write_run_summary(summary)
         self._finalize_local_run(summary)
         return True
@@ -547,12 +541,6 @@ class WorkerSessionRegistry:
     def is_blocked(self, client_run_id: str) -> bool:
         return client_run_id in self._blocked_runs
 
-    def register_authoritative_recovery(
-        self,
-        recover_fn: Callable[[str], WorkerRunSession | None],
-    ) -> None:
-        self._authoritative_recover_fn = recover_fn
-
     def recovery_path(self, client_run_id: str) -> Path | None:
         if self._recovery_dir is None:
             return None
@@ -708,7 +696,6 @@ class WorkerSessionRegistry:
             self.recover_enumerated_sessions(recoverable_client_run_ids())
 
         finalized: list[str] = []
-        failed: list[str] = []
         for client_run_id, session in list(self._sessions.items()):
             if (
                 client_run_id in self._blocked_runs
@@ -758,12 +745,6 @@ class WorkerSessionRegistry:
         for client_run_id in finalized:
             del self._sessions[client_run_id]
             self._logger.info("Closed worker session for clientRunId=%s", client_run_id)
-        for client_run_id in failed:
-            self.discard(client_run_id)
-            self._logger.info(
-                "Discarded worker session for clientRunId=%s after idle failure",
-                client_run_id,
-            )
 
     def drain_on_shutdown(
         self,

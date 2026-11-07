@@ -200,9 +200,6 @@ class BatchBuffer:
             )
         self._unconfirmed = (batch, meta)
 
-    def clear_unconfirmed(self) -> None:
-        self._unconfirmed = None
-
     def commit_accepted(self, meta: BatchMeta) -> None:
         """Record durable acceptance; sequence counters advance only after this."""
         if meta.sequence != self._next_commit_sequence:

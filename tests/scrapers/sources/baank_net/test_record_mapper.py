@@ -8,7 +8,6 @@ import pytest
 
 from ingestion.v1.serializer import serialize_record
 from scrapers.sources.baank_net.mapping import (
-    classify_areas,
     label_from_value,
     map_property_type,
 )
@@ -107,22 +106,6 @@ def test_map_baanknet_item_lenient_mode_keeps_incomplete_record():
 )
 def test_auction_availability_warnings(item, expected_count):
     assert len(auction_availability_warnings(item, "295100")) == expected_count
-
-
-def test_classify_areas_preserves_source_fields():
-    plot, built, carpet, unit = classify_areas(5.0, 1089.0, None, "SQFT")
-    assert plot == 5.0
-    assert built == 1089.0
-    assert carpet is None
-    assert unit == "SQFT"
-
-
-def test_classify_areas_treats_zero_as_missing():
-    plot, built, carpet, unit = classify_areas(None, 1245.0, None, "SQFT")
-    assert plot is None
-    assert built == 1245.0
-    assert carpet is None
-    assert unit == "SQFT"
 
 
 def test_description_uses_the_longest_source_text_not_the_short_detail_title():

@@ -6,7 +6,6 @@ from datetime import date, datetime
 from models.auction import AreaUnit, ImageRef
 from utils.datetime_utils import parse_iso_datetime
 from utils.identifiers import source_id
-from utils.indian_states import map_indian_state  # noqa: F401  (shared; re-exported for BAANKNET)
 from utils.json_types import JsonValue
 
 SourceMaps = tuple[dict[str, JsonValue] | None, ...]
@@ -446,16 +445,6 @@ def map_property_type_from_sources(sources: SourceMaps) -> str | None:
         if source.get("propertyType") is not None or source.get("propertySubType") is not None:
             return map_property_type(source)
     return None
-
-
-def classify_areas(
-    plot: float | None,
-    built: float | None,
-    carpet: float | None,
-    unit: AreaUnit | None,
-) -> tuple[float | None, float | None, float | None, AreaUnit | None]:
-    """Preserve the source meaning of each field without numeric size inference."""
-    return plot, built, carpet, unit
 
 
 def reserve_price_from_values(

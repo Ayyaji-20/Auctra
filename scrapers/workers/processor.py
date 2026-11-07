@@ -23,15 +23,10 @@ from scrapers.workers.failure_policy import parse_poison_body
 from scrapers.workers.recovery import recovery_evidence
 from scrapers.workers.shutdown import ShutdownSignal
 from scrapers.workers.stores import RunOutcomeStore
-from scrapers.workers.types import PendingLease, RunFailureContext, RunFailureReporter
+from scrapers.workers.types import PendingLease, RunFailureReporter
 from scrapers.workqueue.base import PropertyWorkQueue
 from scrapers.workqueue.heartbeat import VisibilityHeartbeat, WorkerControl
-from scrapers.workqueue.lease import (
-    LeaseResolution,
-    MessageLease,
-    ReceiptOwnershipTracker,
-    ReceiptStage,
-)
+from scrapers.workqueue.lease import ReceiptOwnershipTracker
 from scrapers.workqueue.models import ReceivedWorkItem
 from services.auctra_api.models import BatchAcceptResult, RecordResult
 from utils.atomic_json import atomic_write_json
@@ -150,9 +145,6 @@ class PropertyWorkQueueProcessor:
     def state(self) -> WorkQueueDrainState:
         return self._state
 
-    def assert_queue_available_for_run(self) -> None:
-        assert_no_foreign_run_messages(self._queue, self._client_run_id)
-
     def drain_until_idle(
         self,
         *,
@@ -212,63 +204,6 @@ class PropertyWorkQueueProcessor:
 
     def abandon_pending_leases(self) -> None:
         handler_mod.abandon_pending_leases(self)
-
-    def _handle_message(
-        self,
-        received: ReceivedWorkItem,
-        *,
-        heartbeat: VisibilityHeartbeat,
-        batch_buffer: BatchBuffer,
-        batch_sink: BatchSink,
-        handoff: PageHandoffCoordinator,
-        observed_at: datetime,
-        page: int | None,
-        crawl_run_id: str | None,
-        submit_incomplete_records: bool,
-    ) -> None:
-        handler_mod.handle_message(
-            self,
-            received,
-            heartbeat=heartbeat,
-            batch_buffer=batch_buffer,
-            batch_sink=batch_sink,
-            handoff=handoff,
-            observed_at=observed_at,
-            page=page,
-            crawl_run_id=crawl_run_id,
-            submit_incomplete_records=submit_incomplete_records,
-        )
-
-    def _flush_due_batches(
-        self,
-        *,
-        batch_buffer: BatchBuffer,
-        batch_sink: BatchSink,
-        handoff: PageHandoffCoordinator,
-        page: int | None,
-        crawl_run_id: str | None,
-    ) -> None:
-        handler_mod.flush_due_batches(
-            self,
-            batch_buffer=batch_buffer,
-            batch_sink=batch_sink,
-            handoff=handoff,
-            page=page,
-            crawl_run_id=crawl_run_id,
-        )
-
-    def _release_remaining_in_receive_batch(
-        self,
-        received: list[ReceivedWorkItem],
-        *,
-        start_index: int,
-    ) -> None:
-        drain_mod.release_remaining_in_receive_batch(
-            self,
-            received,
-            start_index=start_index,
-        )
-
 
 def dead_letter_received_message(
     queue: PropertyWorkQueue,

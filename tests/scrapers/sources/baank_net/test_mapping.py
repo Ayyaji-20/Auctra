@@ -12,10 +12,10 @@ import pytest
 from config.settings import Settings
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net import BaankNetConfig, BaankNetScraper
+from utils.indian_states import map_indian_state
 from scrapers.sources.baank_net.mapping import (
     as_bool,
     map_area_unit,
-    map_indian_state,
     map_ownership_type,
     map_property_facing,
     map_possession_status,

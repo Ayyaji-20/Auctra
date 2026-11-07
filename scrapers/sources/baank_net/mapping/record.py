@@ -20,10 +20,8 @@ from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
 from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
 from scrapers.sources.baank_net.mapping.fields import (
     SourceMaps,
-    classify_areas,
     label_from_value,
     map_images,
-    map_indian_state,
     map_ownership_type,
     map_possession_status,
     map_property_facing,
@@ -46,6 +44,7 @@ from scrapers.sources.baank_net.mapping.fields import (
     usable_locality,
 )
 from scrapers.sources.baank_net.urls import source_detail_url
+from utils.indian_states import map_indian_state
 from utils.json_types import JsonValue
 
 REQUIRED_FIELD_LABELS: tuple[tuple[str, str], ...] = (
@@ -181,12 +180,9 @@ def _property_from_sources(
     required: RequiredListingFields,
 ) -> PropertySubmission:
     unit = pick_area_unit(sources)
-    plot, built, carpet, unit = classify_areas(
-        pick_positive_float(sources, "area"),
-        pick_positive_float(sources, "builtUpArea"),
-        pick_positive_float(sources, "carpetArea"),
-        unit,
-    )
+    plot = pick_positive_float(sources, "area")
+    built = pick_positive_float(sources, "builtUpArea")
+    carpet = pick_positive_float(sources, "carpetArea")
     possession = map_possession_status(
         pick_str(sources, "propertyPossessionType", "possessionStatus")
     )

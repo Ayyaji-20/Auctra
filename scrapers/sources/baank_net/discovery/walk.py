@@ -28,12 +28,9 @@ if TYPE_CHECKING:
 
 def start_discovery_progress(
     scraper: BaankNetScraper,
-    crawl_run: CrawlRunState,
     *,
     initial_page: int,
-    resume_requested: bool,
 ) -> DiscoveryProgress:
-    del crawl_run, resume_requested
     scraper.local_skip_count = 0
     checkpoint = scraper.last_checkpoint
     if checkpoint is not None and checkpoint.discovered_count is not None:
@@ -342,12 +339,7 @@ def walk_listing_discovery(
                 pagination_loop_detected=False,
             )
     else:
-        progress = start_discovery_progress(
-            scraper,
-            crawl_run,
-            initial_page=current_page,
-            resume_requested=start_page is not None and start_page != scraper.start_page,
-        )
+        progress = start_discovery_progress(scraper, initial_page=current_page)
     publish_running_discovery(scraper, progress, crawl_run, duration_seconds=0.0)
 
     try:

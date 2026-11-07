@@ -45,8 +45,7 @@ from scrapers.sources.baank_net.run import (
     lifecycle,
     wiring,
 )
-from scrapers.sources.baank_net.run.context import CrawlRunContext, elapsed_seconds
-from scrapers.sources.baank_net.source_snapshot import BaankNetSourceSnapshot
+from scrapers.sources.baank_net.run.context import elapsed_seconds
 from scrapers.workers.processor import PropertyWorkQueueProcessor, RunFailureReporter
 from scrapers.workers.session import WorkerRunSession
 from scrapers.workers.shutdown import ShutdownSignal
@@ -240,56 +239,6 @@ class BaankNetScraper(BaseScraper):
             on_page_accepted=on_page_accepted,
         )
 
-    def _open_crawl_run_context(self, *, drain_queue: bool) -> CrawlRunContext:
-
-        return lifecycle.open_crawl_run_context(self, drain_queue=drain_queue)
-
-    def _drain_work_queue_at_start(self, ctx: CrawlRunContext) -> None:
-
-        lifecycle.drain_work_queue_at_start(self, ctx)
-
-    def _on_page_listings(
-        self,
-        ctx: CrawlRunContext,
-        collected: list[AuctionSubmission],
-    ) -> Callable[[list[BaankNetListingRef], int], None]:
-
-        return lifecycle.on_page_listings(self, ctx, collected)
-
-    def _on_page_accepted(
-        self,
-        ctx: CrawlRunContext,
-        should_continue: Callable[[], bool] | None,
-        collected: list[AuctionSubmission],
-    ) -> Callable[[int], None]:
-
-        return lifecycle.on_page_accepted(self, ctx, should_continue, collected)
-
-    def _close_crawl_run(
-        self,
-        ctx: CrawlRunContext,
-        *,
-        scrape_error: ScrapeError | None,
-        run_aborted: bool,
-        started: float,
-    ) -> None:
-
-        lifecycle.close_crawl_run(
-            self,
-            ctx,
-            scrape_error=scrape_error,
-            run_aborted=run_aborted,
-            started=started,
-        )
-
-    def _settle_final_discovery(self, *, run_aborted: bool, started: float) -> None:
-
-        lifecycle.settle_final_discovery(self, run_aborted=run_aborted, started=started)
-
-    def _finish_enumeration(self, ctx: CrawlRunContext) -> None:
-
-        lifecycle.finish_enumeration(self, ctx)
-
     def enumerate_inventory(
         self,
         *,
@@ -341,29 +290,6 @@ class BaankNetScraper(BaseScraper):
     def _processed_marker_store(self, client_run_id: str) -> RunOutcomeStore:
 
         return wiring.processed_marker_store(self, client_run_id)
-
-    def _load_resume_checkpoint(
-        self,
-        checkpoint_store: CheckpointStore,
-        resume_id: str,
-    ) -> CrawlCheckpoint:
-
-        return identity.load_resume_checkpoint(self, checkpoint_store, resume_id)
-
-    def _resume_run_identity(
-        self,
-        checkpoint_store: CheckpointStore,
-        resume_id: str,
-    ) -> CrawlRunIdentity:
-
-        return identity.resume_run_identity(self, checkpoint_store, resume_id)
-
-    def _new_run_identity(
-        self,
-        checkpoint_store: CheckpointStore,
-    ) -> CrawlRunIdentity:
-
-        return identity.new_run_identity(self, checkpoint_store)
 
     def _resolve_run_identity(
         self,
@@ -420,10 +346,6 @@ class BaankNetScraper(BaseScraper):
 
         return wiring.effective_batch_size(self, batch_sink)
 
-    def _resolve_scraper_credential(self) -> str | None:
-
-        return wiring.resolve_scraper_credential(self)
-
     def _create_batch_sink(self, identity: CrawlRunIdentity) -> BatchSink:
 
         return wiring.create_batch_sink(self, identity)
@@ -459,19 +381,6 @@ class BaankNetScraper(BaseScraper):
             checkpoint_store,
             batch_sink,
             identity,
-        )
-
-    def _durable_last_accepted_batch_sequence(
-        self,
-        client_run_id: str,
-        *,
-        batch_sink: BatchSink,
-    ) -> int:
-
-        return wiring.durable_last_accepted_batch_sequence(
-            self,
-            client_run_id,
-            batch_sink=batch_sink,
         )
 
     def _record_checkpoint_accepted_sequence(
@@ -784,20 +693,6 @@ class BaankNetScraper(BaseScraper):
     def _run_start_scope(self) -> dict[str, JsonValue]:
         return request_builder.run_start_scope(self.source_config)
 
-    def _map_one_listing(
-        self,
-        raw_source: dict[str, JsonValue],
-        property_detail_id: str,
-        *,
-        asset_uploader: RecordAssetUploader | None = None,
-    ) -> AuctionSubmission | None:
-        return listing_pipeline.map_one_listing(
-            self,
-            raw_source,
-            property_detail_id,
-            asset_uploader=asset_uploader,
-        )
-
     def parse_response(self, response: HttpResponse) -> list[AuctionSubmission]:
         crawl_run = self._begin_crawl_run()
         started = time.monotonic()
@@ -910,21 +805,6 @@ class BaankNetScraper(BaseScraper):
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
         """Map listing `_source` only. Production mapping uses assemble_mapped_record."""
         return listing_pipeline.parse_listing_only(self, item)
-
-    def _assemble_mapped_record(
-        self,
-        listing: dict[str, JsonValue],
-        property_detail_id: str,
-        *,
-        snapshot: BaankNetSourceSnapshot | None = None,
-    ) -> AuctionSubmission | None:
-        """Fetch property-detail then detail, then map with listing as fallback."""
-        return listing_pipeline.assemble_mapped_record(
-            self,
-            listing,
-            property_detail_id,
-            snapshot=snapshot,
-        )
 
     def _fetch_detail_record(
         self, property_detail_id: str

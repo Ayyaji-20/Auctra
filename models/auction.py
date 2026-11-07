@@ -31,7 +31,6 @@ class Address:
     state: str | None = None
     locality: str | None = None
     district: str | None = None
-    line2: str | None = None
     postal_code: str | None = None
     country: str = "IN"
 
@@ -74,11 +73,6 @@ class DocumentRef:
     mime_type: str | None = None
     is_primary: bool | None = None
     storage: StoredAssetRef | None = None
-
-    @property
-    def is_uploaded(self) -> bool:
-        return self.storage is not None
-
 
 @dataclass
 class PropertySubmission:
@@ -156,13 +150,9 @@ class AuctionSubmission:
     possession_status: str | None = None
     contact_name: str | None = None
     contact_phone: str | None = None
-    contact_email: str | None = None
-    key_risks: str | None = None
-    due_diligence_summary: str | None = None
     documents: list[DocumentRef] = field(default_factory=list)
     source_snapshot: StoredAssetRef | None = None
     asset_class: AssetClassWire | None = None
-    is_canceled: bool | None = None
 
     def image_document_ids(self) -> list[str]:
         """Sorted unique image ids used in the listing hash."""
