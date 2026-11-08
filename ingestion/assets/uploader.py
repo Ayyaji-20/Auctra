@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -12,6 +14,7 @@ from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetLookupResult, AssetUploadUrlResult, IngestionService
 from services.auctra_api.models import AssetLookupFileResult
 from utils.asset_mime import DEFAULT_DOCUMENT_MIME, DEFAULT_PHOTO_MIME, SOURCE_SNAPSHOT_MIME
+from utils.http_client import HttpError
 from utils.binary_http import (
     HeadEtagResult,
     OversizedAssetError,
@@ -33,6 +36,8 @@ _BYTE_LIMIT_BY_KIND: dict[AssetKind, int] = {
     "SOURCE_SNAPSHOT": INGESTION_ASSET_LIMITS["sourceSnapshotMaxBytes"],
 }
 _LOOKUP_MAX_FILES = INGESTION_ASSET_LIMITS["lookupMaxFiles"]
+
+_UNAVAILABLE_STATUS_CODES = frozenset({403, 404, 410})
 
 _SKIP_VIDEO_SUFFIXES = frozenset(
     {".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v", ".mpeg", ".mpg"}
@@ -144,6 +149,8 @@ class RecordAssetUploader:
         diagnostic_max_bytes: int = 16 * 1024,
         source_headers: dict[str, str] | None = None,
         logger: logging.Logger | None = None,
+        unavailable_retry_delay_seconds: float = 2.0,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._service = service
         self._crawl_run_id = crawl_run_id
@@ -155,6 +162,8 @@ class RecordAssetUploader:
         self._upload_timeout = upload_timeout
         self._source_headers = source_headers
         self._logger = logger or logging.getLogger("ingestion.assets")
+        self._unavailable_retry_delay = unavailable_retry_delay_seconds
+        self._sleep = sleep
 
     def upload_record_assets(
         self,
@@ -179,7 +188,9 @@ class RecordAssetUploader:
             snapshot_body is not None,
         )
 
-        prepared = self._prepare_documents(auction.documents, record_key=record_key)
+        prepared, unavailable = self._prepare_documents(
+            auction.documents, record_key=record_key
+        )
         reused = self._lookup_reused_assets(prepared, record_key=record_key)
         uploaded_documents = []
         for item in prepared:
@@ -195,7 +206,7 @@ class RecordAssetUploader:
             )
             if doc is not None:
                 uploaded_documents.append(doc)
-        auction.documents = uploaded_documents
+        auction.documents = uploaded_documents + unavailable
 
         if snapshot_body is not None:
             auction.source_snapshot = self._upload_source_snapshot(
@@ -230,8 +241,9 @@ class RecordAssetUploader:
         documents: list[DocumentRef],
         *,
         record_key: str,
-    ) -> list[_PreparedDocument]:
+    ) -> tuple[list[_PreparedDocument], list[DocumentRef]]:
         prepared: list[_PreparedDocument] = []
+        unavailable: list[DocumentRef] = []
         for document in documents:
             if _is_skipped_video_asset(document):
                 filename = (
@@ -260,13 +272,17 @@ class RecordAssetUploader:
             )
             head = self._head_document(document.source_url, filename=filename)
             if head.skipped:
+                self._sleep(self._unavailable_retry_delay)
+                head = self._head_document(document.source_url, filename=filename)
+            if head.skipped:
                 self._logger.warning(
-                    "Skipping unavailable CDN asset recordKey=%s file=%s "
-                    "status=%s (property continues without this file)",
+                    "CDN asset unavailable recordKey=%s file=%s status=%s "
+                    "(keeping the source reference without a stored copy)",
                     record_key,
                     filename,
                     head.status_code,
                 )
+                unavailable.append(document)
                 continue
             prepared.append(
                 _PreparedDocument(
@@ -277,7 +293,7 @@ class RecordAssetUploader:
                     etag=head.etag,
                 )
             )
-        return prepared
+        return prepared, unavailable
 
     def _lookup_reused_assets(
         self,
@@ -337,11 +353,12 @@ class RecordAssetUploader:
         lookup_hit: AssetLookupFileResult | None,
     ) -> DocumentRef | None:
         try:
-            storage = (
-                self._storage_from_lookup(item, lookup_hit, record_key=record_key)
-                if lookup_hit is not None
-                else self._download_and_mint(item, record_key=record_key)
-            )
+            if lookup_hit is not None:
+                storage = self._storage_from_lookup(item, lookup_hit, record_key=record_key)
+            else:
+                storage = self._download_unless_unavailable(item, record_key=record_key)
+                if storage is None:
+                    return item.document
         except OversizedAssetError as exc:
             self._logger.warning(
                 "Skipping oversized asset recordKey=%s file=%s url=%s error=%s",
@@ -396,6 +413,31 @@ class RecordAssetUploader:
             mime_type=lookup_hit.mime_type,
             original_filename=item.filename,
         )
+
+    def _download_unless_unavailable(
+        self,
+        item: _PreparedDocument,
+        *,
+        record_key: str,
+    ) -> StoredAssetRef | None:
+        for attempt in range(2):
+            try:
+                return self._download_and_mint(item, record_key=record_key)
+            except ScrapeError as exc:
+                status = _unavailable_status(exc)
+                if status is None:
+                    raise
+                if attempt == 0:
+                    self._sleep(self._unavailable_retry_delay)
+                    continue
+                self._logger.warning(
+                    "CDN asset unavailable recordKey=%s file=%s status=%s "
+                    "(keeping the source reference without a stored copy)",
+                    record_key,
+                    item.filename,
+                    status,
+                )
+        return None
 
     def _download_and_mint(
         self,
@@ -651,3 +693,10 @@ class RecordAssetUploader:
             len(body),
         )
         return body
+
+
+def _unavailable_status(exc: BaseException) -> int | None:
+    cause = exc.__cause__
+    if isinstance(cause, HttpError) and cause.status_code in _UNAVAILABLE_STATUS_CODES:
+        return cause.status_code
+    return None

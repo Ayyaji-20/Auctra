@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from ingestion.assets import RecordAssetUploader
+from ingestion.v1.hashes import listing_hash
 from models.auction import Address, AuctionSubmission, DocumentRef, PropertySubmission
 from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetCompleteResult
@@ -14,6 +17,7 @@ from services.auctra_api.models import AssetLookupFileResult, AssetLookupResult
 from tests.ingestion.assets.conftest import pending_mint_result, reused_mint_result
 from utils.binary_http import HeadEtagResult
 from utils.checksum import sha256_hex
+from utils.http_client import HttpError
 
 CRAWL_RUN_ID = "00000000-0000-4000-8000-000000000099"
 
@@ -518,23 +522,93 @@ def test_upload_record_assets_downloads_when_lookup_needs_download(auction_with_
     service.complete_asset_upload.assert_called_once()
 
 
-def test_upload_record_assets_skips_file_when_head_is_forbidden(auction_with_document):
+def test_unavailable_head_is_retried_once_then_reference_kept(auction_with_document):
     service = MagicMock()
-    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
+    sleeps: list[float] = []
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID, sleep=sleeps.append)
+    original = auction_with_document.documents[0]
 
     with patch(
         "ingestion.assets.uploader.head_etag",
         return_value=HeadEtagResult(skipped=True, etag=None, status_code=403),
-    ), patch("ingestion.assets.uploader.download_bytes") as download:
+    ) as head, patch("ingestion.assets.uploader.download_bytes") as download:
         result = uploader.upload_record_assets(
             auction_with_document,
             record_key="BAANKNET:295517",
         )
 
-    assert result.documents == []
+    assert head.call_count == 2
+    assert sleeps == [2.0]
+    assert result.documents == [original]
+    assert result.documents[0].storage is None
     download.assert_not_called()
-    service.lookup_assets.assert_not_called()
     service.mint_asset_upload_url.assert_not_called()
+
+
+def test_unavailable_head_recovers_on_retry(auction_with_document):
+    service = MagicMock()
+    service.mint_asset_upload_url.return_value = reused_mint_result(
+        asset_id="00000000-0000-4000-8000-000000000003",
+        storage_bucket="auctra-ingestion",
+        storage_key="ingestion/baanknet/BAANKNET__295517/documents/notice.pdf",
+    )
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID, sleep=lambda _s: None)
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        side_effect=[
+            HeadEtagResult(skipped=True, etag=None, status_code=403),
+            HeadEtagResult(skipped=False, etag=None, status_code=200),
+        ],
+    ), patch("ingestion.assets.uploader.download_bytes", return_value=b"pdf!!"):
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:295517",
+        )
+
+    assert len(result.documents) == 1
+    assert result.documents[0].storage is not None
+
+
+def test_unavailable_download_is_retried_once_then_reference_kept(auction_with_document):
+    service = MagicMock()
+    sleeps: list[float] = []
+    uploader = RecordAssetUploader(service, CRAWL_RUN_ID, sleep=sleeps.append)
+    original = auction_with_document.documents[0]
+    forbidden = HttpError("GET failed with HTTP 403", status_code=403, body="")
+
+    with patch(
+        "ingestion.assets.uploader.head_etag",
+        return_value=HeadEtagResult(skipped=False, etag=None, status_code=200),
+    ), patch("ingestion.assets.uploader.download_bytes", side_effect=forbidden) as download:
+        result = uploader.upload_record_assets(
+            auction_with_document,
+            record_key="BAANKNET:295517",
+        )
+
+    assert download.call_count == 2
+    assert sleeps == [2.0]
+    assert result.documents == [original]
+    service.mint_asset_upload_url.assert_not_called()
+
+
+def test_kept_reference_keeps_listing_hash_stable(auction_with_document):
+    def run_once(auction: AuctionSubmission) -> str:
+        uploader = RecordAssetUploader(MagicMock(), CRAWL_RUN_ID, sleep=lambda _s: None)
+        with patch(
+            "ingestion.assets.uploader.head_etag",
+            return_value=HeadEtagResult(skipped=True, etag=None, status_code=404),
+        ):
+            uploaded = uploader.upload_record_assets(auction, record_key="BAANKNET:295517")
+        return listing_hash(uploaded)
+
+    first = run_once(copy.deepcopy(auction_with_document))
+    second = run_once(copy.deepcopy(auction_with_document))
+    dropped = copy.deepcopy(auction_with_document)
+    dropped.documents = []
+
+    assert first == second
+    assert first != listing_hash(dropped)
 
 
 def test_upload_record_assets_keeps_display_name_and_uploads_each_revised_name(
