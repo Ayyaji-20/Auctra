@@ -31,7 +31,7 @@ def auction(*documents: DocumentRef) -> AuctionSubmission:
         external_id="243272",
         bank_name="Sample Bank",
         property=PropertySubmission(property_type="OTHER", address=Address(city="Guntur")),
-        source_url="https://www.bankeauctions.com/property/detail/242073",
+        source_url="https://www.bankeauctions.com/immovable-flat-pune-242073",
     )
     record.documents = list(documents)
     return record
@@ -46,8 +46,8 @@ class FakeFetcher:
         self.bundles = bundles
         self.calls: list[tuple[str, str]] = []
 
-    def fetch_notice(self, zip_url: str, product_id: str) -> NoticeBundle:
-        self.calls.append((zip_url, product_id))
+    def fetch_notice(self, zip_url: str, referer_url: str) -> NoticeBundle:
+        self.calls.append((zip_url, referer_url))
         result = self.bundles[zip_url]
         if isinstance(result, Exception):
             raise result
@@ -97,7 +97,6 @@ def network():
 def run(record, fetcher, service):
     return upload_assets(
         record,
-        product_id="242073",
         record_key=RECORD_KEY,
         uploader=RecordAssetUploader(service, "run-1"),
         fetcher=fetcher,
@@ -111,7 +110,7 @@ def test_each_pdf_in_the_zip_becomes_its_own_stored_notice(service, network):
 
     result = run(auction(notice(ZIP_A), photo), fetcher, service)
 
-    assert fetcher.calls == [(ZIP_A, "242073")]
+    assert fetcher.calls == [(ZIP_A, "https://www.bankeauctions.com/immovable-flat-pune-242073")]
     names = [d.original_filename for d in result.documents]
     assert names == ["notice.pdf", "paper.pdf", "photo.jpg"]
     assert all(d.storage is not None for d in result.documents)

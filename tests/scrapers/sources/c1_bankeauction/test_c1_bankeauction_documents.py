@@ -98,10 +98,10 @@ def test_fetch_notice_sends_the_detail_page_as_referer(settings):
 
     scraper.download = fake_download
     bundle = scraper.fetch_notice(
-        "https://www.bankeauctions.com/public/uploads/event_auction/abc.zip", "240756"
+        "https://www.bankeauctions.com/public/uploads/event_auction/abc.zip", "https://www.bankeauctions.com/immovable-commerical-bhavnagar-240756"
     )
 
-    assert calls["headers"]["Referer"] == "https://www.bankeauctions.com/property/detail/240756"
+    assert calls["headers"]["Referer"] == "https://www.bankeauctions.com/immovable-commerical-bhavnagar-240756"
     assert calls["max_bytes"] == documents.MAX_ZIP_BYTES
     assert [f.filename for f in bundle.files] == ["notice.pdf"]
 

@@ -4,6 +4,7 @@ import logging
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from urllib.parse import urlsplit
 
 from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
@@ -74,7 +75,8 @@ def test_process_fetches_the_detail_page_and_maps_it(settings):
 
     auction = scraper.process(row)
 
-    assert site.requests[-1][:2] == ("GET", f"/property/detail/{241942 + 100000}")
+    assert site.requests[-1][:2] == ("GET", urlsplit(auction.source_url).path)
+    assert auction.source_url.endswith(f"-{241942 + 100000}")
     assert isinstance(auction, AuctionSubmission)
     assert auction.external_id == "241942"
     assert auction.reserve_price == 4_184_460.0
@@ -121,7 +123,7 @@ def test_detail_requests_use_detail_pacing(settings):
 
     scraper.rate_limiter.wait = record  # type: ignore[method-assign]
     scraper.listing_page(0, 1, 0)
-    scraper.fetch_detail("100007")
+    scraper.fetch_detail("https://www.bankeauctions.com/immovable-flat-pune-100007")
     assert paces == ["listing", "detail"]
 
 

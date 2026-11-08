@@ -20,7 +20,7 @@ from utils.asset_mime import DEFAULT_DOCUMENT_MIME
 
 
 class NoticeFetcher(Protocol):
-    def fetch_notice(self, zip_url: str, product_id: str) -> NoticeBundle: ...
+    def fetch_notice(self, zip_url: str, referer_url: str) -> NoticeBundle: ...
 
 
 def is_notice_zip(document: DocumentRef) -> bool:
@@ -33,7 +33,6 @@ def is_notice_zip(document: DocumentRef) -> bool:
 def upload_assets(
     auction: AuctionSubmission,
     *,
-    product_id: str,
     record_key: str,
     uploader: RecordAssetUploader,
     fetcher: NoticeFetcher,
@@ -50,7 +49,7 @@ def upload_assets(
     used_names: set[str] = set()
     for zip_doc in zips:
         try:
-            bundle = fetcher.fetch_notice(zip_doc.source_url, product_id)
+            bundle = fetcher.fetch_notice(zip_doc.source_url, auction.source_url or "")
         except ScrapeError as exc:
             if isinstance(exc, NoticeUnavailable) and exc.transient and not skip_transient_notice_errors:
                 raise

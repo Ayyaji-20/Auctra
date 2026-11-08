@@ -67,7 +67,7 @@ class FakeSite:
 
     def get(self, path, *, headers=None) -> HttpResponse:
         self.requests.append(("GET", path, {}))
-        product_id = int(path.rsplit("/", 1)[-1])
+        product_id = int(path.rsplit("-", 1)[-1])
         return HttpResponse(status_code=200, text=DETAIL_HTML.replace("241942", str(product_id - 100000)))
 
 

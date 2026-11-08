@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scrapers.sources.c1_bankeauction.detail import parse_detail_page
-from scrapers.sources.c1_bankeauction.urls import absolute_url, canonical_detail_url, detail_fetch_url
+from scrapers.sources.c1_bankeauction.urls import absolute_url, canonical_detail_url
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "c1_bankeauction"
 
@@ -53,6 +53,5 @@ def test_canonical_url_matches_the_sites_own_link():
     )
 
 
-def test_fetch_and_absolute_urls():
-    assert detail_fetch_url("240756") == "https://www.bankeauctions.com/property/detail/240756"
+def test_absolute_url():
     assert absolute_url("/public/uploads/x.zip") == "https://www.bankeauctions.com/public/uploads/x.zip"

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import ClassVar
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from config.settings import Settings
 from models.auction import AuctionSubmission
@@ -12,7 +12,6 @@ from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.c1_bankeauction.checkpoint import DISCOVERING, C1Checkpoint
 from scrapers.sources.c1_bankeauction.config import C1Config, load_c1_config
 from scrapers.sources.c1_bankeauction.constants import (
-    DETAIL_PATH,
     LISTING_PATH,
     SITE_ORIGIN,
     SOURCE_NAME,
@@ -36,7 +35,7 @@ from scrapers.sources.c1_bankeauction.listing import (
     unfiltered_query,
 )
 from scrapers.sources.c1_bankeauction.mapping import MappingIssue, map_c1_auction
-from scrapers.sources.c1_bankeauction.urls import canonical_detail_url, detail_fetch_url
+from scrapers.sources.c1_bankeauction.urls import canonical_detail_url
 from utils.binary_http import OversizedAssetError, download_bytes
 from utils.http_client import HttpError
 
@@ -106,13 +105,14 @@ class C1Scraper(BaseScraper):
 
     # Detail
 
-    def fetch_detail(self, product_id: str) -> DetailPage:
-        response = self.fetch(DETAIL_PATH.format(product_id=product_id), pace="detail")
+    def fetch_detail(self, detail_url: str) -> DetailPage:
+        # /property/detail/<id> answers 500 since Nov 2026; the canonical page still works.
+        response = self.fetch(urlsplit(detail_url).path, pace="detail")
         return parse_detail_page(response.text)
 
     # NIT sale notice
 
-    def fetch_notice(self, zip_url: str, product_id: str) -> NoticeBundle:
+    def fetch_notice(self, zip_url: str, referer_url: str) -> NoticeBundle:
         """Download one NIT zip and return the PDFs inside.
 
         The site serves these only with the auction's detail page as Referer, the way a
@@ -123,7 +123,7 @@ class C1Scraper(BaseScraper):
         try:
             data = self.download(
                 zip_url,
-                headers={"User-Agent": USER_AGENT, "Referer": detail_fetch_url(product_id)},
+                headers={"User-Agent": USER_AGENT, "Referer": referer_url},
                 timeout=self.settings.http_timeout,
                 max_bytes=MAX_ZIP_BYTES,
             )
@@ -177,6 +177,6 @@ class C1Scraper(BaseScraper):
 
     def process(self, row: ListingRow) -> AuctionSubmission | MappingIssue:
         """Fetch one auction's detail page and map it."""
-        detail = self.fetch_detail(row.product_id)
         source_url = canonical_detail_url(row.category, row.sub_category, row.city, row.product_id)
+        detail = self.fetch_detail(source_url)
         return map_c1_auction(row, detail, source_url=source_url)

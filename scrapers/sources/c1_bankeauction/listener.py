@@ -79,8 +79,9 @@ def process_listing(
 ) -> AuctionSubmission | MappingIssue:
     """Detail page → Auctra record (or a skip reason), with its files stored when an uploader
     is given. Raises TemporaryFailure when the auction should be tried again later."""
+    source_url = canonical_detail_url(row.category, row.sub_category, row.city, row.product_id)
     try:
-        detail = scraper.fetch_detail(row.product_id)
+        detail = scraper.fetch_detail(source_url)
     except FetchError as exc:
         if exc.status_code in (404, 410):
             return MappingIssue(row.event_id, f"auction gone: detail page {exc.status_code}")
@@ -96,7 +97,6 @@ def process_listing(
     if detail.event_id is None:
         return MappingIssue(row.event_id, "auction gone: blank detail page")
 
-    source_url = canonical_detail_url(row.category, row.sub_category, row.city, row.product_id)
     mapped = map_c1_auction(row, detail, source_url=source_url)
     if isinstance(mapped, MappingIssue) or uploader is None:
         return mapped
@@ -104,7 +104,6 @@ def process_listing(
     try:
         return upload_assets(
             mapped,
-            product_id=row.product_id,
             record_key=record_key,
             uploader=uploader,
             fetcher=scraper,
