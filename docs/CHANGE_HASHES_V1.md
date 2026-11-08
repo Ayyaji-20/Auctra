@@ -8,6 +8,12 @@
 
 Change hashes answer: **did meaningful source data change?** They are separate from listing identity ([`identity.py`](../ingestion/v1/identity.py)).
 
+Auction enrichment adds optional loan availability to `listingHash` and general-officer,
+bid-increment and extension-rule fields to `auctionHash`. Unknown new fields are omitted from
+the projection. Documents with explicit auction references affect `auctionHash`; property and
+legacy unscoped documents affect `listingHash`. Shared files can affect both subjects while
+using one stored asset. See [auction enrichment](AUCTION_ENRICHMENT.md).
+
 ## Wire emission
 
 Every serialized record includes:

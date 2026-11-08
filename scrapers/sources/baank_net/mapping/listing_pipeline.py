@@ -6,6 +6,10 @@ from ingestion.assets import RecordAssetUploader
 from ingestion.v1.identity import resolve_listing_identity
 from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
+from scrapers.sources.baank_net.auction_enrichment import (
+    auction_id_for_property,
+    validate_auction_identity,
+)
 from scrapers.sources.baank_net.run_metrics import record_asset_kind_classified
 from scrapers.sources.baank_net.source_snapshot import (
     BaankNetSourceSnapshot,
@@ -78,13 +82,29 @@ def assemble_mapped_record(
 ) -> AuctionSubmission | None:
     property_detail = scraper._fetch_property_detail_record(property_detail_id)
     detail = scraper._fetch_detail_record(property_detail_id)
+    auction_id = auction_id_for_property(listing, property_detail)
+    auction_detail = None
+    if auction_id is not None:
+        auction_detail = scraper._fetch_auction_detail_record(
+            auction_id, property_detail_id=property_detail_id
+        )
+        if auction_detail is not None:
+            validate_auction_identity(
+                auction_detail, auction_id=auction_id, property_detail_id=property_detail_id
+            )
     if snapshot is not None:
+        snapshot.auction_id = auction_id
+        snapshot.auction_detail = auction_detail
+        snapshot.auction_detail_state = (
+            "not_requested" if auction_id is None else "unavailable" if auction_detail is None else "fetched"
+        )
         snapshot.property_detail = property_detail
         snapshot.detail = detail
     outcome = map_baanknet_item(
         listing,
         detail=detail,
         property_detail=property_detail,
+        auction_detail=auction_detail,
         allow_incomplete=scraper.source_config.submit_incomplete_records,
     )
     if outcome.issue is not None:

@@ -10,7 +10,14 @@ import pytest
 
 from ingestion.assets import RecordAssetUploader
 from ingestion.v1.hashes import listing_hash
-from models.auction import Address, AuctionSubmission, DocumentRef, PropertySubmission
+from models.auction import (
+    Address,
+    AuctionSubmission,
+    DocumentRef,
+    DocumentSourceReference,
+    PropertySubmission,
+    StoredAssetRef,
+)
 from scrapers.base.exceptions import ScrapeError
 from services.auctra_api import AssetCompleteResult
 from services.auctra_api.models import AssetLookupFileResult, AssetLookupResult
@@ -20,6 +27,30 @@ from utils.checksum import sha256_hex
 from utils.http_client import HttpError
 
 CRAWL_RUN_ID = "00000000-0000-4000-8000-000000000099"
+
+
+@pytest.mark.parametrize("bodies, expected_files", [([b"same", b"same"], 1), ([b"one", b"two"], 2)])
+def test_pdf_content_deduplication_preserves_both_subjects(auction_with_document, bodies, expected_files):
+    auction = auction_with_document
+    auction.documents = [
+        DocumentRef("DOCUMENT", "https://cdn.example.com/property/notice.pdf", storage_filename="notice.pdf",
+                    source_references=[DocumentSourceReference("PROPERTY", "property-doc", "https://cdn.example.com/property/notice.pdf")]),
+        DocumentRef("NOTICE", "https://cdn.example.com/auction/notice.pdf", storage_filename="notice.pdf",
+                    source_references=[DocumentSourceReference("AUCTION", "auction-doc", "https://cdn.example.com/auction/notice.pdf", "368955")]),
+    ]
+    uploader = RecordAssetUploader(MagicMock(), CRAWL_RUN_ID)
+
+    def stored(body, **kwargs):
+        return StoredAssetRef("bucket", kwargs["original_filename"], sha256_hex(body), len(body), "application/pdf", kwargs["original_filename"])
+
+    with patch("ingestion.assets.uploader.download_bytes", side_effect=bodies), patch.object(uploader, "_upload_bytes", side_effect=stored) as upload:
+        result = uploader.upload_record_assets(auction, record_key="BAANKNET:299466")
+    assert upload.call_count == expected_files
+    assert len(result.documents) == expected_files
+    references = [reference for document in result.documents for reference in document.source_references]
+    assert {reference.subject_scope for reference in references} == {"PROPERTY", "AUCTION"}
+    if expected_files == 2:
+        assert result.documents[0].storage.storage_key != result.documents[1].storage.storage_key
 
 
 @pytest.fixture(autouse=True)
@@ -130,49 +161,6 @@ def test_upload_record_assets_mints_puts_and_completes(auction_with_document):
     )
     assert complete_calls[1].kwargs["idempotency_key"] == (
         f"{CRAWL_RUN_ID}:complete:00000000-0000-4000-8000-000000000002"
-    )
-
-
-def test_store_document_bytes_uploads_bytes_the_source_already_has():
-    pdf_bytes = b"%PDF-1.5 notice"
-    service = MagicMock()
-    service.mint_asset_upload_url.return_value = pending_mint_result(
-        asset_id="00000000-0000-4000-8000-000000000003",
-        storage_bucket="auctra-ingestion",
-        storage_key="ingestion/c1/run/documents/notice.pdf",
-        content_type="application/pdf",
-    )
-    service.complete_asset_upload.return_value = AssetCompleteResult(
-        asset_id="00000000-0000-4000-8000-000000000003",
-        storage_bucket="auctra-ingestion",
-        storage_key="ingestion/c1/run/documents/notice.pdf",
-        status="COMPLETED",
-        byte_size=len(pdf_bytes),
-        checksum_sha256=sha256_hex(pdf_bytes),
-        completed_at="2026-10-21T08:31:00Z",
-    )
-    uploader = RecordAssetUploader(service, CRAWL_RUN_ID)
-
-    with patch("ingestion.assets.uploader.download_bytes") as download, patch(
-        "ingestion.assets.uploader.put_bytes", return_value=200
-    ) as put:
-        storage = uploader.store_document_bytes(
-            pdf_bytes,
-            record_key="C1BANKEAUCTION:243272",
-            filename="notice.pdf",
-            source_url="https://site.example/nit.zip",
-        )
-
-    download.assert_not_called()
-    assert put.call_args.args[1] == pdf_bytes
-    assert storage.storage_key == "ingestion/c1/run/documents/notice.pdf"
-    assert storage.original_filename == "notice.pdf"
-    mint = service.mint_asset_upload_url.call_args
-    assert mint.args[0]["assetKind"] == "DOCUMENT"
-    assert mint.args[0]["mimeType"] == "application/pdf"
-    assert mint.args[0]["sourceUrl"] == "https://site.example/nit.zip"
-    assert mint.kwargs["idempotency_key"] == (
-        f"{CRAWL_RUN_ID}:C1BANKEAUCTION:243272:DOCUMENT:notice.pdf"
     )
 
 

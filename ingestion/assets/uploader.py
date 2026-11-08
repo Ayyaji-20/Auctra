@@ -24,7 +24,6 @@ from utils.binary_http import (
 )
 from utils.bounded_read import validate_byte_limit
 from utils.checksum import sha256_hex
-from utils.json_types import JsonObject, JsonValue
 from utils.logger import redact_url
 
 AssetKind = Literal["DOCUMENT", "PHOTO", "SOURCE_SNAPSHOT"]
@@ -128,10 +127,10 @@ def _lookup_hit(
 
 
 def _file_chunks(
-    files: list[JsonValue],
+    files: list[dict[str, str]],
     *,
     chunk_size: int,
-) -> list[list[JsonValue]]:
+) -> list[list[dict[str, str]]]:
     return [files[offset : offset + chunk_size] for offset in range(0, len(files), chunk_size)]
 
 
@@ -193,6 +192,7 @@ class RecordAssetUploader:
         )
         reused = self._lookup_reused_assets(prepared, record_key=record_key)
         uploaded_documents = []
+        content_cache: dict[str, StoredAssetRef] = {}
         for item in prepared:
             doc = self._finish_prepared_document(
                 item,
@@ -203,10 +203,27 @@ class RecordAssetUploader:
                     asset_kind=item.asset_kind,
                     etag=item.etag,
                 ),
+                content_cache=content_cache,
             )
             if doc is not None:
                 uploaded_documents.append(doc)
-        auction.documents = uploaded_documents + unavailable
+        unique_documents: dict[str, DocumentRef] = {}
+        kept_without_storage: list[DocumentRef] = []
+        for document in uploaded_documents:
+            if document.storage is None:
+                kept_without_storage.append(document)
+                continue
+            key = document.source_url if document.document_type == "PHOTO" else document.storage.checksum_sha256
+            existing = unique_documents.get(key)
+            if existing is None:
+                unique_documents[key] = document
+            else:
+                existing.source_references = list(dict.fromkeys(
+                    existing.source_references + document.source_references
+                ))
+                if document.is_primary is True:
+                    existing.is_primary = True
+        auction.documents = list(unique_documents.values()) + kept_without_storage + unavailable
 
         if snapshot_body is not None:
             auction.source_snapshot = self._upload_source_snapshot(
@@ -302,7 +319,7 @@ class RecordAssetUploader:
         record_key: str,
     ) -> dict[tuple[str, str, str], AssetLookupFileResult]:
         seen: set[tuple[str, str, str]] = set()
-        files: list[JsonValue] = []
+        files = []
         for item in prepared:
             if not item.etag:
                 continue
@@ -351,12 +368,17 @@ class RecordAssetUploader:
         *,
         record_key: str,
         lookup_hit: AssetLookupFileResult | None,
+        content_cache: dict[str, StoredAssetRef] | None = None,
     ) -> DocumentRef | None:
         try:
             if lookup_hit is not None:
                 storage = self._storage_from_lookup(item, lookup_hit, record_key=record_key)
             else:
-                storage = self._download_unless_unavailable(item, record_key=record_key)
+                storage = self._download_unless_unavailable(
+                    item,
+                    record_key=record_key,
+                    content_cache=content_cache,
+                )
                 if storage is None:
                     return item.document
         except OversizedAssetError as exc:
@@ -369,6 +391,8 @@ class RecordAssetUploader:
             )
             return None
 
+        if content_cache is not None and item.asset_kind == "DOCUMENT":
+            content_cache[storage.checksum_sha256] = storage
         return DocumentRef(
             document_type=item.document.document_type,
             source_url=item.document.source_url,
@@ -378,6 +402,7 @@ class RecordAssetUploader:
             mime_type=item.mime_type,
             is_primary=item.document.is_primary,
             storage=storage,
+            source_references=list(item.document.source_references),
         )
 
     def _storage_from_lookup(
@@ -419,10 +444,13 @@ class RecordAssetUploader:
         item: _PreparedDocument,
         *,
         record_key: str,
+        content_cache: dict[str, StoredAssetRef] | None = None,
     ) -> StoredAssetRef | None:
         for attempt in range(2):
             try:
-                return self._download_and_mint(item, record_key=record_key)
+                return self._download_and_mint(
+                    item, record_key=record_key, content_cache=content_cache
+                )
             except ScrapeError as exc:
                 status = _unavailable_status(exc)
                 if status is None:
@@ -444,6 +472,7 @@ class RecordAssetUploader:
         item: _PreparedDocument,
         *,
         record_key: str,
+        content_cache: dict[str, StoredAssetRef] | None = None,
     ) -> StoredAssetRef:
         self._logger.info(
             "Asset not reused; downloading recordKey=%s file=%s etag=%s",
@@ -457,11 +486,18 @@ class RecordAssetUploader:
             label=item.filename,
             max_bytes=limit,
         )
+        checksum = sha256_hex(body)
+        if item.asset_kind == "DOCUMENT" and content_cache is not None and checksum in content_cache:
+            return content_cache[checksum]
+        filename = item.filename
+        if item.asset_kind == "DOCUMENT" and item.document.source_references and not item.etag:
+            stem, separator, extension = filename.rpartition(".")
+            filename = f"{stem[:180]}.{checksum}.{extension[:8]}" if separator else f"{filename[:180]}.{checksum}"
         return self._upload_bytes(
             body,
             asset_kind=item.asset_kind,
             record_key=record_key,
-            original_filename=item.filename,
+            original_filename=filename,
             mime_type=item.mime_type,
             source_url=item.document.source_url,
             etag=item.etag,
@@ -538,7 +574,7 @@ class RecordAssetUploader:
             )
 
         checksum = sha256_hex(body)
-        mint_request: JsonObject = {
+        mint_request: dict[str, object] = {
             "assetKind": asset_kind,
             "crawlRunId": self._crawl_run_id,
             "recordKey": record_key,

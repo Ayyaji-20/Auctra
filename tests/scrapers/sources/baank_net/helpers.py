@@ -27,6 +27,7 @@ def no_detail_http(scraper: BaankNetScraper) -> Iterator[None]:
     with (
         patch.object(scraper, "_fetch_property_detail_record", return_value=None),
         patch.object(scraper, "_fetch_detail_record", return_value=None),
+        patch.object(scraper, "_fetch_auction_detail_record", return_value=None),
     ):
         yield
 

@@ -18,9 +18,9 @@ def _write_config(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_default_config_enables_baanknet():
+def test_default_config_enables_baanknet_and_c1():
     config = load_supervisor_config()
-    assert config.enabled_names() == ("baanknet",)
+    assert config.enabled_names() == ("baanknet", "c1bankeauction")
 
 
 def test_disabled_source_is_not_enabled(tmp_path: Path):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from ingestion.v1.constants import INTERNAL_TO_WIRE_AREA_UNIT, INTERNAL_TO_WIRE_PROPERTY_TYPE
 from ingestion.v1.formats import decimal_string, to_utc_z
@@ -10,7 +11,7 @@ from models.auction import Address, AreaMeasure, AuctionSubmission, DocumentRef,
 from utils.json_types import JsonObject, JsonValue
 
 
-def _money(amount: float, currency: str) -> dict[str, str]:
+def _money(amount: float | Decimal, currency: str) -> dict[str, str]:
     return {"amount": decimal_string(amount), "currency": currency}
 
 
@@ -93,6 +94,14 @@ def _put_optional_auction_fields(
     block: JsonObject,
     auction: AuctionSubmission,
 ) -> None:
+    _put(block, "generalOfficerName", auction.general_officer_name)
+    _put(block, "generalOfficerDesignation", auction.general_officer_designation)
+    _put(block, "extensionTriggerWindowMinutes", auction.extension_trigger_window_minutes)
+    _put(block, "extensionDurationMinutes", auction.extension_duration_minutes)
+    if auction.increment_price is not None:
+        block["incrementPrice"] = _money(auction.increment_price, auction.currency)
+    if auction.increment_price_during_extension is not None:
+        block["incrementPriceDuringExtension"] = _money(auction.increment_price_during_extension, auction.currency)
     _put(block, "bankAddress", auction.bank_address)
     _put(block, "branchIfsc", auction.branch_ifsc)
     _put(block, "emdStartsAt", _optional_utc(auction.emd_starts_at))
@@ -191,6 +200,16 @@ def _wire_documents(documents: list[DocumentRef]) -> list[JsonObject]:
                 entry["originalFilename"] = document.original_filename
             if document.mime_type:
                 entry["mimeType"] = document.mime_type
+        if document.source_references:
+            entry["sourceReferences"] = [
+                {
+                    "subjectScope": reference.subject_scope,
+                    "sourceDocumentId": reference.source_document_id,
+                    "sourceUrl": reference.source_url,
+                    **({"sourceAuctionId": reference.source_auction_id} if reference.source_auction_id else {}),
+                }
+                for reference in document.source_references
+            ]
         if document.is_primary is not None:
             entry["isPrimary"] = document.is_primary
         wire.append(entry)
@@ -221,6 +240,7 @@ def _wire_property_block(auction: AuctionSubmission, *, lenient: bool) -> JsonOb
     _put(block, "latitude", prop.latitude)
     _put(block, "longitude", prop.longitude)
     _put(block, "nearestLandmark", prop.nearest_landmark)
+    _put(block, "isLoanAvailable", prop.is_loan_available)
     _put(block, "isCorner", prop.is_corner)
     _put(block, "facing", prop.facing)
     _put(block, "furnishing", prop.furnishing)

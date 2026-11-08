@@ -29,6 +29,7 @@ from scrapers.sources.baank_net.discovery import (
     walk as discovery_walk,
 )
 from scrapers.sources.baank_net.mapping import listing_pipeline
+from scrapers.sources.baank_net.source_snapshot import BaankNetSourceSnapshot
 from scrapers.sources.baank_net.mapping.json_guards import extract_properties
 from scrapers.sources.baank_net.mapping.record import MappingIssue
 from scrapers.sources.baank_net.models import (
@@ -755,6 +756,28 @@ class BaankNetScraper(BaseScraper):
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
         """Map listing `_source` only. Production mapping uses assemble_mapped_record."""
         return listing_pipeline.parse_listing_only(self, item)
+
+    def _assemble_mapped_record(
+        self,
+        listing: dict[str, JsonValue],
+        property_detail_id: str,
+        *,
+        snapshot: BaankNetSourceSnapshot | None = None,
+    ) -> AuctionSubmission | None:
+        """Fetch property-detail then detail, then map with listing as fallback."""
+        return listing_pipeline.assemble_mapped_record(
+            self,
+            listing,
+            property_detail_id,
+            snapshot=snapshot,
+        )
+
+    def _fetch_auction_detail_record(
+        self, auction_id: str, *, property_detail_id: str
+    ) -> dict[str, JsonValue] | None:
+        return detail_fetch.fetch_auction_detail_record(
+            self.fetch, auction_id, property_detail_id=property_detail_id, logger=self.logger
+        )
 
     def _fetch_detail_record(
         self, property_detail_id: str

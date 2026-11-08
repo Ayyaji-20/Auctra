@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date, datetime
+from decimal import Decimal
 
 from ingestion.v1.constants import HASH_VERSION
 from ingestion.v1.formats import decimal_string, to_utc_z_seconds
@@ -14,7 +15,7 @@ from utils.json_types import JsonObject
 def _norm(value: object) -> str:
     if value is None:
         return ""
-    if isinstance(value, float):
+    if isinstance(value, (float, Decimal)):
         return decimal_string(value)
     if isinstance(value, datetime):
         return to_utc_z_seconds(value)
@@ -45,6 +46,13 @@ def _document_fingerprint(document: DocumentRef) -> str:
 
 def _document_fingerprints(documents: list[DocumentRef]) -> list[str]:
     return sorted(_document_fingerprint(document) for document in documents)
+
+
+def _scoped_documents(auction: AuctionSubmission, scope: str) -> list[DocumentRef]:
+    return [document for document in auction.documents if (
+        any(reference.subject_scope == scope for reference in document.source_references)
+        or (not document.source_references and scope == "PROPERTY")
+    )]
 
 
 def _sorted_amenities(amenities: list[str]) -> list[str]:
@@ -126,8 +134,10 @@ def listing_hash(
         "symbolicPossessionOn": _norm(prop.symbolic_possession_on),
         "physicalPossessionOn": _norm(prop.physical_possession_on),
         "assetClass": _norm(auction.asset_class),
-        "documents": _document_fingerprints(auction.documents),
+        "documents": _document_fingerprints(_scoped_documents(auction, "PROPERTY")),
     }
+    if prop.is_loan_available is not None:
+        payload["isLoanAvailable"] = _norm(prop.is_loan_available)
     return _sha256_canonical(payload)
 
 
@@ -152,6 +162,19 @@ def auction_hash(auction: AuctionSubmission) -> str:
         "contactName": _norm_text(auction.contact_name),
         "contactPhone": _norm_text(auction.contact_phone),
     }
+    for key, value in (
+        ("generalOfficerName", auction.general_officer_name),
+        ("generalOfficerDesignation", auction.general_officer_designation),
+        ("incrementPrice", auction.increment_price),
+        ("incrementPriceDuringExtension", auction.increment_price_during_extension),
+        ("extensionTriggerWindowMinutes", auction.extension_trigger_window_minutes),
+        ("extensionDurationMinutes", auction.extension_duration_minutes),
+    ):
+        if value is not None:
+            payload[key] = _norm(value)
+    documents = _scoped_documents(auction, "AUCTION")
+    if documents:
+        payload["documents"] = _document_fingerprints(documents)
     return _sha256_canonical(payload)
 
 

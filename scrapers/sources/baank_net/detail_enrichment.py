@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from models.auction import DocumentRef
+import hashlib
+from urllib.parse import urlsplit
+
+from models.auction import DocumentRef, DocumentSourceReference
 from scrapers.base.exceptions import ScrapeError
 from scrapers.sources.baank_net.mapping.fields import as_bool, non_empty_str
 from scrapers.sources.baank_net.mapping.json_guards import require_detail_data
@@ -66,7 +69,7 @@ def map_property_documents(
         stable_id = (
             non_empty_str(item.get("documentId"))
             or non_empty_str(item.get("id"))
-            or f"{property_detail_id}:doc:{index + 1}"
+            or _attachment_id(property_detail_id, url)
         )
         storage_filename = non_empty_str(
             item.get("revisedFileName")
@@ -89,6 +92,7 @@ def map_property_documents(
                 storage_filename=storage_filename,
                 mime_type=mime_type,
                 is_primary=as_bool(item.get("isPrimary")),
+                source_references=[DocumentSourceReference("PROPERTY", stable_id, url)],
             )
         )
     documents.sort(key=lambda doc: doc.source_document_id or doc.source_url)
@@ -113,7 +117,7 @@ def map_property_photos(
         stable_id = (
             non_empty_str(item.get("fileId"))
             or non_empty_str(item.get("id"))
-            or f"{property_detail_id}:photo:{index + 1}"
+            or _attachment_id(property_detail_id, url)
         )
         storage_filename = non_empty_str(
             item.get("revisedFileName")
@@ -135,6 +139,7 @@ def map_property_photos(
                 storage_filename=storage_filename,
                 mime_type=mime_type,
                 is_primary=_photo_is_primary(item),
+                source_references=[DocumentSourceReference("PROPERTY", stable_id, url)],
             )
         )
     return photos
@@ -145,3 +150,44 @@ def _photo_is_primary(item: dict[str, JsonValue]) -> bool | None:
     if primary is not None:
         return primary
     return as_bool(item.get("isPrimary"))
+
+
+def _attachment_id(owner_id: str, url: str) -> str:
+    parts = urlsplit(url)
+    path = f"{parts.netloc.lower()}{parts.path}"
+    return f"{owner_id}:{hashlib.sha256(path.encode()).hexdigest()}"
+
+
+def _scoped_filename(owner_id: str, url: str, filename: str) -> str:
+    return f"{_attachment_id(owner_id, url).replace(':', '-')[:48]}-{filename}"
+
+
+def documents_from_auction_detail(
+    detail: dict[str, JsonValue], *, auction_id: str
+) -> list[DocumentRef]:
+    raw = detail.get("auctionDocuments")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ScrapeError("BaankNet auctionDocuments must be a list")
+    documents: dict[str, DocumentRef] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ScrapeError("BaankNet auction document must be an object")
+        url = non_empty_str(item.get("url"))
+        if not url or urlsplit(url).scheme not in {"https", "http"} or not urlsplit(url).netloc:
+            raise ScrapeError("BaankNet auction document requires a valid URL")
+        stable_id = _attachment_id(auction_id, url)
+        filename = non_empty_str(item.get("filename")) or filename_from_url(url, fallback="document.pdf")
+        description = non_empty_str(item.get("description")) or ""
+        document_type = "NOTICE" if "sale notice" in description.lower() else "DOCUMENT"
+        documents[stable_id] = DocumentRef(
+            document_type=document_type,
+            source_url=url,
+            source_document_id=stable_id,
+            original_filename=filename,
+            storage_filename=_scoped_filename(auction_id, url, filename_from_url(url, fallback=filename)),
+            mime_type=infer_document_mime(filename),
+            source_references=[DocumentSourceReference("AUCTION", stable_id, url, auction_id)],
+        )
+    return [documents[key] for key in sorted(documents)]

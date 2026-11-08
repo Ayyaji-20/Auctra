@@ -313,6 +313,7 @@ def test_property_detail_wins_over_listing_and_detail(tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     scraper = BaankNetScraper(settings, source_config=make_source_config())
     with (
+        patch.object(scraper, "_fetch_auction_detail_record", return_value=None),
         patch.object(
             scraper,
             "_fetch_property_detail_record",

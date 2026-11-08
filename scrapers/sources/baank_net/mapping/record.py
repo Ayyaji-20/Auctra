@@ -16,8 +16,16 @@ from scrapers.sources.baank_net.asset_kind import (
     get_asset_kind_classifier,
     wire_asset_class,
 )
+from scrapers.sources.baank_net.auction_enrichment import (
+    auction_id_for_property,
+    enrich_auction,
+    validate_auction_identity,
+)
 from scrapers.sources.baank_net.constants import SOURCE_LISTING_PREFIX
-from scrapers.sources.baank_net.detail_enrichment import documents_from_property_detail
+from scrapers.sources.baank_net.detail_enrichment import (
+    documents_from_auction_detail,
+    documents_from_property_detail,
+)
 from scrapers.sources.baank_net.mapping.fields import (
     SourceMaps,
     label_from_value,
@@ -217,6 +225,7 @@ def _property_from_sources(
         latitude=pick_coord(sources, "latitude", "lat"),
         longitude=pick_coord(sources, "longitude", "lng", "long"),
         nearest_landmark=pick_str(sources, "nearestLandmark", "landmark"),
+        is_loan_available=pick_bool(sources, "isLoanAvailable"),
         is_corner=pick_bool(sources, "isCorner"),
         facing=map_property_facing(pick_str(sources, "facing")),
         furnishing=pick_str(sources, "furnishing"),
@@ -303,10 +312,10 @@ def _auction_from_sources(
 
     if is_auction_active:
         source_auction_id = pick_id(sources, "auctionId")
-        auction_start_at = pick_datetime(sources, "auctionStartTime", "auctionStartsAt")
-        auction_end_at = pick_datetime(sources, "auctionEndTime", "auctionEndsAt")
-        emd_deadline_at = pick_datetime(sources, "emdEndTime", "emdDeadlineAt")
-        emd_starts_at = pick_datetime(sources, "emdStartTime", "emdStartsAt")
+        auction_start_at = pick_datetime(sources, "auctionFrom", "auctionStartTime", "auctionStartsAt")
+        auction_end_at = pick_datetime(sources, "auctionExtendedTo", "auctionTo", "auctionEndTime", "auctionEndsAt")
+        emd_deadline_at = pick_datetime(sources, "emdEnd", "emdEndTime", "emdDeadlineAt")
+        emd_starts_at = pick_datetime(sources, "emdStart", "emdStartTime", "emdStartsAt")
         emd_amount = pick_positive_float(sources, "emdAmount", "emd")
         inspection_at = pick_datetime(sources, "inspectionStart", "inspectionAt")
         inspection_ends_at = pick_datetime(sources, "inspectionEnd", "inspectionEndsAt")
@@ -338,8 +347,8 @@ def _auction_from_sources(
         external_property_id=pick_id(sources, "propertyUniqueId", "bankPropertyId"),
         bank_name=required.bank_name,
         bank_branch=pick_str(sources, "branch", "departmentName"),
-        bank_address=pick_str(sources, "bankAddress"),
-        branch_ifsc=pick_str(sources, "branchIfsc", "ifsc"),
+        bank_address=pick_str(sources, "bankAddress", "branchAddress"),
+        branch_ifsc=pick_str(sources, "branchIFSC", "branchIfsc", "ifsc"),
         property=_property_from_sources(
             sources,
             property_detail_id=property_detail_id,
@@ -385,6 +394,7 @@ def map_baanknet_item(
     detail: dict[str, JsonValue] | None = None,
     property_detail: dict[str, JsonValue] | None = None,
     allow_incomplete: bool,
+    auction_detail: dict[str, JsonValue] | None = None,
 ) -> MappingOutcome:
     """Property-detail first, then detail, then listing. Empty values lose."""
     external_id = optional_id(listing.get("propertyDetailId"))
@@ -426,6 +436,13 @@ def map_baanknet_item(
         required=required,
         property_detail=property_detail,
     )
+    if auction_detail is not None:
+        auction_id = auction_id_for_property(listing, property_detail)
+        if auction_id is None:
+            raise ValueError("Auction detail supplied for a property without a current event")
+        validate_auction_identity(auction_detail, auction_id=auction_id, property_detail_id=property_detail_id)
+        enrich_auction(auction, auction_detail)
+        auction.documents.extend(documents_from_auction_detail(auction_detail, auction_id=auction_id))
     if auction is not None:
         auction.asset_class = wire_asset_class(asset_decision.kind)
     return MappingOutcome(

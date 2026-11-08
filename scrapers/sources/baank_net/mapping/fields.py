@@ -137,6 +137,62 @@ _POSSESSION_STATUS_MAP = {
     "constructive": "Symbolic",
 }
 
+_INDIAN_STATE_MAP = {
+    "andhra pradesh": "Andhra Pradesh",
+    "ap": "Andhra Pradesh",
+    "arunachal pradesh": "Arunachal Pradesh",
+    "assam": "Assam",
+    "bihar": "Bihar",
+    "chhattisgarh": "Chhattisgarh",
+    "goa": "Goa",
+    "gujarat": "Gujarat",
+    "gj": "Gujarat",
+    "haryana": "Haryana",
+    "hr": "Haryana",
+    "himachal pradesh": "Himachal Pradesh",
+    "hp": "Himachal Pradesh",
+    "jharkhand": "Jharkhand",
+    "karnataka": "Karnataka",
+    "ka": "Karnataka",
+    "kerala": "Kerala",
+    "kl": "Kerala",
+    "madhya pradesh": "Madhya Pradesh",
+    "mp": "Madhya Pradesh",
+    "maharashtra": "Maharashtra",
+    "mh": "Maharashtra",
+    "manipur": "Manipur",
+    "meghalaya": "Meghalaya",
+    "mizoram": "Mizoram",
+    "nagaland": "Nagaland",
+    "odisha": "Odisha",
+    "orissa": "Odisha",
+    "punjab": "Punjab",
+    "pb": "Punjab",
+    "rajasthan": "Rajasthan",
+    "rj": "Rajasthan",
+    "sikkim": "Sikkim",
+    "tamil nadu": "Tamil Nadu",
+    "tn": "Tamil Nadu",
+    "telangana": "Telangana",
+    "ts": "Telangana",
+    "tripura": "Tripura",
+    "uttar pradesh": "Uttar Pradesh",
+    "up": "Uttar Pradesh",
+    "uttarakhand": "Uttarakhand",
+    "uk": "Uttarakhand",
+    "west bengal": "West Bengal",
+    "wb": "West Bengal",
+    "delhi": "Delhi",
+    "nct of delhi": "Delhi",
+    "dl": "Delhi",
+    "jammu and kashmir": "Jammu and Kashmir",
+    "jk": "Jammu and Kashmir",
+    "ladakh": "Ladakh",
+    "puducherry": "Puducherry",
+    "pondicherry": "Puducherry",
+    "chandigarh": "Chandigarh",
+    "ch": "Chandigarh",
+}
 
 
 def _lookup_label(value: str | None, mapping: dict[str, str]) -> str | None:
@@ -185,6 +241,10 @@ def map_property_facing(value: str | None) -> str | None:
 
 def map_possession_status(value: str | None) -> str | None:
     return _lookup_label(value, _POSSESSION_STATUS_MAP)
+
+
+def map_indian_state(value: str | None) -> str | None:
+    return _lookup_label(value, _INDIAN_STATE_MAP)
 
 
 def as_bool(value: JsonValue) -> bool | None:

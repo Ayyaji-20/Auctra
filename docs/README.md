@@ -19,3 +19,4 @@ Versioned repository docs for scraper contracts.
 | [ADDING_A_SOURCE.md](ADDING_A_SOURCE.md) | refactor | Shared black boxes vs per-source packages; how to add a new site (C1 as example) |
 | [SCRAPER_RESTART.md](SCRAPER_RESTART.md) | ops | Check, stop, start, restart on the VM |
 | [C1_NEXT_STEPS_PLAN.md](C1_NEXT_STEPS_PLAN.md) | C1 | C1 decisions and status |
+| [AUCTION_ENRICHMENT.md](AUCTION_ENRICHMENT.md) | BaankNet | Active-auction identity, detail fetch, and document dedupe |

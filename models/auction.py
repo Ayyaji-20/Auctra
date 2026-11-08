@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 # Shared shape every scraper should.
@@ -61,6 +62,14 @@ class StoredAssetRef:
     original_filename: str
 
 
+@dataclass(frozen=True)
+class DocumentSourceReference:
+    subject_scope: Literal["PROPERTY", "AUCTION"]
+    source_document_id: str
+    source_url: str
+    source_auction_id: str | None = None
+
+
 @dataclass
 class DocumentRef:
     """Source document with optional completed S3 storage metadata."""
@@ -73,6 +82,7 @@ class DocumentRef:
     mime_type: str | None = None
     is_primary: bool | None = None
     storage: StoredAssetRef | None = None
+    source_references: list[DocumentSourceReference] = field(default_factory=list)
 
 @dataclass
 class PropertySubmission:
@@ -99,6 +109,7 @@ class PropertySubmission:
     latitude: str | None = None
     longitude: str | None = None
     nearest_landmark: str | None = None
+    is_loan_available: bool | None = None
     is_corner: bool | None = None
     facing: str | None = None
     furnishing: str | None = None
@@ -140,14 +151,20 @@ class AuctionSubmission:
     inspection_at: datetime | date | None = None
     inspection_ends_at: datetime | date | None = None
     legal_action: str | None = None
-    reserve_price: float | None = None
-    emd_amount: float | None = None
+    reserve_price: float | Decimal | None = None
+    emd_amount: float | Decimal | None = None
     source_auction_id: str | None = None
     source_auction_status: str | None = None
     is_auction_available: bool | None = None
     indicative_market_value: float | None = None
     currency: str = "INR"
     possession_status: str | None = None
+    general_officer_name: str | None = None
+    general_officer_designation: str | None = None
+    increment_price: Decimal | None = None
+    increment_price_during_extension: Decimal | None = None
+    extension_trigger_window_minutes: int | None = None
+    extension_duration_minutes: int | None = None
     contact_name: str | None = None
     contact_phone: str | None = None
     documents: list[DocumentRef] = field(default_factory=list)
