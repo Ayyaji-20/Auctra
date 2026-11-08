@@ -31,7 +31,7 @@ def validate_run_mode_vs_scope(
         return
     if source_config.is_page_bounded():
         raise PreflightError(
-            "TARGETED runs must not set end_page or max_pages; "
+            "TARGETED runs must not set start_page > 1, end_page or max_pages; "
             "use INGESTION_RUN_MODE=DEVELOPMENT for capped runs"
         )
 

@@ -173,6 +173,8 @@ def resolve_discovery_stop(
     if effective_end is not None and page >= effective_end:
         return PAGE_LIMIT_REACHED
     if page_result.continuation_exhausted:
+        if scraper.source_config.start_page > 1:
+            return PAGE_LIMIT_REACHED
         return SOURCE_EXHAUSTED
     return None
 

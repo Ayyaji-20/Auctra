@@ -135,4 +135,4 @@ class BaankNetConfig(BaseModel):
         return None
 
     def is_page_bounded(self) -> bool:
-        return self.effective_end_page() is not None
+        return self.start_page > 1 or self.effective_end_page() is not None

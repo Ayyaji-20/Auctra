@@ -75,6 +75,12 @@ def test_effective_end_page_from_max_pages():
     assert config.effective_end_page() == 10
 
 
+def test_start_page_after_first_is_page_bounded():
+    config = BaankNetConfig(start_page=3, max_pages=None)
+    assert config.effective_end_page() is None
+    assert config.is_page_bounded() is True
+
+
 def test_unbounded_crawl_has_no_effective_end_page():
     config = BaankNetConfig(max_pages=None)
     assert config.effective_end_page() is None

@@ -44,6 +44,14 @@ def test_preflight_rejects_targeted_run_with_page_cap():
         )
 
 
+def test_preflight_rejects_targeted_run_starting_after_page_one():
+    with pytest.raises(PreflightError, match="start_page"):
+        validate_run_preflight(
+            Settings(ingestion_run_mode="TARGETED", _env_file=None),
+            BaankNetConfig(start_page=2, max_pages=None),
+        )
+
+
 def test_preflight_allows_development_run_with_page_cap():
     validate_run_preflight(
         Settings(ingestion_run_mode="DEVELOPMENT", _env_file=None),
