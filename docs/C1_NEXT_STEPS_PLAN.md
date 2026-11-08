@@ -3,21 +3,32 @@
 Status: answers from Satyam / Anusha / Baliga added, and checked against live data (21 Oct 2026).
 **[Baliga]** = business rule, **[Anusha]** = code design.
 
-## 1. Where we are
+## 1. Where we are (updated 8 Nov 2026, branch `refactor/scraper-architecture`)
 
-Done and tested:
+Done and tested (offline, with fakes):
 
-- **Discovery:** all live auctions, past the site's 1,000-row limit (price split).
-- **Detail + mapping:** Auctra record `C1BANKEAUCTION:<event no>`.
-- **Local run command:** `run.py c1_bankeauction run`.
-- **NIT notices:** download (Referer) → safe unzip → upload each PDF (Option A).
+- **Discovery:** all live auctions, state by state, past the site's 1,000-row limit (price split),
+  resumable from C1's own checkpoint after every page.
+- **Detail + mapping:** Auctra record `C1BANKEAUCTION:<event no>`; state, title, address and area as
+  implemented on 27 Oct.
+- **Daemon** (`daemon.py`) and **listener** (`listener.py`) of its own on its own queue
+  `auctra-c1-bankeauction-properties`, built on the shared black boxes (not on BaankNet's code;
+  section B's "copy or share BaankNet's wiring" question is superseded by the per-source design in
+  [ADDING_A_SOURCE.md](ADDING_A_SOURCE.md)).
+- **One-shot run:** `run.py c1bankeauction run`, local JSON or `INGESTION_SINK=http`.
+- **NIT notices:** download (Referer) → safe unzip → upload each PDF as `NOTICE`, wired into the
+  listener and the HTTP one-shot run.
+- **Supervisor:** `c1bankeauction: false` in `config/scrapers.yaml`; set to `true` to run it.
+
+Intentionally left as is for now: address, area, PIN, title, deadline and other field mapping
+improvements. The first goal is getting all C1 data flowing; the description is sent as is.
 
 Not done yet:
 
-- state / address / title on the record;
-- the daemon + worker service;
-- backend registration;
-- schedule, live run, MR.
+- API registration on staging/production (source, scraper, schedule) and the C1 queue + DLQ;
+- the one-off state check, a staging full run, then production.
+
+Operations: [C1_OPERATIONS_RUNBOOK.md](C1_OPERATIONS_RUNBOOK.md).
 
 ## 2. What the live data showed (probe of all 36 states, 21 Oct 2026)
 

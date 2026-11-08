@@ -45,8 +45,8 @@ See [BAANKNET_SOURCE_CONTRACT.md](BAANKNET_SOURCE_CONTRACT.md) for field mapping
 
 | Mode | Command | When |
 |------|---------|------|
-| **Supervisor** | `python run.py scrapers` | Production: start daemon + worker from `config/scrapers.yaml` |
-| **Worker** | `python run.py baanknet worker` | Debug: drain SQS only (one process per queue) |
+| **Supervisor** | `python run.py scrapers` | Production: start listener + daemon for each source enabled in `config/scrapers.yaml`; a crashing source stops only itself |
+| **Listener** | `python run.py baanknet listener` (alias `worker`) | Debug: drain SQS only (one process per queue) |
 | **Daemon** | `python run.py baanknet daemon` | Debug: poll API and enqueue discoveries |
 | **Local one-shot** | `python run.py baanknet run` | Tests / local JSON sink (not production topology) |
 | **One-shot (alias)** | `python run.py baanknet --once` | Same as `run` |
@@ -56,6 +56,10 @@ See [BAANKNET_SOURCE_CONTRACT.md](BAANKNET_SOURCE_CONTRACT.md) for field mapping
 Exit codes: [BAANKNET_RUN_COMMAND.md](BAANKNET_RUN_COMMAND.md).
 
 Runtime policy (`nextRunAt`, `status`): [BAANKNET_RUNTIME_POLICY.md](BAANKNET_RUNTIME_POLICY.md).
+
+Code: `scrapers/sources/baank_net/` owns BaankNet's whole flow: `daemon.py` / `daemon_loop.py`, `listener/` (handler on the shared `run_consumer`), `checkpoint*.py`, `handoff/`, `work_queue/`, `run/`.
+
+After a failed hand-off leaves recovery files behind, stop the listener and run `python -m tools.checkpoints reconcile --run-id <clientRunId> --source baanknet` (dry run), then add `--apply`.
 
 ---
 

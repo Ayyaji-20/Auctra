@@ -10,16 +10,16 @@ python run.py baanknet run [--resume CLIENT_RUN_ID]
 
 Backward-compatible alias: `python run.py baanknet --once [--resume CLIENT_RUN_ID]`
 
-Long-lived production: `python run.py scrapers` (starts daemon + worker from `config/scrapers.yaml`).
+Long-lived production: `python run.py scrapers` (starts listener + daemon for each enabled source in `config/scrapers.yaml`).
 
-Debug a single process: `python run.py baanknet daemon` or `python run.py baanknet worker`.
+Debug a single process: `python run.py baanknet daemon` or `python run.py baanknet listener` (`worker` is an alias).
 
 ## What it does
 
 1. **Preflight** — validates settings and scope before any BaankNet HTTP request
 2. **Policy check** (HTTP sink only) — `GET /api/v1/ingestion/me`; skips if `status != ACTIVE`, `nextRunAt` is null, or before `nextRunAt`
 3. **Resume** — uses `--resume` when given; otherwise auto-resumes a fresh in-scope checkpoint (< 24h)
-4. **Crawl** — `BaankNetScraper.scrape()` locally (enumerate then drain). Production uses daemon enqueue + worker drain.
+4. **Crawl** — `BaankNetScraper.scrape()` locally (enumerate then drain). Production uses daemon enqueue + listener drain.
 5. **Exit** — documented exit code for schedulers
 
 ## Configuration
