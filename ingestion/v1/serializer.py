@@ -118,14 +118,13 @@ def _wire_auction_block(
     lenient: bool,
 ) -> JsonObject:
     if not lenient:
-        if auction.reserve_price is None:
+        if auction.reserve_price is None and auction.is_auction_available is not False:
             raise ValueError("reserve_price is required for wire serialization")
         if not auction.bank_name:
             raise ValueError("bank_name is required for wire serialization")
         block: JsonObject = {
             "bankName": auction.bank_name,
             "bankBranch": auction.bank_branch,
-            "reservePrice": _money(auction.reserve_price, auction.currency),
             "auctionStartsAt": _auction_starts_at(auction, observed_at),
             "status": _auction_status(auction),
             "emdAmount": (
@@ -141,6 +140,8 @@ def _wire_auction_block(
             "contactName": auction.contact_name,
             "contactPhone": auction.contact_phone,
         }
+        if auction.reserve_price is not None:
+            block["reservePrice"] = _money(auction.reserve_price, auction.currency)
         _put_optional_auction_fields(block, auction)
         return block
 

@@ -40,7 +40,6 @@ from scrapers.sources.baank_net.mapping.fields import (
     pick_raw,
     pick_str,
     pick_string_list,
-    reserve_price_from_values,
     usable_locality,
 )
 from scrapers.sources.baank_net.urls import source_detail_url
@@ -347,9 +346,10 @@ def _auction_from_sources(
             listing=listing,
             required=required,
         ),
-        reserve_price=reserve_price_from_values(
-            pick_positive_float(sources, "reservePrice", "auctionPrice") if is_auction_active else None,
-            pick_positive_float(sources, "propertyPrice"),
+        reserve_price=(
+            pick_positive_float(sources, "reservePrice", "auctionPrice")
+            if is_auction_active
+            else None
         ),
         source_auction_id=source_auction_id,
         source_auction_status=(

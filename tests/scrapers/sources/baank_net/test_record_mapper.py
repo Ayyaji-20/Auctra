@@ -279,6 +279,7 @@ def test_nested_property_detail_labels_map_to_short_wire_strings():
         propertyPossessionType="Physical",
         districtName="Listing District",
         propertyPrice=6_300_000,
+        reservePrice=6_300_000,
     )
     property_detail = load_fixture("property_detail_nested_labels.json")["data"]
 
@@ -317,7 +318,7 @@ def test_nested_property_detail_labels_map_to_short_wire_strings():
 
 
 def test_map_baanknet_owner_relationship_to_ownership_of_property():
-    listing = _listing(propertyPrice=2_000_000)
+    listing = _listing(propertyPrice=2_000_000, reservePrice=2_000_000)
     property_detail = {
         "propertyDetailId": 251759,
         "ownerRelationship": {
@@ -344,6 +345,7 @@ def test_map_baanknet_officer_name_and_phone_no_fallbacks():
     listing_with_maker = _listing(
         officerDesignation="Dudekula Hussain Basha - Maker - Scale - I - Officer",
         propertyPrice=5_000_000,
+        reservePrice=5_000_000,
     )
     outcome = map_baanknet_item(listing_with_maker, allow_incomplete=False)
     assert outcome.auction is not None
@@ -362,6 +364,7 @@ def test_map_baanknet_officer_name_and_phone_no_fallbacks():
         inspectionName="rajesh kumar",
         inspectionMobileNo="9592505484",
         propertyPrice=5_000_000,
+        reservePrice=5_000_000,
     )
     outcome_inspection = map_baanknet_item(listing_with_inspection, allow_incomplete=False)
     assert outcome_inspection.auction is not None
@@ -373,6 +376,7 @@ def test_map_baanknet_officer_name_and_phone_no_fallbacks():
         contactName="MUKESH KUMAR JHA",
         contactPhone="9671578940",
         propertyPrice=5_000_000,
+        reservePrice=5_000_000,
     )
     outcome_contacts = map_baanknet_item(listing_with_contacts, allow_incomplete=False)
     assert outcome_contacts.auction is not None
@@ -471,3 +475,37 @@ def test_type_from_sources_preserves_parent_subtype_context():
         {"propertyType": "Residential", "propertySubType": "Flat"},
         {"propertyTypeId": 4, "propertySubType": "Plot"},
     )) == "INDUSTRIAL"
+
+
+def test_reserve_price_never_falls_back_to_property_price():
+    outcome = map_baanknet_item(_listing(propertyPrice=6_000_000), allow_incomplete=True)
+    assert outcome.auction is not None
+    assert outcome.auction.reserve_price is None
+    assert outcome.auction.indicative_market_value == 6_000_000.0
+    wire = serialize_record(
+        outcome.auction, observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc), lenient=True
+    )
+    assert "reservePrice" not in wire["auction"]
+
+
+def test_reserve_price_prefers_reserve_then_auction_price():
+    both = map_baanknet_item(
+        _listing(propertyPrice=9_000_000, reservePrice=4_000_000, auctionPrice=4_500_000),
+        allow_incomplete=True,
+    )
+    auction_only = map_baanknet_item(
+        _listing(propertyPrice=9_000_000, auctionPrice=4_500_000), allow_incomplete=True
+    )
+    assert both.auction is not None and both.auction.reserve_price == 4_000_000.0
+    assert auction_only.auction is not None and auction_only.auction.reserve_price == 4_500_000.0
+
+
+def test_strict_serialization_requires_reserve_only_for_active_auctions():
+    active = map_baanknet_item(_listing(propertyPrice=6_000_000), allow_incomplete=False)
+    assert active.auction is not None
+    with pytest.raises(ValueError, match="reserve_price"):
+        serialize_record(active.auction, observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc))
+
+    active.auction.is_auction_available = False
+    wire = serialize_record(active.auction, observed_at=datetime(2026, 9, 9, tzinfo=timezone.utc))
+    assert "reservePrice" not in wire["auction"]

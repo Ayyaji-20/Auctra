@@ -447,15 +447,6 @@ def map_property_type_from_sources(sources: SourceMaps) -> str | None:
     return None
 
 
-def reserve_price_from_values(
-    primary: float | None,
-    corroborating: float | None,
-) -> float | None:
-    if primary is not None:
-        return primary
-    return corroborating
-
-
 def map_images(
     item: dict[str, JsonValue],
     property_detail_id: str,

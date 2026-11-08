@@ -103,7 +103,8 @@ def test_try_map_item_maps_required_fields(baank_settings, baank_source_config):
     assert auction.property.address.state == "Karnataka"
     assert auction.property.address.line1 == "Residential Plot"
     assert auction.property.address.locality == "Indiranagar"
-    assert auction.reserve_price == 5_500_000.0
+    assert auction.reserve_price is None
+    assert auction.indicative_market_value == 5_500_000.0
     from scrapers.sources.baank_net.urls import source_detail_url
 
     assert auction.source_url == source_detail_url(1001)

@@ -74,7 +74,7 @@ def test_map_vehicle_keeps_baanknet_type_fields():
     assert outcome.asset_kind == "vehicle"
     assert outcome.auction.property.property_type == "OTHER"
     assert outcome.auction.property.sub_type == "Others"
-    wire = serialize_record(outcome.auction, observed_at=OBSERVED_AT)
+    wire = serialize_record(outcome.auction, observed_at=OBSERVED_AT, lenient=True)
     assert wire["assetClass"] == "VEHICLE"
     assert wire["property"]["propertyType"] == "OTHER"
     assert wire["property"]["subType"] == "Others"
@@ -89,7 +89,7 @@ def test_map_machinery_keeps_baanknet_subtype():
     assert outcome.auction is not None
     assert outcome.asset_kind == "machinery"
     assert outcome.auction.property.sub_type == "Others"
-    wire = serialize_record(outcome.auction, observed_at=OBSERVED_AT)
+    wire = serialize_record(outcome.auction, observed_at=OBSERVED_AT, lenient=True)
     assert wire["assetClass"] == "MACHINERY"
 
 
