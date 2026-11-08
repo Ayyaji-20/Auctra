@@ -4,7 +4,6 @@ import logging
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from urllib.parse import urlsplit
 
 from models.auction import AuctionSubmission
 from scrapers.base.exceptions import ScrapeError
