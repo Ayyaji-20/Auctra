@@ -316,11 +316,42 @@ Windows (PowerShell):
 .\.venv\Scripts\Activate.ps1
 ```
 
-**2. (Optional) Check which sources are enabled**
+**2. Enable the sources you want**
 
-Edit [`config/scrapers.yaml`](config/scrapers.yaml) if needed (`baanknet: true`).
+[`config/scrapers.yaml`](config/scrapers.yaml). Both flags on means one supervisor starts four processes (listener + daemon for each source). They crawl at the same time, on separate queues.
 
-**3. (Optional) Dry-run first**
+```yaml
+scrapers:
+  baanknet: true
+  c1bankeauction: true
+```
+
+**3. Make both schedules due**
+
+A daemon crawls only when its own scraper is `ACTIVE` and `nextRunAt` is in the past. `nextRunAt: null` does not start a run. After a close, the API moves `nextRunAt` forward, including when the run is partial (`isComplete: false`).
+
+Local database (user, password, and database from `auctra-api/.env.example`):
+
+```bash
+psql "postgresql://auctra:auctra@localhost:5433/auctra" -c \
+"UPDATE scrapers SET next_run_at = now() - interval '1 minute'
+ WHERE code IN ('BANKNET_CRAWLER', 'C1_BANKEAUCTION');"
+```
+
+The same change is `PATCH /api/v1/scrapers/:id` with the current `version` and a past `nextRunAt`. The first poll can take up to `DAEMON_POLLING_INTERVAL_SECONDS` (default 300).
+
+**4. Keep a test short**
+
+Leave the caps unset for a full crawl (60 seconds between listing pages). For a check, set a cap and restart the supervisor. A running process keeps the values it loaded at start.
+
+| Source | Cap | Where |
+| --- | --- | --- |
+| BaankNet | `max_pages = 1` | `scrapers/sources/baank_net/config.py` |
+| Bankeauction | `max_listings = 3` | `scrapers/sources/c1_bankeauction/config.py` |
+
+One-shot equivalent for Bankeauction: `python run.py c1bankeauction run --limit 3`. Do not start that while the supervisor listener for the same source is already running.
+
+**5. (Optional) Dry-run first**
 
 Mac / Linux:
 
@@ -334,7 +365,7 @@ Windows:
 py run.py scrapers --dry-run
 ```
 
-**4. Start the supervisor** (listener + daemon per enabled source)
+**6. Start the supervisor** (one copy only; listener + daemon per enabled source)
 
 Mac / Linux:
 
@@ -352,19 +383,34 @@ py run.py scrapers
 
 **1. Check the scraper logs**
 
-You should see lines like:
+With both sources enabled you should see four processes, then fetches from both sites in the same minute:
 
 ```text
-INFO | scrapers.supervisor | Supervisor started (baanknet.listener, baanknet.daemon)
-INFO | baank_net.worker    | Property worker loop started
-INFO | baank_net.daemon    | Daemon starting ...
+INFO | scrapers.supervisor | Supervisor started (baanknet.listener, baanknet.daemon, c1bankeauction.listener, c1bankeauction.daemon)
+INFO | baank_net | Discovering BaankNet page 1 (page_size=25, end_page=None, max_pages=None)
+INFO | baank_net | Fetching: GET https://baanknet.com/...
+INFO | c1_bankeauction | Fetching: POST https://www.bankeauctions.com/...
 ```
 
-**2. View SQS messages**
+`max_pages=1` or `stopped at the N-listing cap` means this process is still on a short cap. Change the config and restart. `Waiting: before scheduled run time` means that source's `nextRunAt` is still in the future.
 
-Path A (Desktop UI): LocalStack Desktop → **SQS** → `auctra-baanknet-properties` (refresh after the daemon enqueues).
+**2. Check what the API kept**
 
-Path A or B (CLI):
+```bash
+psql "postgresql://auctra:auctra@localhost:5433/auctra" -c \
+"SELECT s.code, r.status, r.is_complete, r.received_count,
+        r.started_at AT TIME ZONE 'Asia/Kolkata' AS started_ist
+ FROM crawl_runs r JOIN scrapers s ON s.id = r.scraper_id
+ ORDER BY r.started_at DESC LIMIT 6;"
+```
+
+`RECEIVING` is in progress. `COMPLETED` with `is_complete` false is a capped or `DEVELOPMENT` run; the schedule still moves forward. A new auction is a `DRAFT` candidate. The same auction sent again is `HIDDEN_DUPLICATE` and the visible list does not grow.
+
+**3. View SQS messages**
+
+Path A (Desktop UI): LocalStack Desktop → **SQS** → `auctra-baanknet-properties` and `auctra-c1-bankeauction-properties` (refresh after the daemon enqueues).
+
+Path A or B (CLI), once per queue name:
 
 ```bash
 aws sqs get-queue-attributes \
@@ -383,8 +429,10 @@ Daemon **enqueues** when a scheduled crawl runs; the listener **deletes** messag
 | `SQS queue does not exist` | Re-run Step 3 queue creation |
 | Connection refused `:4566` | Start LocalStack (Path A or B) |
 | Port 4566 in use | Stop the other LocalStack path |
-| `Waiting: before scheduled run time` | Set API `nextRunAt` to now or past |
-| `nextRunAt is null` | API must set a schedule |
+| `Waiting: before scheduled run time` | Set that scraper's `nextRunAt` to now or the past (Step 5.3) |
+| `nextRunAt is null` | Set a timestamp. Null does not start a crawl |
+| Crawl stops after 1 page or 3 listings | The running process still has `max_pages` or `max_listings`. Clear the cap and restart |
+| Same auctions, no new rows | Those record keys are already stored as `HIDDEN_DUPLICATE`. A later listing that is new shows up as `DRAFT` |
 | No messages in queue | Check schedule + daemon logs |
 | `No such image: localstack/localstack:latest` | Run `docker pull localstack/localstack:latest`, then launch again from LocalStack Desktop |
 | Compose license error | Use Path A (Desktop) |
@@ -429,7 +477,7 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `city_id` / `bank_id` | `3974` / `11` | Filters (`None` = no filter) |
+| `city_id` / `bank_id` | `None` | Filters. `None` crawls every city and bank |
 | `start_page` | `1` | First listing page (1-based) |
 | `page_size` | `25` | Listings per page |
 | `end_page` | `None` | Stop after this page (inclusive) |
@@ -447,6 +495,8 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 | Dev: one page | `start_page=1`, `max_pages=1`, `page_size=5` |
 | Full production crawl | leave `end_page` and `max_pages` unset |
 
+Bankeauction pacing and its cap live in [`scrapers/sources/c1_bankeauction/config.py`](scrapers/sources/c1_bankeauction/config.py). `max_listings` defaults to `None` (walk every live auction). Set it only for a short test, then restart the supervisor.
+
 **Output layout** under `output/baank_net/`: `checkpoints/` (plus `.processed.json`), `batches/` (local sink). Listing bodies travel on SQS; discovery progress is checkpoint + in-memory counts only.
 
 ## Production architecture
@@ -459,7 +509,7 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 | --- | --- |
 | `status` | Must be `ACTIVE` to crawl; `DISABLED` → daemon waits |
 | `nextRunAt` | Earliest start time; `null` = no run scheduled |
-| `scheduleIntervalSeconds` | API advances `nextRunAt` on every close: full interval after a completed run, `min(interval, 1 h)` after a failed one |
+| `scheduleIntervalSeconds` | API advances `nextRunAt` on every close: full interval after a successful close (including `isComplete: false`), `min(interval, 1 h)` after a failed one |
 
 **Schedule loop:** [`scrapers/base/schedule.py`](scrapers/base/schedule.py) (`run_schedule_loop`, `is_due`: no config, inactive, not scheduled, not yet, due). While waiting, the daemon polls every `daemon_polling_interval_seconds` (default 300s); an error in a poll or crawl is logged and retried at the next tick. BaankNet re-checks status after each page.
 

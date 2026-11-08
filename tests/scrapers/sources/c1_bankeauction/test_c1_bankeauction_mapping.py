@@ -214,14 +214,15 @@ def _detail_for(event_id: str):
     )
 
 
-def test_state_and_title_come_from_the_site_and_the_address_from_the_description():
+def test_state_and_title_come_from_the_listing_and_parsed_address_stays_empty():
     row = replace(_row("241942"), state="Gujarat")
     auction = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
     assert isinstance(auction, AuctionSubmission)
     address = auction.property.address
     assert address.state == "Gujarat"
-    assert address.line1 is not None and address.line1.startswith("COMMERCIAL SHOP NO 203, PANMAN HOUSE")
-    assert address.postal_code == "364005"
+    assert address.line1 is None
+    assert address.district is None
+    assert address.postal_code is None
     assert auction.property.title == "Commerical in Bhavnagar, Gujarat"  # the site's own spelling
 
 
@@ -238,21 +239,24 @@ def test_build_title(sub_category, city, state, expected):
     assert build_title(sub_category, city, state) == expected
 
 
-def test_area_is_taken_as_written_and_the_record_still_validates():
-    row = replace(
-        _row("241942"),
-        state="Gujarat",
-        description="All that piece and parcel of Shop No. 4, admeasuring 83.25 Sq. Mtrs., Bhavnagar",
-    )
+def test_description_is_kept_and_area_stays_empty():
+    description = "All that piece and parcel of Shop No. 4, admeasuring 83.25 Sq. Mtrs., Bhavnagar"
+    row = replace(_row("241942"), state="Gujarat", description=description)
     auction = map_c1_auction(row, _detail_for("241942"), source_url="https://example.test")
     assert isinstance(auction, AuctionSubmission)
-    assert (auction.property.area_value, auction.property.area_unit) == (83.25, "SQM")
+    assert auction.property.description == description
+    assert auction.property.area_value is None
+    assert auction.property.area_unit is None
+    assert auction.property.built_up_area is None
+    assert auction.property.carpet_area is None
 
     schema_path = api_contracts_root() / "schemas" / "record.json"
     if not schema_path.is_file():
         pytest.skip("API contracts not available; set AUCTRA_API_CONTRACTS")
     wire = serialize_record(auction, observed_at=OBSERVED_AT, lenient=True)
-    assert wire["property"]["area"] == {"value": "83.25", "unit": "SQ_M"}
+    assert "area" not in wire["property"]
+    assert "builtUpArea" not in wire["property"]
+    assert "carpetArea" not in wire["property"]
     assert wire["property"]["address"]["state"] == "Gujarat"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     errors = list(jsonschema.Draft202012Validator(schema).iter_errors(wire))
