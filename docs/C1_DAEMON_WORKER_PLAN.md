@@ -1,5 +1,10 @@
 # C1 Bankeauctions: daemon + worker plan
 
+> **Superseded (8 Nov 2026).** C1 now has its own daemon and listener on the shared black boxes, not
+> on BaankNet's wiring. See [ADDING_A_SOURCE.md](ADDING_A_SOURCE.md) and
+> [C1_OPERATIONS_RUNBOOK.md](C1_OPERATIONS_RUNBOOK.md). Kept for the decision history; paths such as
+> `scrapers/workers/` and `scrapers/crawl/` below no longer exist.
+
 Goal: run C1 as a service next to BAANKNET with **one command** (`python run.py scrapers`), using the
 shared runtime and writing as little C1-only code as possible. For review with Anusha before any code.
 

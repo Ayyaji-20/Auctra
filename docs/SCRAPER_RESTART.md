@@ -2,7 +2,7 @@
 
 Run these on the VM. Copy one block at a time.
 
-The scraper is one supervisor (`run.py scrapers`) that starts a **daemon** (finds listings) and a **worker** (fetches each listing and sends it to the API). Stopping and starting is safe: the current run continues from its checkpoint, and unfinished work is retried from SQS.
+The scraper is one supervisor (`run.py scrapers`) that starts, for each source enabled in `config/scrapers.yaml`, a **daemon** (finds listings) and a **listener** (fetches each listing and sends it to the API). A source that keeps crashing is stopped on its own; the others keep running. Stopping and starting is safe: the current run continues from its checkpoint, and unfinished work is retried from SQS.
 
 ---
 
@@ -12,7 +12,7 @@ The scraper is one supervisor (`run.py scrapers`) that starts a **daemon** (find
 pgrep -af "run.py"
 ```
 
-**Running** = 3 lines: `run.py scrapers`, `run.py baanknet worker`, `run.py baanknet daemon`.
+**Running** = `run.py scrapers` plus two lines per enabled source, e.g. `run.py baanknet listener` and `run.py baanknet daemon` (and `run.py c1bankeauction listener` / `daemon` when C1 is on).
 **Stopped** = no output.
 
 ---
@@ -67,7 +67,7 @@ cd /home/auctra/auctra/auctra-api && docker compose exec postgres sh -c 'psql -U
 pkill -TERM -f "run.py"
 ```
 
-Wait until it has stopped (up to 5 minutes; the worker finishes its current listing first):
+Wait until it has stopped (up to 5 minutes; the listener finishes its current listing first):
 
 ```bash
 for i in $(seq 60); do pgrep -f "run.py" >/dev/null || break; sleep 5; done; pgrep -af "run.py" || echo "STOPPED"

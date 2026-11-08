@@ -385,7 +385,7 @@ That way we didn't have to copy `fetch()`, which is what BAANKNET did.
 
 `run_once(settings, config, limit=None)` is the `run` command's engine:
 
-1. **Refuses** anything but `INGESTION_SINK=local` (exit 2). Live API submission belongs to the daemon and worker.
+1. Uses `INGESTION_SINK` (`local` default; `http` sends to the API with `C1_BANKEAUCTION_SCRAPER_CREDENTIAL`, uploads NIT PDFs and completes the run). The daemon and listener are the production path ([C1_OPERATIONS_RUNBOOK.md](C1_OPERATIONS_RUNBOOK.md)).
 2. Creates a `client_run_id` (UUID), a `scope` (`source`, `maxListings`), the **shared** sink (`create_batch_sink`, writing to `output/c1_bankeauction/batches/<clientRunId>/`) and the **shared** `BatchBuffer`.
 3. `discover()`. If it raises `ScrapeError`: write a `failed` summary and exit 1.
 4. For each row, `process()`:
@@ -454,7 +454,7 @@ The shared `RecordAssetUploader.upload_record_assets` can't fetch NIT zips: it w
 
 An error from Auctra while storing (mint / PUT / complete) is **not** caught, so the record fails and is retried, the same as BAANKNET.
 
-**Who calls it:** the C1 worker (still to build), once per record, when the HTTP sink is used. The local run command doesn't upload anything.
+**Who calls it:** the C1 listener (`listener.py`, `process_listing`) and the HTTP one-shot run, once per record. The local JSON run doesn't upload anything.
 
 ---
 

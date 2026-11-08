@@ -225,7 +225,7 @@ Pacing: no limits are published. Start conservatively, e.g. ≥ 10 s between lis
 | Permission to collect | Approved by Baliga |
 | NIT download with the detail page as `Referer` | Approved by Baliga, 21 Oct 2026 (NIT zips only) |
 | Form-encoded POST | Added to the shared `HttpClient.post(form_data=...)` and `BaseScraper.fetch(form_data=...)` (Anusha) |
-| Runtime wiring | Shared daemon loop (`scrapers.base.daemon.run_daemon_loop`) and worker engine (`scrapers.workers.loop.PropertyWorkerLoop`, `WorkerSessionRegistry`), with C1 glue in this source's folder following `baank_net/daemon.py` and `worker.py` (Anusha) |
+| Runtime wiring | C1's own `daemon.py` (on `scrapers.base.schedule.run_schedule_loop`) and `listener.py` (handler for `scrapers.workqueue.run_consumer`) on its own queue; no BaankNet code ([ADDING_A_SOURCE.md](ADDING_A_SOURCE.md)) |
 | Backend source and credential | Yes: register source `C1 Bankeauction` (code `C1_BANKEAUCTION`) and a scraper credential, stored as `C1_BANKEAUCTION_SCRAPER_CREDENTIAL` |
 
 ## Fixtures (sanitised)

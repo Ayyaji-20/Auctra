@@ -15,3 +15,7 @@ Versioned repository docs for scraper contracts.
 | [C1_BANKEAUCTION_LIVE_CRAWL_PLAN.md](C1_BANKEAUCTION_LIVE_CRAWL_PLAN.md) | C1 | Live crawl: price split, detail page, NIT link (reference only), ingestion |
 | [C1_BANKEAUCTION_FIELD_COMPARISON.md](C1_BANKEAUCTION_FIELD_COMPARISON.md) | C1 | Fields vs BAANKNET, Auctra approval gaps, normalisation plan |
 | [C1_BANKEAUCTION_CODE_GUIDE.md](C1_BANKEAUCTION_CODE_GUIDE.md) | C1 | Maintainer guide: every file and function, a worked example, change recipes, debugging |
+| [C1_OPERATIONS_RUNBOOK.md](C1_OPERATIONS_RUNBOOK.md) | C1 | Operations: setup, daemon/listener, enabling, failures, staging rollout |
+| [ADDING_A_SOURCE.md](ADDING_A_SOURCE.md) | refactor | Shared black boxes vs per-source packages; how to add a new site (C1 as example) |
+| [SCRAPER_RESTART.md](SCRAPER_RESTART.md) | ops | Check, stop, start, restart on the VM |
+| [C1_NEXT_STEPS_PLAN.md](C1_NEXT_STEPS_PLAN.md) | C1 | C1 decisions and status |

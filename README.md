@@ -6,42 +6,50 @@ Collection of scrapers for extracting auction data, pre-processing, and dispatch
 
 ```
 auctra-scrapers/
-├── config/                 # App settings (.env) + supervisor toggles (scrapers.yaml)
+├── config/                 # App settings (.env) + per-source on/off (scrapers.yaml)
 ├── models/                 # Shared data shapes (AuctionSubmission, …)
+├── utils/                  # Black boxes: HTTP + retry, pacing, JSON store, shutdown flag, dates
+├── services/auctra_api/    # Black box: Auctra API client, runtime config client
+├── ingestion/              # Black box: v1 serializer/validation/hashes, S3 asset uploader
 ├── scrapers/
-│   ├── base/               # BaseScraper, daemon loop, runtime policy
-│   ├── crawl/              # Crawl/checkpoint infrastructure
-│   ├── handoff/            # Batch retries and checkpoint gating
-│   ├── sinks/              # Local JSON vs HTTP ingestion
-│   ├── supervisor/         # Starts daemon + worker per enabled source
-│   ├── workqueue/          # Queue transport, lease, visibility heartbeat
-│   ├── workers/            # Queue message processing (generic)
-│   └── sources/baank_net/  # Source-specific discovery, mapping, run
-├── services/auctra_api/    # Ingestion API client
-├── ingestion/              # Wire serializer (v1) + S3 asset uploads
-├── tests/                  # pytest (mirrors package layout)
+│   ├── base/               # BaseScraper (fetch with pacing), schedule loop, exit codes
+│   ├── workqueue/          # Black box: SqsQueue + run_consumer (receive, heartbeat, delete/retry/DLQ)
+│   ├── sinks/              # Batch delivery: local JSON or HTTP
+│   ├── supervisor/         # Starts listener + daemon per enabled source; isolates failures
+│   └── sources/
+│       ├── baank_net/      # BaankNet: site code + its own daemon, listener/, checkpoint, hand-off
+│       └── c1_bankeauction/# C1: site code + its own daemon, listener, checkpoint, messages
+├── tools/                  # checkpointctl and sample/inspect scripts
+├── tests/                  # pytest (mirrors package layout); tests/support = fakes
 └── docs/                   # Contracts and runbooks
 ```
+
+**Rule:** shared code (everything outside `scrapers/sources/`) does one generic job, holds no run
+state and makes no decisions; it never imports a source. Each source owns its run flow and never
+imports another source (enforced by `tests/scrapers/test_architecture_boundaries.py`). Adding a
+source: [docs/ADDING_A_SOURCE.md](docs/ADDING_A_SOURCE.md).
 
 ### Glossary
 
 | Term | Role |
 | --- | --- |
-| **Daemon** | Discovers source listings and enqueues work. |
-| **Work queue** | Transports work messages (SQS / in-memory). |
-| **Worker** | Consumes queue messages and processes properties. |
-| **Source** | Understands one external site (e.g. BaankNet). |
+| **Daemon** | Per source: waits for the API schedule, discovers listings, enqueues them on the source's queue. |
+| **Listener** | Per source: consumes its queue (via `run_consumer`), processes each listing, submits batches, completes the run. Old name: worker. |
+| **Work queue** | One SQS queue + DLQ per source. |
+| **Source** | One external site (BaankNet, C1) and everything about running it. |
 | **Ingestion** | Builds the Auctra API payload (v1 contract). |
-| **Handoff** | Reliably submits accepted batches to the backend. |
+| **Handoff** | BaankNet's reliable batch submission to the backend. |
 
-### Policies (do not merge)
+### Per-source policies
 
 | Module | Owns |
 | --- | --- |
-| `scrapers/handoff/policy.py` | Batch handoff / API acceptance retry |
-| `scrapers/workers/failure_policy.py` | Per-message queue failure (retry / DLQ / abort) |
+| `scrapers/sources/baank_net/handoff/policy.py` | BaankNet batch handoff / API acceptance retry |
+| `scrapers/sources/baank_net/listener/failure_policy.py` | BaankNet per-message failure (retry / DLQ / abort) |
 | `scrapers/sources/baank_net/checkpoint_policy.py` | BaankNet checkpoint resume rules |
 | `scrapers/sources/baank_net/run/policy.py` | BaankNet run-start behavior |
+| `scrapers/sources/c1_bankeauction/listener.py` | C1 per-message outcomes, retries, run completion |
+| `scrapers/sources/c1_bankeauction/daemon.py` | C1 run start/resume, discovery, max run age |
 
 Key paths: [`config/settings.py`](config/settings.py) (`.env`), [`config/scrapers.yaml`](config/scrapers.yaml) (enable sources), [`scrapers/sources/baank_net/config.py`](scrapers/sources/baank_net/config.py) (filters, pacing, pagination). Full index: [docs/README.md](docs/README.md).
 
@@ -50,7 +58,7 @@ Key paths: [`config/settings.py`](config/settings.py) (`.env`), [`config/scraper
 End-to-end for **Mac/Linux** and **Windows**: venv → LocalStack SQS → API → run scrapers.
 
 ```text
-auctra-api  ←  worker (SQS → batches)
+auctra-api  ←  listener (SQS → batches)
      ↑
 LocalStack  ←  daemon (listing pages → enqueue)
      ↑
@@ -238,6 +246,9 @@ In LocalStack Desktop → **Resources** → **SQS**, you should see:
 - `auctra-baanknet-properties`
 - `auctra-baanknet-properties-dlq`
 
+For C1, repeat the queue steps with `QUEUE=auctra-c1-bankeauction-properties` (or run
+`auctra-api/scripts/setup-localstack.sh`, which creates both sources' queues).
+
 **6. Stop LocalStack later** (when finished)
 
 Stop LocalStack from the Desktop app. Do not also run Path B.
@@ -323,7 +334,7 @@ Windows:
 py run.py scrapers --dry-run
 ```
 
-**4. Start the supervisor** (daemon + worker)
+**4. Start the supervisor** (listener + daemon per enabled source)
 
 Mac / Linux:
 
@@ -344,7 +355,7 @@ py run.py scrapers
 You should see lines like:
 
 ```text
-INFO | scrapers.supervisor | Supervisor started (baanknet.worker, baanknet.daemon)
+INFO | scrapers.supervisor | Supervisor started (baanknet.listener, baanknet.daemon)
 INFO | baank_net.worker    | Property worker loop started
 INFO | baank_net.daemon    | Daemon starting ...
 ```
@@ -363,7 +374,7 @@ aws sqs get-queue-attributes \
   --region ap-south-1
 ```
 
-Daemon **enqueues** when a scheduled crawl runs; worker **deletes** messages after the API accepts a batch. An empty queue often means the worker is keeping up.
+Daemon **enqueues** when a scheduled crawl runs; the listener **deletes** messages after the API accepts the batch holding them. An empty queue often means the listener is keeping up.
 
 ### Troubleshooting
 
@@ -384,15 +395,18 @@ All commands run from the **repo root** (venv active). Replace `python` with `py
 
 | Command | Use when |
 | --- | --- |
-| `python run.py scrapers` | **Normal** — supervisor starts daemon + worker per enabled source |
+| `python run.py scrapers` | **Normal** — supervisor starts listener + daemon per enabled source |
 | `python run.py scrapers --dry-run` | See which processes would start |
-| `python run.py baanknet daemon` | Debug daemon only (discover → enqueue) |
-| `python run.py baanknet worker` | Debug worker only (SQS → batches) |
+| `python run.py <source> daemon` | Debug daemon only (discover → enqueue) |
+| `python run.py <source> listener` | Debug listener only (SQS → batches); `worker` is an alias |
 | `python run.py baanknet run` | **Local one-shot** — enumerate + drain in one process (tests / JSON sink) |
 | `python run.py baanknet run --resume <id>` | Resume a one-shot run |
 | `python run.py baanknet --once` | Alias for `run` |
+| `python run.py c1bankeauction run --limit 10` | C1 one-shot with a development cap ([C1 runbook](docs/C1_OPERATIONS_RUNBOOK.md)) |
 
-Production is always **daemon + worker** via `python run.py scrapers`. Do not cron scrape times — the API schedule (`nextRunAt`) drives when to crawl. Deploy with **systemd** (`Restart=always`).
+`<source>` is `baanknet` or `c1bankeauction`. Enable sources in `config/scrapers.yaml`.
+
+Production is always **listener + daemon** per source via `python run.py scrapers`. Do not cron scrape times — the API schedule (`nextRunAt`) drives when to crawl. Deploy with **systemd** (`Restart=always`).
 
 One-shot exit codes and examples: [docs/BAANKNET_RUN_COMMAND.md](docs/BAANKNET_RUN_COMMAND.md).
 
@@ -437,7 +451,7 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 
 ## Production architecture
 
-**Topology:** daemon walks listing pages and enqueues to SQS; worker polls SQS, fetches details, uploads assets, submits batches, calls `complete_run`. `python run.py baanknet run` is a dev helper that does both in one process.
+**Topology (per source):** the daemon walks listing pages and enqueues to the source's SQS queue; the listener polls that queue, fetches details, uploads assets, submits batches and calls `complete_run`. `python run.py <source> run` is a dev helper that does both in one process.
 
 **Runtime policy** (from API `GET /me`):
 
@@ -445,17 +459,17 @@ All scrape scope and pacing in [`scrapers/sources/baank_net/config.py`](scrapers
 | --- | --- |
 | `status` | Must be `ACTIVE` to crawl; `DISABLED` → daemon waits |
 | `nextRunAt` | Earliest start time; `null` = no run scheduled |
-| `scheduleIntervalSeconds` | API advances schedule after a complete crawl |
+| `scheduleIntervalSeconds` | API advances `nextRunAt` on every close: full interval after a completed run, `min(interval, 1 h)` after a failed one |
 
-**Daemon states:** `WAIT_INACTIVE`, `WAIT_SCHEDULE`, `RUN_CRAWL`, `WAIT_CONFIG_ERROR`, `SHUTDOWN` — see [`scrapers/base/daemon.py`](scrapers/base/daemon.py). While waiting, daemon polls every `daemon_polling_interval_seconds` (default 300s). During a crawl, status is re-checked after each page.
+**Schedule loop:** [`scrapers/base/schedule.py`](scrapers/base/schedule.py) (`run_schedule_loop`, `is_due`: no config, inactive, not scheduled, not yet, due). While waiting, the daemon polls every `daemon_polling_interval_seconds` (default 300s); an error in a poll or crawl is logged and retried at the next tick. BaankNet re-checks status after each page.
 
-Run **one worker** per queue. If any supervised child exits, the supervisor stops the rest and exits non-zero.
+Run **one listener** per queue. A child that crashes is restarted with backoff (1 s → 60 s); more than 5 crashes in 30 minutes, or exit code 2 (config failure), stops **that source only**. The supervisor exits when no source is left or on a signal.
 
 ## Reference
 
 ### Bounded batches
 
-Production batches flush from the **worker**. Size: `min(configured, 100)` (v1 contract cap). Partial batches flush after `INGESTION_BATCH_MAX_WAIT_SECONDS` and before checkpoint advance.
+Production batches flush from the **listener**. Size: `min(configured, 100)` (v1 contract cap). Partial batches flush after `INGESTION_BATCH_MAX_WAIT_SECONDS` and before checkpoint advance.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -467,28 +481,29 @@ Local layout: `output/baank_net/batches/{clientRunId}/batch-NNNN.json`.
 
 ### Checkpoints and resume
 
-Daemon checkpoints after each enqueued page; worker tracks accepted property IDs. Files: `output/baank_net/checkpoints/{clientRunId}.json`.
+BaankNet: the daemon checkpoints after each enqueued page; the listener tracks accepted property IDs. Files: `output/baank_net/checkpoints/{clientRunId}.json`. C1: `output/c1_bankeauction/checkpoints/` (daemon) and `output/c1_bankeauction/listener/` (listener).
 
 Admin tool (dry-run by default):
 
 ```bash
 python -m tools.checkpoints list --source baanknet
 python -m tools.checkpoints purge --source baanknet --status completed --older-than 30d --apply
+python -m tools.checkpoints reconcile --run-id <clientRunId> --source baanknet   # after a failed hand-off; add --apply
 ```
 
 After `pip install -e .`, use `checkpointctl` instead.
 
 ### Ingestion API (`INGESTION_SINK=http`)
 
-Flow: `POST /runs` → batch submits with `Idempotency-Key: {clientRunId}:{sequence}` → `complete_run` or `fail_run`. Required: `AUCTRA_API_BASE_URL`, `BAANK_NET_SCRAPER_CREDENTIAL`.
+Flow: `POST /runs` → batch submits with `Idempotency-Key: {clientRunId}:{sequence}` → `complete_run` or `fail_run`. Required: `AUCTRA_API_BASE_URL` and the source's credential (`BAANK_NET_SCRAPER_CREDENTIAL`, `C1_BANKEAUCTION_SCRAPER_CREDENTIAL`).
 
 ### Recoverable handoff
 
-`PageHandoffCoordinator` retries batch submit with the same idempotency key. Checkpoint advances only after all batches for a page are accepted. Config: `INGESTION_HANDOFF_MAX_ATTEMPTS` (default 5), backoff via `INGESTION_HANDOFF_BASE_DELAY_SECONDS` / `MAX_DELAY_SECONDS`.
+BaankNet's `PageHandoffCoordinator` (`scrapers/sources/baank_net/handoff/`) retries batch submit with the same idempotency key. Checkpoint advances only after all batches for a page are accepted. Config: `INGESTION_HANDOFF_MAX_ATTEMPTS` (default 5), backoff via `INGESTION_HANDOFF_BASE_DELAY_SECONDS` / `MAX_DELAY_SECONDS`.
 
 ### SQS work queue
 
-Each source owns its queue name in source config. BaankNet default: `auctra-baanknet-properties` in `BaankNetConfig`. Optional env override: `BAANK_NET_SQS_QUEUE_NAME` (CDK / staging). Do not put a global `SQS_QUEUE_NAME` in `.env`.
+Each source owns its queue name in source config. BaankNet default: `auctra-baanknet-properties` in `BaankNetConfig` (override `BAANK_NET_SQS_QUEUE_NAME`). C1 default: `auctra-c1-bankeauction-properties` in `C1Config` (override `C1_BANKEAUCTION_SQS_QUEUE_NAME`). Do not put a global `SQS_QUEUE_NAME` in `.env`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -496,12 +511,13 @@ Each source owns its queue name in source config. BaankNet default: `auctra-baan
 | `AWS_ENDPOINT_URL` | unset | `http://localhost:4566` for LocalStack |
 | `SQS_VISIBILITY_TIMEOUT_SECONDS` | `120` | Message visibility |
 | `SQS_HEARTBEAT_INTERVAL_SECONDS` | `30` | Visibility extension interval |
-| `SQS_CIRCUIT_BREAKER_THRESHOLD` | `5` | Transient failures before abort |
+| `SQS_CIRCUIT_BREAKER_THRESHOLD` | `5` | Transient failures before the listener pauses |
+| `SQS_MAX_MESSAGES_PER_RECEIVE` | `10` | Messages per receive (BaankNet) |
 
-Scraper code uses [`PropertyWorkQueue`](scrapers/workqueue/base.py); SQS implementation in [`scrapers/workqueue/sqs.py`](scrapers/workqueue/sqs.py). Local setup: [Step 3](#step-3--start-localstack-pick-one-path) above.
+The queue black box is [`scrapers/workqueue/`](scrapers/workqueue/): `SqsQueue` (the only SQS client) and `run_consumer` (receive, heartbeat, `Done`/`Retry`/`DeadLetter`/`Hold`). BaankNet wraps it in `scrapers/sources/baank_net/work_queue/`. Local setup: [Step 3](#step-3--start-localstack-pick-one-path) above.
 
-Unit tests use an in-memory queue automatically.
+Unit tests use the fakes in `tests/support/`.
 
 ## Architecture
 
-`BaseScraper` ([`scrapers/base/base_scraper.py`](scrapers/base/base_scraper.py)) provides HTTP, auth, rate limiting, logging, and validation. Each source in `scrapers/sources/` implements parsing and mapping only.
+`BaseScraper` ([`scrapers/base/base_scraper.py`](scrapers/base/base_scraper.py)) provides `fetch(..., pace="listing"|"detail")` with pacing, retries and logging. Each source in `scrapers/sources/` subclasses it and owns its daemon, listener, checkpoint and messages, built on the shared black boxes. See [docs/ADDING_A_SOURCE.md](docs/ADDING_A_SOURCE.md).
