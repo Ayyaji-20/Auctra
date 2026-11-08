@@ -131,6 +131,27 @@ def test_discover_walks_pages_until_source_termination(
 
 
 @patch("utils.http_client.urlopen")
+def test_discover_short_of_source_total_is_incomplete(
+    mock_urlopen, discovery_settings, discovery_source_config
+):
+    page1 = load_fixture("listing_page1_envelope.json")
+    page2 = load_fixture("listing_last_short_page.json")
+    for page in (page1, page2):
+        page["data"]["total"] = 5
+    mock_urlopen.side_effect = [
+        mock_urlopen_response(body=json.dumps(page1).encode()),
+        mock_urlopen_response(body=json.dumps(page2).encode()),
+    ]
+
+    result = BaankNetScraper(discovery_settings, source_config=discovery_source_config).discover()
+
+    assert result.discovered_count == 4
+    assert result.is_complete is False
+    assert result.run_state == "partial"
+    assert result.stop_reason == "short_of_source_total"
+
+
+@patch("utils.http_client.urlopen")
 def test_discover_stops_at_max_pages(mock_urlopen, tmp_path):
     settings = Settings(scraper_request_delay_seconds=0.01, _env_file=None)
     source_config = make_source_config(page_size=2, max_pages=1)

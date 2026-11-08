@@ -15,6 +15,7 @@ class DiscoveryProgress:
     page_hits: int = 0
     unique_ids: set[str] = field(default_factory=set)
     enqueued_count: int = 0
+    source_total: int | None = None
 
 
 @dataclass(frozen=True)
@@ -29,3 +30,5 @@ PAGE_LIMIT_REACHED = DiscoveryStop("page_limit", "limited", False)
 REPETITION_LIMIT_REACHED = DiscoveryStop("repeated_content", "partial", False)
 # An empty listing is far likelier a site or filter problem than an empty source.
 NOTHING_DISCOVERED = DiscoveryStop("nothing_discovered", "partial", False)
+# Listings that move between pages mid-crawl can be skipped without any page error.
+SHORT_OF_SOURCE_TOTAL = DiscoveryStop("short_of_source_total", "partial", False)

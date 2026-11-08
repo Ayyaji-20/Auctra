@@ -13,6 +13,7 @@ from scrapers.sources.baank_net.discovery.progress import (
     NOTHING_DISCOVERED,
     PAGE_LIMIT_REACHED,
     REPETITION_LIMIT_REACHED,
+    SHORT_OF_SOURCE_TOTAL,
     SOURCE_EXHAUSTED,
 )
 from scrapers.sources.baank_net.models import (
@@ -134,6 +135,7 @@ def absorb_discovery_page(
 
     progress.pages_visited += 1
     progress.page_hits += page_result.hit_count
+    progress.source_total = page_result.total
 
     # Track newly discovered unique IDs separately from page hits and enqueued count
     newly_discovered = [
@@ -358,6 +360,19 @@ def walk_listing_discovery(
                 "Source returned no listings; reporting the run as incomplete so nothing is marked stale"
             )
             stop = NOTHING_DISCOVERED
+        elif (
+            stop.is_complete
+            and progress.source_total is not None
+            and progress.discovered_count < progress.source_total
+        ):
+            scraper.logger.warning(
+                "Discovered %d of %d listings reported by the source (gap=%d); "
+                "reporting the run as incomplete",
+                progress.discovered_count,
+                progress.source_total,
+                progress.source_total - progress.discovered_count,
+            )
+            stop = SHORT_OF_SOURCE_TOTAL
         result = publish_discovery(
             scraper,
             progress,
