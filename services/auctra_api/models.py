@@ -8,8 +8,6 @@ from utils.json_types import JsonObject
 
 @dataclass(frozen=True)
 class ApiResponse:
-    """Parsed success envelope: HTTP status plus the `data` object."""
-
     status_code: int
     data: JsonObject
 
@@ -25,6 +23,7 @@ class ApiLimits:
     max_body_bytes: int
 
 
+#Response from /runs/start
 @dataclass(frozen=True)
 class RunStartResult:
     crawl_run_id: str
@@ -71,7 +70,7 @@ class RecordResult:
     def invalid(self) -> bool:
         return self.status == "INVALID"
 
-
+#Response from  /runs/{id}/batch
 @dataclass(frozen=True)
 class BatchAcceptResult:
     crawl_run_id: str
@@ -182,7 +181,7 @@ class AssetUploadUrlResult:
             created=response.created,
         )
 
-
+#Confirmation of S3
 @dataclass(frozen=True)
 class AssetCompleteResult:
     asset_id: str
@@ -269,7 +268,7 @@ def _parse_lookup_file(item: JsonObject, *, context: str) -> AssetLookupFileResu
 
 @dataclass(frozen=True)
 class CrawlRunStatus:
-    """Server view of a crawl run (status, complete, and fail responses)."""
+    # Run Completion or fail
 
     crawl_run_id: str
     client_run_id: str

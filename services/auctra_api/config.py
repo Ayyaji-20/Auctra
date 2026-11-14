@@ -19,8 +19,8 @@ class ApiClientConfig:
     timeout: float = 30.0
     retries: int = 4
     validator: ContractValidator | None = None
-    max_response_bytes: int = 2 * 1024 * 1024
-    diagnostic_max_bytes: int = 16 * 1024
+    max_response_bytes: int = 2 * 1024 * 1024  #2MB
+    diagnostic_max_bytes: int = 16 * 1024 #16KB
 
     def __post_init__(self) -> None:
         if not self.base_url.strip():

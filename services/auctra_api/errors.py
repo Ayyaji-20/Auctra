@@ -6,7 +6,7 @@ from utils.http_client import DEFAULT_RETRYABLE_STATUS_CODES as RETRYABLE_STATUS
 
 
 class AuctraApiError(Exception):
-    """Base class for every Auctra API client failure."""
+    # Base class for every Auctra API client failure.
 
     retryable: bool = False
 
@@ -18,7 +18,7 @@ class ApiErrorDetail:
 
 
 class ApiEnvelopeError(AuctraApiError):
-    """API replied with a structured `success: false` envelope."""
+    # When the API server is reachable but API replied with a structured `success: false` envelope.
 
     def __init__(
         self,
@@ -47,7 +47,7 @@ class ApiEnvelopeError(AuctraApiError):
 
 
 class ApiTransportError(AuctraApiError):
-    """Network failure, timeout, or an error response without a usable envelope."""
+    # Network failure, timeout, or an error response without a usable envelope.
 
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)

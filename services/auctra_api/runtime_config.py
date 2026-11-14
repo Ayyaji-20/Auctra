@@ -34,7 +34,7 @@ class ScraperRuntimeConfig:
         return self.status == ACTIVE_STATUS
 
     def is_run_time(self, now: datetime) -> bool:
-        """A null nextRunAt means no crawl is scheduled"""
+        # A null nextRunAt means no crawl is scheduled
         if not self.is_active:
             return False
         if self.next_run_at is None:
@@ -67,7 +67,7 @@ def parse_schedule_interval_seconds(value: object) -> int:
         raise ValueError("scheduleIntervalSeconds must be positive")
     return seconds
 
-
+#Takes the raw dictionary returned by the GET /api/v1/ingestion/me API and transforms it into ScraperRuntimeConfig dataclass.
 def parse_runtime_config(payload: JsonObject) -> ScraperRuntimeConfig:
     scraper_id = payload.get("scraperId")
     source_id = payload.get("sourceId")
@@ -86,7 +86,7 @@ def parse_runtime_config(payload: JsonObject) -> ScraperRuntimeConfig:
     )
 
 
-# One-line human summary for operator logs.
+# One-line human summary for logs.
 def format_runtime_policy_line(runtime: ScraperRuntimeConfig) -> str:
     next_run = (
         runtime.next_run_at.isoformat() if runtime.next_run_at is not None else "null"

@@ -20,7 +20,7 @@ SUCCESS_STATUS_CODES = frozenset({200, 201})
 
 
 class ApiTransport:
-    """Envelope-aware HTTP transport shared by every Auctra API service."""
+    # HTTP transport shared by every Auctra API service.
 
     def __init__(
         self,
