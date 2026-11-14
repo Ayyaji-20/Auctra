@@ -28,5 +28,4 @@ def assert_manifest_pin_matches_api() -> None:
     assert manifest["contractVersion"] == CONTRACT_VERSION
     assert pin["manifestChecksum"] == PINNED_MANIFEST_CHECKSUM
     assert manifest["checksum"] == pin["manifestChecksum"]
-    # The backend fixture checksum alone does not identify schema definitions.
     ContractValidator(api_contracts_root()).verify()

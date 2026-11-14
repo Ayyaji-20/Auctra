@@ -9,7 +9,7 @@ from ingestion.v1.constants import V1_LIMITS
 from ingestion.v1.envelope import build_batch_request
 from utils.json_types import JsonObject
 
-
+#Batch Meta Data
 @dataclass(frozen=True)
 class BatchMeta:
     client_run_id: str
@@ -21,6 +21,7 @@ class BatchMeta:
     batch_id: str
 
 
+#The final report of the run.
 @dataclass
 class BatchRunSummary:
     client_run_id: str
@@ -99,7 +100,9 @@ class BatchBuffer:
     @property
     def pending_count(self) -> int:
         return len(self._records)
+    
 
+    #Tells how many seconds the current batch has been sitting in memory waiting to be sent.
     def pending_age_seconds(self) -> float | None:
         if self._opened_at is None or not self._records:
             return None
@@ -156,7 +159,7 @@ class BatchBuffer:
         self,
         max_wait_seconds: float,
     ) -> list[tuple[JsonObject, BatchMeta]]:
-        """Flush a partial batch after max_wait_seconds (0 disables)."""
+        # Flush a partial batch after max_wait_seconds (0 disables).
         if max_wait_seconds <= 0 or not self._records or self._opened_at is None:
             return []
         if self._monotonic() - self._opened_at < max_wait_seconds:
@@ -164,7 +167,7 @@ class BatchBuffer:
         return self.flush()
 
     def recovery_evidence(self) -> JsonObject:
-        """Snapshot payloads and assigned identities without flushing or reassigning them."""
+        # Snapshot of the buffer state for crash checkpointing.
         return {
             "pending_records": list(self._records),
             "next_commit_sequence": self._next_commit_sequence,
@@ -176,7 +179,7 @@ class BatchBuffer:
         }
 
     def clear_unsubmitted(self) -> None:
-        """Discard unsubmitted buffered records while preserving unconfirmed handoff."""
+        # Discard unsubmitted buffered records while preserving unconfirmed handoff.
         self._records.clear()
         self._opened_at = None
 
@@ -201,7 +204,7 @@ class BatchBuffer:
         self._unconfirmed = (batch, meta)
 
     def commit_accepted(self, meta: BatchMeta) -> None:
-        """Record durable acceptance; sequence counters advance only after this."""
+        #Record durable acceptance; sequence counters advance only after this.
         if meta.sequence != self._next_commit_sequence:
             raise ValueError(
                 f"Cannot commit batch sequence {meta.sequence}; "

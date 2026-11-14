@@ -117,7 +117,7 @@ class ContractValidator:
         schema = self._schema(name)
         uri = (self.root / "schemas" / name).as_uri()
         resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-        registry = Registry(retrieve=self._retrieve).with_resource(uri, resource)
+        registry = Registry(retrieve=self._retrieve).with_resource(uri, resource)  # type: ignore
         resolver = registry.resolver(uri)
         visited = set()
 
@@ -140,7 +140,7 @@ class ContractValidator:
 
         resolve_references(resource, resolver)
         validator_type = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
-        validator = validator_type(schema, registry=registry, _resolver=resolver)
+        validator = validator_type(schema, registry=registry, _resolver=resolver)  # type: ignore
         self._validators[name] = validator
         return validator
 

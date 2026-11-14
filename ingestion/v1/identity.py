@@ -50,6 +50,7 @@ def _sha256_canonical(payload: JsonObject) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+#When the source does not have a stable id, we build a physical identity that does not change
 def _fallback_payload(auction: AuctionSubmission) -> dict[str, str]:
     prop = auction.property
     addr = prop.address
@@ -65,7 +66,7 @@ def _fallback_payload(auction: AuctionSubmission) -> dict[str, str]:
         "postalCode": normalize_identity_text(addr.postal_code),
     }
 
-
+#Evaluates whether the address information is specific enough to avoid identity collisions.
 def _is_ambiguous_fallback(auction: AuctionSubmission) -> bool:
     prop = auction.property
     addr = prop.address
@@ -82,7 +83,7 @@ def _is_ambiguous_fallback(auction: AuctionSubmission) -> bool:
 def fallback_fingerprint_v1(auction: AuctionSubmission) -> str:
     return _sha256_canonical(_fallback_payload(auction))
 
-
+#Resolved the identity based on if Source Id is present or not
 def resolve_listing_identity(auction: AuctionSubmission) -> ListingIdentity:
     external_id = (auction.external_id or "").strip()
     if external_id:

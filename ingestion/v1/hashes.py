@@ -47,18 +47,18 @@ def _document_fingerprint(document: DocumentRef) -> str:
 def _document_fingerprints(documents: list[DocumentRef]) -> list[str]:
     return sorted(_document_fingerprint(document) for document in documents)
 
-
+# Filters documents by scope ("PROPERTY" or "AUCTION")
 def _scoped_documents(auction: AuctionSubmission, scope: str) -> list[DocumentRef]:
     return [document for document in auction.documents if (
         any(reference.subject_scope == scope for reference in document.source_references)
         or (not document.source_references and scope == "PROPERTY")
     )]
 
-
+# Sorts the ammenties in Alphabetical order
 def _sorted_amenities(amenities: list[str]) -> list[str]:
     return sorted(_norm_text(item) for item in amenities)
 
-
+# To Generate Lisitng hash
 def listing_hash(
     auction: AuctionSubmission,
     *,
@@ -141,6 +141,7 @@ def listing_hash(
     return _sha256_canonical(payload)
 
 
+# To Generate Auction hash
 def auction_hash(auction: AuctionSubmission) -> str:
     payload = {
         "auctionId": _norm(auction.source_auction_id),

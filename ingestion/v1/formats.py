@@ -15,21 +15,18 @@ def to_utc_naive(value: datetime | date) -> datetime:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
-
+# Format expected by Backend
 def to_utc_z(value: datetime | date) -> str:
-    # Wire format: millisecond precision only when non-zero.
     dt = to_utc_naive(value)
     milliseconds = dt.microsecond // 1000
     if milliseconds:
         return dt.strftime(f"%Y-%m-%dT%H:%M:%S.{milliseconds:03d}Z")
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
+#Hash Format
 def to_utc_z_seconds(value: datetime | date) -> str:
-    # Hash format: second precision, so sub-second jitter is not a change.
     return to_utc_naive(value).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def decimal_string(value: float | int | Decimal) -> str:
-    # quantize to two places guarantees the trailing ".00" the schema patterns expect.
     return format(Decimal(str(value)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP), "f")
