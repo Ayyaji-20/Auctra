@@ -12,11 +12,13 @@ ROLES: tuple[str, ...] = ("listener", "daemon")  # listener first so SQS drains 
 class ChildJob:
     source: str
     role: str
-
+    
+    # A clean, human-readable name for logging
     @property
     def label(self) -> str:
         return f"{self.source}.{self.role}"
-
+    
+    # Builds the exact OS terminal command to launch this child process
     def argv(self, python_executable: str) -> list[str]:
         return [python_executable, str(RUN_PY), self.source, self.role]
 

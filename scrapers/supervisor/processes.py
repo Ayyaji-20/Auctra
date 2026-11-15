@@ -79,7 +79,7 @@ def stop_children(children: tuple[ChildHandle, ...], *, graceful_wait_seconds: f
 
 
 def _spawn_isolation_kwargs() -> dict[str, object]:
-    """Isolate child processes so Ctrl+C is handled by the supervisor."""
+    # Isolate child processes so Ctrl+C is handled by the supervisor.
     if sys.platform == "win32":
         return {
             "creationflags": getattr(
@@ -116,7 +116,7 @@ def _wait_all(children: tuple[ChildHandle, ...], seconds: float) -> None:
 
 
 def _forward_output(_label: str, stream: IO[str] | None) -> None:
-    """Pass child stdout through unchanged — avoids double-formatting via supervisor logger."""
+    # Pass child stdout through unchanged — avoids double-formatting via supervisor logger.
     if stream is None:
         return
     try:
