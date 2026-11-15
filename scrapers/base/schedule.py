@@ -1,4 +1,4 @@
-"""Generic daemon schedule: poll the API's runtime policy and call the source when a run is due."""
+# Generic daemon schedule: poll the API's runtime policy and call the source when a run is due.
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def is_due(runtime: ScraperRuntimeConfig | None, now: datetime) -> Due:
         return Due.NOT_YET
     return Due.DUE
 
-
+#Converts a Due state into a clear, human-friendly sentence for logs.
 def describe_due(due: Due, runtime: ScraperRuntimeConfig | None) -> str:
     if due is Due.NO_CONFIG:
         return "runtime config unavailable"
@@ -76,7 +76,7 @@ def sleep_until_shutdown(
     sleep_fn: Callable[[float], None] = time.sleep,
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Sleep in short slices so a shutdown request is honoured promptly."""
+    # Sleep in short slices so a shutdown request is honoured promptly.
     deadline = monotonic_fn() + seconds
     while monotonic_fn() < deadline:
         if shutdown.requested:
@@ -97,9 +97,6 @@ def run_schedule_loop(
     sleep_fn: Callable[[float], None] = time.sleep,
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Loop until shutdown. on_due runs the source's crawl and returns True to wait one
-    interval before the next poll. An exception from poll or on_due is logged and the loop
-    tries again after one interval; the daemon never dies on one bad tick."""
 
     def wait() -> None:
         sleep_until_shutdown(

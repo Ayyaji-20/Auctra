@@ -1,8 +1,8 @@
-"""Process exit codes shared by every source's run commands."""
+#Process exit codes shared by every source's run commands
 
 from __future__ import annotations
 
-# Success — crawl finished and finalized (including intentional DEVELOPMENT caps).
+# Success — crawl finished and finalized.
 SUCCESS = 0
 
 # Runtime failure — scrape, transport, parse, or batch handoff error.
