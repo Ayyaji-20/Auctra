@@ -1,4 +1,4 @@
-"""Validate run configuration before any BaankNet or ingestion HTTP work."""
+# Validate run configuration before any BaankNet or ingestion HTTP work.
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ class PreflightError(Exception):
     """Run configuration is invalid; no network crawling should begin."""
 
 
+# Verify required API base URL and scraper credentials when using HTTP ingestion sink.
 def validate_http_sink_settings(settings: Settings) -> None:
     if settings.ingestion_sink != "http":
         return
@@ -23,6 +24,7 @@ def validate_http_sink_settings(settings: Settings) -> None:
         raise PreflightError("HTTP sink requires BAANK_NET_SCRAPER_CREDENTIAL")
 
 
+# Ensure production TARGETED runs do not accidentally restrict or cap page boundaries.
 def validate_run_mode_vs_scope(
     settings: Settings,
     source_config: BaankNetConfig,
@@ -36,11 +38,11 @@ def validate_run_mode_vs_scope(
         )
 
 
+# Run all preflight checks to fail fast before any external network activity begins.
 def validate_run_preflight(
     settings: Settings,
     source_config: BaankNetConfig,
 ) -> None:
-    """Fail fast on settings the run command cannot honor."""
     validate_http_sink_settings(settings)
     validate_run_mode_vs_scope(settings, source_config)
     try:

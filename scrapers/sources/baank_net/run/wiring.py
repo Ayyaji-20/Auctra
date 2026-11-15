@@ -50,7 +50,7 @@ def create_checkpoint_store(scraper: BaankNetScraper) -> CheckpointStore:
             return LocalFileCheckpointStore(legacy_path.parent)
     return LocalFileCheckpointStore(scraper.checkpoint_dir)
 
-
+# Creates the ledger file (<run_id>.processed.json) that tracks which property IDs have already been completely processed.
 def processed_marker_store(
     scraper: BaankNetScraper,
     client_run_id: str,

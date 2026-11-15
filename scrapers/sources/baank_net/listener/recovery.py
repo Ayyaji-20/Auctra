@@ -7,6 +7,7 @@ from scrapers.sources.baank_net.listener.types import PendingLease
 from utils.json_types import JsonObject
 
 
+# Build a diagnostic snapshot of in-flight buffer records and SQS leases when a worker encounters a failure.
 def recovery_evidence(*, client_run_id: str, crawl_run_id: str | None, problem: str,
                       buffer: BatchBuffer, pending_outcomes: Mapping[str, str],
                       pending_leases: Mapping[str, PendingLease]) -> JsonObject:

@@ -14,13 +14,12 @@ from scrapers.sources.baank_net.models import CrawlRunIdentity
 if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
 
-
+#Load and validate a checkpoint; every failure becomes ScrapeError.
 def load_resume_checkpoint(
     scraper: BaankNetScraper,
     checkpoint_store: CheckpointStore,
     resume_id: str,
 ) -> CrawlCheckpoint:
-    #Load and validate a checkpoint; every failure becomes ScrapeError.
     try:
         checkpoint = checkpoint_store.load(resume_id)
     except CheckpointError as exc:
@@ -39,7 +38,7 @@ def load_resume_checkpoint(
         raise ScrapeError(f"Cannot resume crawl run: {exc}") from exc
     return checkpoint
 
-
+#Resumes the crawl
 def resume_run_identity(
     scraper: BaankNetScraper,
     checkpoint_store: CheckpointStore,
@@ -62,7 +61,7 @@ def resume_run_identity(
         run_started_at=checkpoint.run_started_at_datetime(),
     )
 
-
+# Creates a brand new crawl session
 def new_run_identity(
     scraper: BaankNetScraper,
     checkpoint_store: CheckpointStore,
@@ -91,7 +90,7 @@ def new_run_identity(
         run_started_at=initial.run_started_at_datetime(),
     )
 
-
+#Resolves where the crawl is new or resume
 def resolve_run_identity(
     scraper: BaankNetScraper,
     checkpoint_store: CheckpointStore,
