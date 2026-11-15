@@ -15,7 +15,7 @@ class BatchSink(Protocol):
     def write_run_summary(self, summary: BatchRunSummary) -> None: ...
 
 
-# A sink that is backed by a server crawl run, which owns limits and accepted sequence.
+# An interface for sinks that are connected to a live backend server
 @runtime_checkable
 class ServerBoundSink(Protocol):
 

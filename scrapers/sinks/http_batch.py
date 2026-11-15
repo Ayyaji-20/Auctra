@@ -33,7 +33,7 @@ class HttpBatchSink:
         self._logger = logger or get_logger("ingestion.http_sink")
         self._accepted: list[BatchAcceptResult] = []
 
-    # Start (or idempotently re-attach to) a crawl run and bind a sink to it.
+    # Start a crawl run and bind a sink to it.
     @classmethod
     def start_run(
         cls,
@@ -94,7 +94,7 @@ class HttpBatchSink:
 
     @property
     def server_run_status(self) -> str:
-        """Live status of the server run (run-start replays always say STARTED)."""
+        # Live status of the server run (run-start replays always say STARTED).
         return self._run_start.status
 
     @property
