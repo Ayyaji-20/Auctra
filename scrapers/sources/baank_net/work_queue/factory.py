@@ -4,14 +4,13 @@ from config.settings import Settings
 from scrapers.sources.baank_net.work_queue.base import PropertyWorkQueue
 from scrapers.sources.baank_net.work_queue.sqs import SqsPropertyWorkQueue, create_sqs_client
 
-
+# Build the SQS work queue for a source-owned queue name.
 def create_property_work_queue(
     settings: Settings,
     *,
     queue_name: str,
     client=None,
 ) -> PropertyWorkQueue:
-    """Build the SQS work queue for a source-owned queue name."""
     if not queue_name.strip():
         raise ValueError("queue_name must be non-empty")
     sqs_client = client or create_sqs_client(settings)

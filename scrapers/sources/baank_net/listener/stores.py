@@ -15,7 +15,7 @@ class OutcomeStoreError(Exception):
 
 
 class RunOutcomeStore:
-    """Outcomes for a worker session (file-backed or in-memory)."""
+    """Outcomes for a worker session."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
@@ -25,7 +25,7 @@ class RunOutcomeStore:
             self._load()
 
     def mark(self, property_detail_id: str, outcome: OutcomeType = "accepted") -> None:
-        """Add or update a pending outcome in memory."""
+        # Add or update a pending outcome in memory.
         if not isinstance(property_detail_id, str) or not property_detail_id.strip():
             raise ValueError(
                 f"property_detail_id must be a non-empty string, got {property_detail_id!r}"
@@ -37,7 +37,7 @@ class RunOutcomeStore:
         self._pending_outcomes[property_detail_id] = outcome
 
     def flush(self) -> None:
-        """Write pending changes to disk and commit to persisted memory only on success."""
+        # Write pending changes to disk and commit to persisted memory only on success.
         if not self._pending_outcomes:
             return
         if self._path is None:
@@ -55,20 +55,20 @@ class RunOutcomeStore:
         self._pending_outcomes.clear()
 
     def write_marker(self, property_detail_id: str, outcome: OutcomeType = "accepted") -> None:
-        """Compatibility alias for recording and persisting an outcome immediately."""
+        # Compatibility alias for recording and persisting an outcome immediately.
         self.write_outcome(property_detail_id, outcome)
 
     def write_outcome(self, property_detail_id: str, outcome: OutcomeType) -> None:
-        """Record and persist one outcome immediately."""
+        # Record and persist one outcome immediately.
         self.mark(property_detail_id, outcome)
         self.flush()
 
     def is_processed(self, property_detail_id: str) -> bool:
-        """Consult confirmed persisted outcomes."""
+        # Consult confirmed persisted outcomes.
         return property_detail_id in self._persisted_outcomes
 
     def get_outcome(self, property_detail_id: str) -> OutcomeType | None:
-        """Consult confirmed persisted outcomes."""
+        # Consult confirmed persisted outcomes.
         return self._persisted_outcomes.get(property_detail_id)
 
     def count_by_outcome(self, outcome: OutcomeType) -> int:

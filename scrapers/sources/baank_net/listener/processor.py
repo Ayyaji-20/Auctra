@@ -36,7 +36,7 @@ from utils.logger import redact_secrets
 
 
 def assert_queue_empty_for_new_run(queue: PropertyWorkQueue, client_run_id: str) -> None:
-    """A new run must not mix with an earlier run's messages. Depth costs no receives."""
+    # A new run must not mix with an earlier run's messages.
     visible, in_flight = queue.depth_snapshot()
     if visible or in_flight:
         raise ScrapeError(

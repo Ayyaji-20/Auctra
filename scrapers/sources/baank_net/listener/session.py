@@ -517,7 +517,7 @@ class WorkerRunSession:
 
 
 class WorkerSessionRegistry:
-    """Create and cache worker sessions keyed by clientRunId."""
+    #Create and cache worker sessions keyed by clientRunId.
 
     def __init__(
         self,

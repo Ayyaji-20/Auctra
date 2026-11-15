@@ -30,7 +30,7 @@ class ReceiptHeartbeat(Protocol):
 
 
 class NoHeartbeat:
-    """run_consumer keeps every unsettled message visible; nothing to do per receipt."""
+    # run_consumer keeps every unsettled message visible; nothing to do per receipt.
 
     def register(self, receipt_handle: str) -> None:
         return None

@@ -54,7 +54,7 @@ _PERMANENT_VALIDATION_CODES = frozenset(
 
 
 def classify_work_failure(exc: Exception) -> WorkFailureDecision:
-    """Map property-processing failures to queue resolution actions."""
+    # Map property-processing failures to queue resolution actions.
     if isinstance(exc, ValueError) and _looks_like_poison_message(str(exc)):
         return WorkFailureDecision(
             action=WorkFailureAction.DEAD_LETTER,

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 class _DrainStop:
-    """Stop the one-shot drain on shutdown, a tripped breaker or a fatal handler error."""
+    # Stop the one-shot drain on shutdown, a tripped breaker or a fatal handler error.
 
     def __init__(self, processor: PropertyWorkQueueProcessor) -> None:
         self._processor = processor

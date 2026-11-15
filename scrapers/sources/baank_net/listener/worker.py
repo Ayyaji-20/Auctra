@@ -42,7 +42,7 @@ def run_worker(
     settings: Settings,
     source_config: BaankNetConfig,
 ) -> None:
-    """Poll SQS continuously and process BaankNet property work items."""
+    # Poll SQS continuously and process BaankNet property work items.
     logger = get_logger(LOGGER_NAME)
     try:
         validate_run_preflight(settings, source_config)
@@ -72,7 +72,7 @@ def consumer_settings(settings: Settings, *, max_messages: int, stop_when_idle_a
 
 
 class _WorkerHandler:
-    """BaankNet's decisions for each message; run_consumer only moves them."""
+    # BaankNet's decisions for each message; run_consumer only moves them.
 
     def __init__(
         self,

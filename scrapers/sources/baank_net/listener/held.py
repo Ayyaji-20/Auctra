@@ -1,5 +1,3 @@
-"""Route BaankNet's per-receipt acknowledgements to the consumer box's held messages."""
-
 from __future__ import annotations
 
 import threading
@@ -14,13 +12,6 @@ from scrapers.workqueue.message import Done, Message, Retry
 
 
 class HeldMessageQueue:
-    """A PropertyWorkQueue whose delete/release settle messages the consumer is holding.
-
-    BaankNet's handlers and leases keep calling delete/release as before; for a message
-    received through run_consumer that becomes message.settle(...), so the box stays the
-    only code that talks to SQS about in-flight messages. Anything else goes to `inner`.
-    """
-
     def __init__(self, inner: PropertyWorkQueue) -> None:
         self._inner = inner
         self._lock = threading.Lock()
