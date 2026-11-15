@@ -26,7 +26,6 @@ def merge_property_assets(
     merged.sort(key=lambda doc: doc.source_document_id or doc.source_url)
     return merged
 
-
 def documents_from_property_detail(
     property_detail: dict[str, JsonValue] | None,
     *,
@@ -45,7 +44,7 @@ def documents_from_property_detail(
         ),
     )
 
-
+# Normalizing Documents
 def map_property_documents(
     raw_documents: JsonValue,
     *,
@@ -98,7 +97,7 @@ def map_property_documents(
     documents.sort(key=lambda doc: doc.source_document_id or doc.source_url)
     return documents
 
-
+# Normalizing Photos
 def map_property_photos(
     raw_photos: JsonValue,
     *,
@@ -161,7 +160,7 @@ def _attachment_id(owner_id: str, url: str) -> str:
 def _scoped_filename(owner_id: str, url: str, filename: str) -> str:
     return f"{_attachment_id(owner_id, url).replace(':', '-')[:48]}-{filename}"
 
-
+# Extracting the Auction Sale Notice
 def documents_from_auction_detail(
     detail: dict[str, JsonValue], *, auction_id: str
 ) -> list[DocumentRef]:

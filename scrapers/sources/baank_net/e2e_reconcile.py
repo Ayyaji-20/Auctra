@@ -1,4 +1,4 @@
-"""Pure helpers to compare scraper run totals with API crawl-run status."""
+# Helpers to compare scraper run totals with API crawl-run status.
 
 from __future__ import annotations
 

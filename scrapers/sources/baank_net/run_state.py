@@ -13,7 +13,7 @@ class CrawlRunState:
     source_name: str
     duplicates_skipped: int = 0
     pagination_loop_detected: bool = False
-    _visited_discovery_states: set[int] = field(default_factory=set, repr=False)
+    _visited_discovery_states: set[int] = field(default_factory=set, repr=False) # A set of all page numbers visited during this crawl walk
     seen_fingerprints: set[frozenset[str]] = field(default_factory=set, repr=False)
 
     def listing_identity(self, external_id: str) -> str:

@@ -235,8 +235,6 @@ class CrawlCheckpoint:
         )
 
     # Update the checkpoint with the last accepted batch sequence.
-    # A newly accepted batch is processing progress, so a run that keeps
-    # uploading is never treated as idle by the inactivity expiry.
     def with_last_accepted_batch_sequence(
         self,
         last_accepted_batch_sequence: int,

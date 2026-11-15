@@ -33,7 +33,7 @@ def build_should_continue(
     *,
     shutdown: ShutdownFlag | None = None,
 ) -> Callable[[], bool]:
-    """Pause at page boundaries when runtime permission is unavailable."""
+    # Pause at page boundaries when runtime permission is unavailable.
     logger = get_logger(LOGGER_NAME)
 
     def should_continue() -> bool:
@@ -66,7 +66,7 @@ def run_one_crawl(
     resume_client_run_id: str | None,
     shutdown: ShutdownFlag | None = None,
 ) -> None:
-    """Execute exactly one crawl, fresh or resumed, and log its outcome."""
+    # Execute exactly one crawl, fresh or resumed, and log its outcome.
     scraper = BaankNetScraper(
         _run_settings(settings, resume_client_run_id),
         source_config=source_config,
@@ -171,7 +171,7 @@ def build_cancellation_coordinator(
         now_fn=now_fn,
     )
 
-
+# This is the master entry point called when you run python run.py baanknet daemon
 def run_daemon(
     settings: Settings,
     source_config: BaankNetConfig,
@@ -185,6 +185,7 @@ def run_daemon(
     cancellation_coordinator: RunCancellationCoordinator | None = None,
 ) -> None:
     try:
+        # Ensures AWS credentials, SQS queues, and API URLs are valid before starting.
         validate_run_preflight(settings, source_config)
     except PreflightError as exc:
         raise ScrapeError(str(exc)) from exc

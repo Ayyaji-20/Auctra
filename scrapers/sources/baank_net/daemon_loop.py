@@ -90,7 +90,7 @@ def resolve_daemon_state(
         return DaemonState.SHUTDOWN
     return _DUE_STATES[is_due(runtime, now)]
 
-
+# Converts the wait state into a clean human-readable log message
 def describe_wait_reason(
     state: DaemonState,
     runtime: ScraperRuntimeConfig | None,
@@ -200,7 +200,7 @@ def run_daemon_loop(
     sleep_fn: Callable[[float], None] | None = None,
     maintenance_callback: Callable[[], None] | None = None,
 ) -> None:
-    """Poll runtime config and drive the state machine until shutdown."""
+    # Poll runtime config and drive the state machine until shutdown.
     ctx = DaemonContext(
         config=daemon_config,
         run_crawl=run_crawl,

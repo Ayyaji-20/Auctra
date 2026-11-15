@@ -15,7 +15,7 @@ def baanknet_detail_url_hash(property_detail_id: str | int) -> str:
 
 
 def source_detail_url(property_detail_id: str | int) -> str:
-    """Public listing URL — BaankNet appends a SHA-1 of the path segment."""
+    # Public listing URL — BaankNet appends a SHA-1 of the path segment.
     detail_id = str(property_detail_id)
     return (
         f"{SITE_ORIGIN}{baanknet_detail_path(detail_id)}/"

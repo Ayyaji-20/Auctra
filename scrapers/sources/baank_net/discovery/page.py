@@ -19,7 +19,7 @@ from scrapers.sources.baank_net.mapping.json_guards import (
 from utils.json_types import JsonValue
 
 
-# Parses a discovery response from the BAANKNET listing endpoint.
+# Parses a discovery response from the BAANKNET listing endpoint and extracts property cards, currentPage, totalPages and total  .
 def parse_listing_envelope(
     body: JsonValue,
 ) -> tuple[list[JsonValue], int, int, int]:
@@ -31,7 +31,7 @@ def parse_listing_envelope(
         require_non_negative_int(data.get("total"), "total"),
     )
 
-
+# Extracting One Property Card from Listing API
 def listing_ref_from_hit(
     item: JsonValue,
     page: int,
@@ -53,7 +53,7 @@ def listing_ref_from_hit(
         raw_source=item,
     )
 
-
+# Parsing the Complete Page
 def parse_discovery_page(
     body: JsonValue,
     requested_page: int,

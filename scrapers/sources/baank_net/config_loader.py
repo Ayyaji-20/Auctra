@@ -1,4 +1,4 @@
-"""Load BaankNet source config with optional Settings/env overrides."""
+# Load BaankNet source config with optional Settings/env overrides.
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ _BAANK_NET_SQS_QUEUE_ENV = "BAANK_NET_SQS_QUEUE_NAME"
 
 
 def load_baank_net_config(settings: Settings | None = None) -> BaankNetConfig:
-    """Build BaankNetConfig; apply ``BAANK_NET_SQS_QUEUE_NAME`` when set."""
     config = BaankNetConfig()
     override = _sqs_queue_override(settings)
     if override is not None:

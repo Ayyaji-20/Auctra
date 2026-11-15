@@ -19,7 +19,7 @@ from utils.logger import get_logger
 
 TERMINAL_SERVER_STATUSES = frozenset({"FAILED", "CANCELLED", "COMPLETED"})
 
-
+# Interface used to communicate with the Auctra API.
 class IngestionRunClient(Protocol):
     def fail_run(
         self,
@@ -33,7 +33,7 @@ class IngestionRunClient(Protocol):
 
 
 class RunCancellationCoordinator:
-    """Coordinates expiration evaluation, persistent fail request generation,."""
+    # Coordinates expiration evaluation, persistent fail request generation.
 
     def __init__(
         self,
@@ -63,7 +63,7 @@ class RunCancellationCoordinator:
         *,
         now: datetime | None = None,
     ) -> CrawlCheckpoint | None:
-        """Inspect and advance one run through expiration and cancellation closure."""
+        # Inspect and advance one run through expiration and cancellation closure.
         ref_now = now or self._now_fn()
 
         # Step 1: Locked expiration check

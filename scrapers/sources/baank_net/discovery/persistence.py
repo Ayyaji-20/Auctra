@@ -9,6 +9,7 @@ from scrapers.sources.baank_net.models import (
 from utils.json_types import JsonValue
 
 
+# Compiles all crawl progress metrics, filters, and stop reasons into a final DiscoveryRunResult.
 def build_discovery_result(
     *,
     filters: dict[str, JsonValue],

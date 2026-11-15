@@ -72,7 +72,7 @@ class DocumentSourceReference:
 
 @dataclass
 class DocumentRef:
-    """Source document with optional completed S3 storage metadata."""
+    # Source document with optional completed S3 storage metadata.
 
     document_type: str
     source_url: str

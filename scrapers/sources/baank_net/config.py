@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 class BaankNetConfig(BaseModel):
-    """BAANKNET source config; set end_page or max_pages (not both) to cap pagination."""
+    # BAANKNET source config; set end_page or max_pages (not both) to cap pagination."""
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 

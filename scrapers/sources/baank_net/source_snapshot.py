@@ -1,4 +1,4 @@
-"""BaankNet raw API snapshot payload for ingestion asset upload."""
+# BaankNet raw API snapshot payload for ingestion asset upload.
 
 from __future__ import annotations
 

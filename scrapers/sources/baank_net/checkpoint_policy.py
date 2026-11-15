@@ -40,7 +40,7 @@ class AutoResumeDecision:
 
 @dataclass(frozen=True)
 class RunResumePlan:
-    """How the next crawl run should start."""
+    # How the next crawl run should start.
 
     client_run_id: str | None
     expired_discarded: int = 0

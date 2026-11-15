@@ -3,7 +3,7 @@ from __future__ import annotations
 from scrapers.base.exceptions import ScrapeError
 from utils.json_types import JsonValue
 
-#True when the source itself says there is nothing left to walk.
+# Determines whether we have reached the very end of the search results.
 def source_continuation_exhausted(
     *,
     current_page: int,
@@ -19,6 +19,7 @@ def source_continuation_exhausted(
         return True
     return False
 
+# Detects mathematical anomalies or missing records in a pagination envelope.
 def is_page_anomalous(
     *,
     current_page: int,
@@ -38,7 +39,7 @@ def is_page_anomalous(
         return True
     return False
 
-
+# Ensures a value is a strictly positive integer
 def require_positive_int(value: JsonValue, field_name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ScrapeError(
@@ -46,7 +47,7 @@ def require_positive_int(value: JsonValue, field_name: str) -> int:
         )
     return value
 
-
+# Ensures a value is a non-negative integer
 def require_non_negative_int(value: JsonValue, field_name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ScrapeError(
@@ -55,8 +56,8 @@ def require_non_negative_int(value: JsonValue, field_name: str) -> int:
     return value
 
 
+# Extracts the inner '_source' dictionary from Elasticsearch hit wrappers if present.
 def unwrap_hits(hits: list[JsonValue]) -> list[JsonValue]:
-    """Prefer each hit's `_source`, falling back to the hit itself."""
     properties: list[JsonValue] = []
     for hit in hits:
         if not isinstance(hit, dict):
@@ -67,6 +68,7 @@ def unwrap_hits(hits: list[JsonValue]) -> list[JsonValue]:
     return properties
 
 
+# Validates and unwraps the top-level 'data' dictionary from a response envelope.
 def require_listing_data(body: JsonValue) -> dict[str, JsonValue]:
     if not isinstance(body, dict):
         raise ScrapeError("BaankNet response must be a JSON object")
@@ -75,14 +77,13 @@ def require_listing_data(body: JsonValue) -> dict[str, JsonValue]:
         raise ScrapeError("BaankNet response missing data object")
     return data
 
-
+# Extract the detail payload object from a detail API envelope.
 def require_detail_data(body: JsonValue) -> dict[str, JsonValue]:
-    """Extract the detail payload object from a detail API envelope."""
     return require_listing_data(body)
 
 
+# Extract and unwrap the raw property list from BaankNet's top-level or nested data envelope.
 def extract_properties(body: JsonValue) -> list[JsonValue]:
-    """Pull the property list out of a listing envelope, ignoring pagination."""
     if not isinstance(body, dict):
         raise ScrapeError("BaankNet response must be a JSON object")
     data = body.get("data")

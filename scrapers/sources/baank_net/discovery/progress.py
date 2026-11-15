@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from scrapers.sources.baank_net.models import RunState
 
 
+# Tracks live metrics (visited pages, item counts, unique IDs) during a discovery walk.
 @dataclass
 class DiscoveryProgress:
     discovered_count: int = 0
@@ -18,6 +19,7 @@ class DiscoveryProgress:
     source_total: int | None = None
 
 
+# Encapsulates why the discovery walk ended, its run state, and completion flag.
 @dataclass(frozen=True)
 class DiscoveryStop:
     stop_reason: str
@@ -28,7 +30,5 @@ class DiscoveryStop:
 SOURCE_EXHAUSTED = DiscoveryStop("source_termination", "complete", True)
 PAGE_LIMIT_REACHED = DiscoveryStop("page_limit", "limited", False)
 REPETITION_LIMIT_REACHED = DiscoveryStop("repeated_content", "partial", False)
-# An empty listing is far likelier a site or filter problem than an empty source.
 NOTHING_DISCOVERED = DiscoveryStop("nothing_discovered", "partial", False)
-# Listings that move between pages mid-crawl can be skipped without any page error.
 SHORT_OF_SOURCE_TOTAL = DiscoveryStop("short_of_source_total", "partial", False)

@@ -174,7 +174,9 @@ class BaankNetScraper(BaseScraper):
 
     def _discovery_filters(self) -> dict[str, JsonValue]:
         return request_builder.discovery_filters(self.source_config)
+    
 
+    # Visits search pages, counts how many auctions exist, and exits. Does not fetch detail pages or photos.
     def discover(
         self,
         *,
@@ -182,7 +184,7 @@ class BaankNetScraper(BaseScraper):
         on_page_listings: Callable[[list[BaankNetListingRef], int], None] | None = None,
         on_page_accepted: Callable[[int], None] | None = None,
     ) -> DiscoveryRunResult:
-        """Walk listing pages one at a time and emit listing references."""
+        # Walk listing pages one at a time and emit listing references.
         return discovery_walk.discover(
             self,
             start_page=start_page,
@@ -190,18 +192,20 @@ class BaankNetScraper(BaseScraper):
             on_page_accepted=on_page_accepted,
         )
 
+    # The Production Producer
     def enumerate_inventory(
         self,
         *,
         should_continue: Callable[[], bool] | None = None,
     ) -> list[AuctionSubmission]:
-        """Discover listings and enqueue property IDs; workers process the queue."""
+        # Discover listings and enqueue property IDs; workers process the queue.
         return self._execute_crawl(
             should_continue=should_continue,
             drain_queue=False,
             collect=False,
         )
 
+    # The Local / Test Runner
     def scrape(
         self,
         *,
@@ -249,6 +253,7 @@ class BaankNetScraper(BaseScraper):
 
         return identity.resolve_run_identity(self, checkpoint_store)
 
+    # After each search page is scanned, this method atomically saves the new progress
     def _advance_checkpoint_after_enumeration(
         self,
         checkpoint_store: CheckpointStore,
@@ -429,7 +434,8 @@ class BaankNetScraper(BaseScraper):
     ) -> CrawlRunIdentity:
 
         return identity.attach_worker_identity(self, checkpoint_store, client_run_id)
-
+    
+    # Initializes the worker listener
     def open_worker_session(
         self,
         client_run_id: str,
@@ -437,7 +443,7 @@ class BaankNetScraper(BaseScraper):
         queue: PropertyWorkQueue,
         shutdown: ShutdownFlag,
     ) -> WorkerRunSession:
-        """Attach to an in-flight crawl run and process its queued properties."""
+         # Attach to an in-flight crawl run and process its queued properties."""
         checkpoint_store = self._create_checkpoint_store()
         identity = self._attach_worker_identity(checkpoint_store, client_run_id)
 
@@ -513,7 +519,7 @@ class BaankNetScraper(BaseScraper):
         client_run_id: str | None,
         queue_processor: PropertyWorkQueueProcessor | None = None,
     ) -> None:
-        """Submit whatever is still buffered once the page loop has ended."""
+        # Submit whatever is still buffered once the page loop has ended.
         run_finalization.drain_trailing_batches(
             self,
             batch_buffer,
@@ -635,7 +641,7 @@ class BaankNetScraper(BaseScraper):
         return run_finalization.batch_run_state(self)
 
     def crawl_scope(self) -> dict[str, JsonValue]:
-        """Scope identity used to match checkpoints and batches to this config."""
+        # Scope identity used to match checkpoints and batches to this config."""
         return request_builder.crawl_scope(self.source_config)
 
     def _batch_crawl_scope(self) -> dict[str, JsonValue]:
@@ -754,7 +760,7 @@ class BaankNetScraper(BaseScraper):
         return extract_properties(body)
 
     def _try_map_item(self, item: dict[str, JsonValue]) -> AuctionSubmission | None:
-        """Map listing `_source` only. Production mapping uses assemble_mapped_record."""
+        # Map listing `_source` only. Production mapping uses assemble_mapped_record.
         return listing_pipeline.parse_listing_only(self, item)
 
     def _assemble_mapped_record(
@@ -764,7 +770,7 @@ class BaankNetScraper(BaseScraper):
         *,
         snapshot: BaankNetSourceSnapshot | None = None,
     ) -> AuctionSubmission | None:
-        """Fetch property-detail then detail, then map with listing as fallback."""
+        # Fetch property-detail then detail, then map with listing as fallback.
         return listing_pipeline.assemble_mapped_record(
             self,
             listing,

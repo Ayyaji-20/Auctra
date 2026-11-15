@@ -1,4 +1,4 @@
-"""Classify a BaankNet listing as property, vehicle, or machinery."""
+# Classify a BaankNet listing as property, vehicle, or machinery.
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ class AssetKindClassifier(Protocol):
 
 
 class RegexAssetKindClassifier:
-    """Real-estate types stay property; type 5 / unknown are scanned for movable assets."""
+    #Real-estate types stay property; type 5 / unknown are scanned for movable assets.
 
     def classify(self, *sources: dict[str, JsonValue] | None) -> AssetKindDecision:
         type_id = resolve_property_type_id(*sources)
@@ -91,7 +91,7 @@ def wire_asset_class(kind: AssetKind) -> AssetClassWire:
 
 
 def classify_asset_text(text: str) -> tuple[AssetKind, str | None]:
-    """Match keywords in listing text. Machinery takes priority over vehicle."""
+    # Match keywords in listing text. Machinery takes priority over vehicle.
     machinery = _MACHINERY_PATTERN.search(text)
     if machinery is not None:
         return "machinery", f"keyword:{machinery.group(0).casefold()}"

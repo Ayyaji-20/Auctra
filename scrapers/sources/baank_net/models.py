@@ -6,6 +6,7 @@ from typing import Literal
 
 from utils.json_types import JsonValue
 
+#LifeCycle status of a crawl
 RunState = Literal["running", "complete", "limited", "partial", "failed", "aborted"]
 
 

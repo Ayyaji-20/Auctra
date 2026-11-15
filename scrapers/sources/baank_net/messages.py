@@ -24,7 +24,8 @@ class PropertyWorkItem:
 
     def is_enumeration_complete(self) -> bool:
         return self.kind == KIND_ENUMERATION_COMPLETE
-
+    
+    # Converts the Python dataclass into a clean dictionary.
     def to_wire(self) -> JsonObject:
         payload: JsonObject = {
             "schemaVersion": self.schema_version,
@@ -41,6 +42,7 @@ class PropertyWorkItem:
             payload["enumerationIsComplete"] = self.enumeration_is_complete
         return payload
 
+    # When the worker pulls a message from SQS, this validates every single field
     @classmethod
     def from_wire(cls, payload: JsonObject) -> PropertyWorkItem:
         schema_version = payload.get("schemaVersion")
@@ -74,7 +76,8 @@ class PropertyWorkItem:
             kind=kind,
             listing=listing,
         )
-
+    
+    # Parses and validates the "enumeration_complete" payload.
     @classmethod
     def _from_enumeration_complete(
         cls,
@@ -123,7 +126,7 @@ class ReceivedWorkItem:
     receive_count: int
     raw_body: str
 
-
+# Converts the raw text string pulled from AWS SQS into a  PropertyWorkItem
 def parse_message_body(body: str) -> PropertyWorkItem:
     try:
         loaded: object = json.loads(body)

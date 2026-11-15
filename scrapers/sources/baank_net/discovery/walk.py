@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from scrapers.sources.baank_net.scraper import BaankNetScraper
 
 
+# Initializes or restores live discovery progress counters from a prior checkpoint.
 def start_discovery_progress(
     scraper: BaankNetScraper,
     *,
@@ -48,6 +49,7 @@ def start_discovery_progress(
     return DiscoveryProgress(start_page=initial_page)
 
 
+# Compiles current progress into a DiscoveryRunResult and publishes it to the scraper instance.
 def publish_discovery(
     scraper: BaankNetScraper,
     progress: DiscoveryProgress,
@@ -78,6 +80,7 @@ def publish_discovery(
     return result
 
 
+# Updates the scraper's in-progress discovery state after each page is processed.
 def publish_running_discovery(
     scraper: BaankNetScraper,
     progress: DiscoveryProgress,
@@ -96,6 +99,7 @@ def publish_running_discovery(
     )
 
 
+# Sends the POST search request for a specific page and parses its response envelope.
 def fetch_discovery_page(
     scraper: BaankNetScraper,
     page: int,
@@ -115,6 +119,7 @@ def fetch_discovery_page(
     return scraper._parse_discovery_page(response.body, page)
 
 
+# Deduplicates page listings, enqueues work items to SQS, and increments discovery metrics.
 def absorb_discovery_page(
     scraper: BaankNetScraper,
     crawl_run: CrawlRunState,
@@ -163,6 +168,7 @@ def absorb_discovery_page(
     )
 
 
+# Checks if the walk has reached configured page limits or exhausted available pages.
 def resolve_discovery_stop(
     scraper: BaankNetScraper,
     page_result: DiscoveryPageResult,
@@ -179,6 +185,7 @@ def resolve_discovery_stop(
     return None
 
 
+# Iterates sequentially through search pages with anomaly retries and repetition safeguards.
 def walk_discovery_pages(
     scraper: BaankNetScraper,
     crawl_run: CrawlRunState,
@@ -274,6 +281,7 @@ def walk_discovery_pages(
         page = crawl_run.next_discovery_page(page)
 
 
+# Logs the final summary metrics when a discovery run finishes.
 def log_discovery_finished(
     scraper: BaankNetScraper,
     result: DiscoveryRunResult,
@@ -290,6 +298,7 @@ def log_discovery_finished(
     )
 
 
+# Public entry point that initializes run state and executes a full discovery crawl.
 def discover(
     scraper: BaankNetScraper,
     *,
@@ -307,6 +316,7 @@ def discover(
     )
 
 
+# Restores completed pages and enqueued IDs from an existing active checkpoint.
 def seed_progress_from_resume(scraper: BaankNetScraper) -> DiscoveryProgress | None:
     checkpoint = scraper.last_checkpoint
     if checkpoint is None or not scraper._active_client_run_id:
@@ -322,6 +332,7 @@ def seed_progress_from_resume(scraper: BaankNetScraper) -> DiscoveryProgress | N
     )
 
 
+# Wraps the page walk with timers, anomaly bounds checks, and exception handlers.
 def walk_listing_discovery(
     scraper: BaankNetScraper,
     *,
@@ -411,6 +422,7 @@ def walk_listing_discovery(
         raise
 
 
+# Maps an uncaught ScrapeError into a standardized machine-readable stop reason code.
 def stop_reason_for_error(exc: ScrapeError) -> str:
     message = str(exc).lower()
     if "http request failed" in message:

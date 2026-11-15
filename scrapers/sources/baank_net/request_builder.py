@@ -1,4 +1,4 @@
-"""Build BaankNet request headers, payloads, and crawl-scope filters."""
+# Build BaankNet request headers, payloads, and crawl-scope filters.
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from scrapers.sources.baank_net.constants import LISTING_PAGE_URL, SITE_ORIGIN
 from scrapers.sources.baank_net.urls import source_detail_url
 from utils.json_types import JsonValue
 
-
+# To Make requests Look Like a Real Browser
 def listing_headers() -> dict[str, str]:
     return {
         "User-Agent": (
@@ -20,7 +20,7 @@ def listing_headers() -> dict[str, str]:
         "Referer": LISTING_PAGE_URL,
     }
 
-
+# Used when downloading binary files
 def cdn_binary_headers() -> dict[str, str]:
     return {
         "User-Agent": listing_headers()["User-Agent"],
@@ -29,14 +29,13 @@ def cdn_binary_headers() -> dict[str, str]:
     }
 
 
+# When fetching a property's detail page
 def detail_headers(property_detail_id: str) -> dict[str, str]:
     return {
         "Accept": "application/json",
         "Origin": SITE_ORIGIN,
         "Referer": source_detail_url(property_detail_id),
     }
-
-
 
 
 def launch_scope_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
@@ -51,7 +50,7 @@ def launch_scope_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
 
 
 def persistent_filters(config: BaankNetConfig) -> dict[str, JsonValue]:
-    """City/bank filters that identify a crawl."""
+    # City/bank filters that identify a crawl.
     filters = launch_scope_filters(config)
     if config.city_name is not None:
         filters["cityName"] = config.city_name
@@ -75,7 +74,8 @@ def listing_payload(config: BaankNetConfig, page: int | None = None) -> JsonValu
 
 
 def crawl_scope(config: BaankNetConfig) -> dict[str, JsonValue]:
-    """Scope identity used to match checkpoints and batches to this config."""
+    # cope identity used to match checkpoints and batches to this config.
+    
     scope: dict[str, JsonValue] = {
         "pageSize": config.page_size,
         "startPage": config.start_page,
