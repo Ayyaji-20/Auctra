@@ -47,7 +47,7 @@ class SqsConfig:
     dead_letter_queue_name: str | None = None
     send_max_attempts: int = 5
 
-
+# Translates low-level Amazon exceptions into our clean domain errors
 def _map_error(exc: Exception) -> QueueError:
     if isinstance(exc, QueueError):
         return exc
@@ -60,7 +60,7 @@ def _map_error(exc: Exception) -> QueueError:
         return TransientQueueError(f"{code}: {exc}")
     return TransientQueueError(str(exc))
 
-
+# helper to extract the AWS error code string
 def _error_code(exc: Exception) -> str:
     if isinstance(exc, botocore.exceptions.ClientError):
         return str(exc.response.get("Error", {}).get("Code", ""))
@@ -68,7 +68,7 @@ def _error_code(exc: Exception) -> str:
 
 
 class SqsQueue:
-    """MessageQueue over AWS SQS (or LocalStack). Built from explicit config, not app settings."""
+    # MessageQueue over AWS SQS (or LocalStack).
 
     def __init__(
         self,
@@ -135,11 +135,14 @@ class SqsQueue:
                 pending = [pending[i] for i in failed_ids]
                 self._sleep_before_retry(attempt, f"{len(failed_ids)} entries failed")
 
+    # Exponential Backoff with Jitter
     def _sleep_before_retry(self, attempt: int, detail: str) -> None:
         delay = min(2.0 ** (attempt - 1), 8.0) + random.uniform(0.1, 0.5)
         _logger.warning("SQS send retry in %.1fs (attempt %d): %s", delay, attempt, detail)
         time.sleep(delay)
+    
 
+    
     def receive(
         self, *, max_messages: int, wait_seconds: int, visibility_seconds: int
     ) -> list[RawMessage]:

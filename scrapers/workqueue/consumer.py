@@ -24,14 +24,14 @@ __all__ = [
     "run_consumer",
 ]
 
-_MAX_VISIBILITY_SECONDS = 43_200
+_MAX_VISIBILITY_SECONDS = 43_200 # 12 hours (AWS SQS absolute maximum visibility timeout)
 
 
 class StopReason(str, Enum):
-    SHUTDOWN = "shutdown"
-    IDLE = "idle"
-    OWNERSHIP_LOST = "ownership_lost"
-    QUEUE_FAILED = "queue_failed"
+    SHUTDOWN = "shutdown" # Requested a graceful shutdown
+    IDLE = "idle"  # No messages were found in the queue for too long
+    OWNERSHIP_LOST = "ownership_lost" #Heartbeating failed too many times
+    QUEUE_FAILED = "queue_failed" #SQS Error  
 
 
 class Shutdown(Protocol):
@@ -317,5 +317,5 @@ def run_consumer(
     shutdown: Shutdown,
     logger: logging.Logger,
 ) -> StopReason:
-    """Receive and hand messages to `handler` until shutdown, idle limit or a fatal queue error."""
+    #Receive and hand messages to `handler` until shutdown, idle limit or a fatal queue error.
     return _Consumer(queue, handler, settings, shutdown, logger).run()

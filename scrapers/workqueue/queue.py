@@ -37,8 +37,8 @@ class RawMessage:
 
 @dataclass(frozen=True)
 class QueueDepth:
-    visible: int
-    in_flight: int
+    visible: int  # Messages waiting in the queue to be picked up
+    in_flight: int #  Messages currently being processed by workers
 
 
 class MessageQueue(Protocol):

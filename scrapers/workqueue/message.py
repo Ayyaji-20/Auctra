@@ -45,17 +45,17 @@ class Hold:
 SettleOutcome = Done | Retry | DeadLetter
 Outcome = Done | Retry | DeadLetter | Hold
 
-
+#Whenever a worker asks the queue for work, it receives a Message object.
 @dataclass(frozen=True)
 class Message:
     message_id: str
     body: str
-    receive_count: int
+    receive_count: int  #Tracks how many times workers have attempted this message. If a message keeps crashing workers, SQS uses this count to detect poison pills.
     sent_at: datetime | None
     is_last_attempt: bool
     receipt_handle: str = field(repr=False)
     _settle: Callable[[Message, SettleOutcome], None] = field(repr=False, compare=False)
 
     def settle(self, outcome: SettleOutcome) -> None:
-        """Finish a held message. The first settle wins; later calls are ignored."""
+        # Resolves a Hold message when long-running background tasks finish.
         self._settle(self, outcome)
