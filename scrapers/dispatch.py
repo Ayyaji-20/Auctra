@@ -8,7 +8,15 @@ from scrapers.supervisor.cli import main as supervisor_main
 
 
 def dispatch(source_name: str, *, argv: list[str] | None = None) -> None:
-    module_path = SOURCES.get(normalize_source_name(source_name))
+    normalized = normalize_source_name(source_name)
+    module_path = next(
+        (
+            path
+            for name, path in SOURCES.items()
+            if name == source_name or normalize_source_name(name) == normalized
+        ),
+        None,
+    )
     if module_path is None:
         known = ", ".join(available_sources())
         raise SystemExit(f"Unknown source {source_name!r}. Known sources: {known}")
