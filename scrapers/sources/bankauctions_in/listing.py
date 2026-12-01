@@ -10,46 +10,6 @@ TABLE_CLASS = "v3_notice"
 logger = get_logger(SOURCE_NAME)
 
 
-def save_views(rows, fetch_page, path, done=None, on_saved=None):
-    # Read each View page that is not already saved, and store the fields in one JSON file.
-    pages = _load_pages(path)
-    saved_ids = {_page_key(page) for page in pages}
-    done = {str(listing_id) for listing_id in (done or [])}
-    for row in rows:
-        if not isinstance(row, dict):
-            logger.warning("Skipping a listing row that is not an object")
-            continue
-        listing_id = row.get("listing_id")
-        url = row.get("url")
-        if not url:
-            logger.warning("Skipping a listing with no url: %s", listing_id)
-            continue
-        key = str(listing_id or url)
-        if key in saved_ids:
-            logger.info("Detail page already saved for %s", key)
-            if on_saved is not None and key not in done:
-                on_saved(key)
-            continue
-        page = _ViewParser()
-        try:
-            logger.info("Fetching the detail page %s", url)
-            page.feed(fetch_page(url))
-        except Exception as exc:
-            logger.warning("Detail page failed for %s: %s", url, exc)
-            continue
-        if not page.fields:
-            logger.warning("Detail page has no auction table: %s", url)
-            continue
-        pages.append(
-            {"listing_id": listing_id, "url": url, "fields": page.fields, "links": page.links}
-        )
-        saved_ids.add(key)
-        atomic_write_json(path, pages)
-        if on_saved is not None:
-            on_saved(key)
-        logger.info("Saved the results in %s", path)
-
-
 def _load_pages(path):
     # Keep details already written so a resumed run does not wipe the file.
     file_path = Path(path)
@@ -126,3 +86,20 @@ class _ViewParser(HTMLParser):
         # Collect the text inside the current cell.
         if self._in_cell:
             self._text.append(data)
+
+
+def save_one_view(html, listing_id, url, path) -> dict | None:
+    # Parse one View page and append it. A page already in the file is returned as it was saved.
+    page = _ViewParser()
+    page.feed(html)
+    if not page.fields:
+        return None
+    pages = _load_pages(path)
+    key = str(listing_id or url)
+    for saved in pages:
+        if _page_key(saved) == key and isinstance(saved, dict):
+            return saved
+    saved = {"listing_id": listing_id, "url": url, "fields": page.fields, "links": page.links}
+    pages.append(saved)
+    atomic_write_json(path, pages)
+    return saved

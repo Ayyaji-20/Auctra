@@ -1,4 +1,5 @@
 # Each enabled source starts a listener and a daemon: python run.py scrapers
 scrapers:
   baanknet: true
+  bankauctions_in: true
   c1bankeauction: true
