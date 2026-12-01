@@ -1,0 +1,11 @@
+{
+  "contractVersion": "1.0",
+  "endedAt": "2026-08-15T09:00:00Z",
+  "lastAttemptedSequence": 3,
+  "lastAcknowledgedSequence": 2,
+  "error": {
+    "code": "SOURCE_RETRY_EXHAUSTED",
+    "message": "Safe summary without secrets",
+    "retryable": false
+  }
+}

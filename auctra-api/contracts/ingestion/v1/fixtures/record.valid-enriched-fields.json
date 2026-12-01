@@ -1,0 +1,84 @@
+{
+  "recordKey": "BAANKNET:295517",
+  "sourceRecordId": "295517",
+  "sourcePropertyId": "UBINBLRARB8281",
+  "sourceUrl": "https://baanknet.com/property-detail/295517",
+  "observedAt": "2026-08-24T11:40:57Z",
+  "identity": {
+    "strategy": "SOURCE_ID",
+    "fallbackFingerprint": null,
+    "fingerprintVersion": null
+  },
+  "hashes": {
+    "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hashVersion": "1"
+  },
+  "property": {
+    "propertyType": "RESIDENTIAL",
+    "subType": "Flat",
+    "title": "2 BHK Flat for sale in Garden Residency",
+    "description": "Schedule A Property...",
+    "possessionStatus": "Symbolic",
+    "ownershipType": "Freehold",
+    "titleDeedType": "Registered Sale Deed",
+    "address": {
+      "line1": "Schedule A Property...",
+      "locality": "Bommasandra",
+      "district": "Bengaluru Urban",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "postalCode": "560099",
+      "country": "IN"
+    },
+    "area": { "value": "1089.00", "unit": "SQ_FT" },
+    "builtUpArea": { "value": "1089.00", "unit": "SQ_FT" },
+    "carpetArea": null,
+    "latitude": "12.805252",
+    "longitude": "77.677005",
+    "nearestLandmark": "Delta Bommasandra Metro Station",
+    "isCorner": null,
+    "facing": "E",
+    "furnishing": "Unfurnished",
+    "floor": "1",
+    "totalFloors": null,
+    "unitsOnFloor": null,
+    "rooms": 2,
+    "bathrooms": 2,
+    "carParking": 1,
+    "amenities": ["Reserved Parking", "Kids Play Area"],
+    "projectName": "Garden Residency",
+    "developerName": null,
+    "ageOfConstruction": null,
+    "waterAvailability": "Available",
+    "electricityStatus": null,
+    "highlights": null,
+    "symbolicPossessionOn": "2026-06-18",
+    "physicalPossessionOn": null
+  },
+  "auction": {
+    "bankName": "Union Bank of India",
+    "bankBranch": "ARB BENGALURU-580007",
+    "bankAddress": "LIC BUILDING...",
+    "branchIfsc": null,
+    "reservePrice": { "amount": "3485000.00", "currency": "INR" },
+    "emdAmount": null,
+    "emdStartsAt": null,
+    "emdDeadlineAt": null,
+    "auctionStartsAt": "2026-09-10T05:30:00Z",
+    "auctionEndsAt": null,
+    "inspectionAt": null,
+    "inspectionEndsAt": null,
+    "status": "SCHEDULED",
+    "legalAction": "Under SARFAESI",
+    "sourceAuctionId": null
+  },
+  "documents": [
+    {
+      "documentType": "PHOTO",
+      "originalFilename": "property-front.jpg",
+      "url": "https://cdn.example.invalid/front.jpg",
+      "isPrimary": true
+    }
+  ]
+}

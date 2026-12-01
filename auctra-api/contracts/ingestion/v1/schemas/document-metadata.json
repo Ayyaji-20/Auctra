@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "documentType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "sourceReferences": {
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sourceDocumentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "sourceUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "subjectScope": {
+                "type": "string",
+                "const": "PROPERTY"
+              }
+            },
+            "required": ["sourceDocumentId", "sourceUrl", "subjectScope"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sourceDocumentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "sourceUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "subjectScope": {
+                "type": "string",
+                "const": "AUCTION"
+              },
+              "sourceAuctionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              }
+            },
+            "required": [
+              "sourceDocumentId",
+              "sourceUrl",
+              "subjectScope",
+              "sourceAuctionId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "sourceUrl": {
+      "type": "string",
+      "format": "uri"
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "originalFilename": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "mimeType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "checksumSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "storageBucket": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "storageKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "byteSize": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "isPrimary": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["documentType"],
+  "additionalProperties": false
+}

@@ -1,0 +1,12 @@
+Auctra property alerts
+
+Hello,
+
+Here is your latest property alert.
+
+{{propertiesList}}
+
+To update your search criteria frequency, visit Auctra.
+To unsubscribe from this newsletter: {{unsubscribeUrl}}
+
+— The Auctra Team

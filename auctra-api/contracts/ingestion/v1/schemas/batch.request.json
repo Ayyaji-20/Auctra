@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "batchId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "records": {
+      "minItems": 1,
+      "type": "array",
+      "items": {}
+    }
+  },
+  "required": ["contractVersion", "batchId", "sequence", "records"],
+  "additionalProperties": false
+}

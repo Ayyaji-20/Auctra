@@ -1,0 +1,12 @@
+{
+  "contractVersion": "1.0",
+  "clientRunId": "16f64af4-b6dc-4bd2-86d7-bb25e277f798",
+  "mode": "TARGETED",
+  "scope": {
+    "city": "Bengaluru",
+    "bank": "Union Bank",
+    "pageLimit": 10
+  },
+  "startedAt": "2026-08-15T08:30:00Z",
+  "scraperVersion": "git-sha-or-release"
+}

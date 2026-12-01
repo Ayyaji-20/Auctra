@@ -1,0 +1,22 @@
+{
+  "recordKey": "BAANKNET:SPARSE",
+  "sourceRecordId": "SPARSE",
+  "sourcePropertyId": null,
+  "sourceUrl": "https://example.invalid/listing/SPARSE",
+  "observedAt": "2026-08-15T08:31:00Z",
+  "identity": {
+    "strategy": "SOURCE_ID",
+    "fallbackFingerprint": null,
+    "fingerprintVersion": null
+  },
+  "hashes": {
+    "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hashVersion": "1"
+  },
+  "property": {
+    "subType": "Others"
+  },
+  "auction": {},
+  "documents": []
+}

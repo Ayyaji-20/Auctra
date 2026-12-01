@@ -1,0 +1,87 @@
+{
+  "contractVersion": "1.0",
+  "batchId": "batch-dup-001",
+  "sequence": 1,
+  "records": [
+    {
+      "recordKey": "BAANKNET:BN123",
+      "sourceRecordId": "BN123",
+      "sourcePropertyId": null,
+      "sourceUrl": "https://example.invalid/listing/BN123",
+      "observedAt": "2026-08-15T08:31:00Z",
+      "identity": {
+        "strategy": "SOURCE_ID",
+        "fallbackFingerprint": null,
+        "fingerprintVersion": null
+      },
+      "hashes": {
+        "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "hashVersion": "1"
+      },
+      "property": {
+        "propertyType": "OTHER",
+        "title": null,
+        "description": null,
+        "address": {
+          "line1": "source address",
+          "city": "Bengaluru",
+          "state": "Karnataka",
+          "postalCode": null,
+          "country": "IN"
+        },
+        "area": { "value": "1200.00", "unit": "SQ_FT" }
+      },
+      "auction": {
+        "bankName": "Union Bank",
+        "bankBranch": null,
+        "reservePrice": { "amount": "5500000.00", "currency": "INR" },
+        "emdAmount": null,
+        "auctionStartsAt": "2026-09-10T05:30:00Z",
+        "auctionEndsAt": null,
+        "status": "SCHEDULED"
+      },
+      "documents": []
+    },
+    {
+      "recordKey": "BAANKNET:BN123",
+      "sourceRecordId": "BN123-alt",
+      "sourcePropertyId": null,
+      "sourceUrl": "https://example.invalid/listing/BN123-alt",
+      "observedAt": "2026-08-15T08:32:00Z",
+      "identity": {
+        "strategy": "SOURCE_ID",
+        "fallbackFingerprint": null,
+        "fingerprintVersion": null
+      },
+      "hashes": {
+        "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "hashVersion": "1"
+      },
+      "property": {
+        "propertyType": "OTHER",
+        "title": null,
+        "description": null,
+        "address": {
+          "line1": "duplicate key record",
+          "city": "Bengaluru",
+          "state": "Karnataka",
+          "postalCode": null,
+          "country": "IN"
+        },
+        "area": { "value": "1200.00", "unit": "SQ_FT" }
+      },
+      "auction": {
+        "bankName": "Union Bank",
+        "bankBranch": null,
+        "reservePrice": { "amount": "5500000.00", "currency": "INR" },
+        "emdAmount": null,
+        "auctionStartsAt": "2026-09-10T05:30:00Z",
+        "auctionEndsAt": null,
+        "status": "SCHEDULED"
+      },
+      "documents": []
+    }
+  ]
+}

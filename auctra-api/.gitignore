@@ -1,0 +1,10 @@
+node_modules
+dist/
+.env
+logs/
+*.log
+.DS_Store
+/src/generated/prisma
+postman/
+NOTES.md
+note.md

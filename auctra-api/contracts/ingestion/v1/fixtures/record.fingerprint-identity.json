@@ -1,0 +1,40 @@
+{
+  "recordKey": "BAANKNET:FP-001",
+  "sourceRecordId": null,
+  "sourcePropertyId": null,
+  "sourceUrl": "https://example.invalid/listing/fingerprint-001",
+  "observedAt": "2026-08-15T08:31:00Z",
+  "identity": {
+    "strategy": "FINGERPRINT",
+    "fallbackFingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+    "fingerprintVersion": "1"
+  },
+  "hashes": {
+    "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hashVersion": "1"
+  },
+  "property": {
+    "propertyType": "OTHER",
+    "title": null,
+    "description": null,
+    "address": {
+      "line1": "fingerprint fallback address",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "postalCode": null,
+      "country": "IN"
+    },
+    "area": { "value": "1200.00", "unit": "SQ_FT" }
+  },
+  "auction": {
+    "bankName": "Union Bank",
+    "bankBranch": null,
+    "reservePrice": { "amount": "5500000.00", "currency": "INR" },
+    "emdAmount": null,
+    "auctionStartsAt": "2026-09-10T05:30:00Z",
+    "auctionEndsAt": null,
+    "status": "SCHEDULED"
+  },
+  "documents": []
+}

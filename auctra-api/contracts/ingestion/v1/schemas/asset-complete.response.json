@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "assetId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "storageBucket": {
+      "type": "string"
+    },
+    "storageKey": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "const": "COMPLETED"
+    },
+    "byteSize": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "checksumSha256": {
+      "type": "string"
+    },
+    "completedAt": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "assetId",
+    "storageBucket",
+    "storageKey",
+    "status",
+    "byteSize",
+    "checksumSha256",
+    "completedAt"
+  ],
+  "additionalProperties": false
+}

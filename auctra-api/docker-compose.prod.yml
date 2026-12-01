@@ -1,0 +1,156 @@
+# Server deployment: compiled API, no watchers or bind mounts.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Same project name and volumes as docker-compose.yml, so data carries over.
+# Run only one of the two files at a time.
+name: auctra-api
+
+x-api: &api
+  image: auctra-api:prod
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: runtime
+  env_file: .env
+  environment: &api-environment
+    DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    ELASTICSEARCH_URL: http://elasticsearch:9200
+    S3_ENDPOINT: ${S3_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+    S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:4566}
+    AWS_SQS_ENDPOINT: ${AWS_SQS_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+    AWS_SES_ENDPOINT: ${AWS_SES_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+    NEWSLETTER_PROCESSING_QUEUE: newsletter-processing-queue
+    NEWSLETTER_EMAIL_QUEUE: newsletter-email-queue
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - api_logs:/app/logs
+  init: true
+  restart: unless-stopped
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    image: auctra-postgres:17-cron
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_cron"
+      - "-c"
+      - "cron.database_name=${POSTGRES_DB}"
+    # Reachable from this machine only (e.g. an SSH tunnel), not the internet.
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # Applies pending migrations, then exits; the API starts after it succeeds.
+  migrate:
+    image: auctra-api:tools
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: tools
+    env_file: .env
+    environment: *api-environment
+    command: npx prisma migrate deploy
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Ops scripts, run on demand:
+  #   docker compose -f docker-compose.prod.yml run --rm tools npm run index:workflow
+  tools:
+    image: auctra-api:tools
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: tools
+    profiles: ['tools']
+    env_file: .env
+    environment: *api-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *api
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/healthz > /dev/null || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  # Uploads finished daily log files from the shared logs volume to S3.
+  log-shipper:
+    <<: *api
+    command: node dist/workers/logShipper.worker.js
+    depends_on:
+      api:
+        condition: service_healthy
+
+  newsletter-processing-worker:
+    <<: *api
+    profiles: ['newsletter']
+    command: node dist/workers/newsletterProcessing.worker.js
+    depends_on:
+      api:
+        condition: service_healthy
+
+  newsletter-email-worker:
+    <<: *api
+    profiles: ['newsletter']
+    command: node dist/workers/newsletterEmail.worker.js
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  elasticsearch_data:
+  api_logs:

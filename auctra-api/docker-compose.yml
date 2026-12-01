@@ -1,0 +1,151 @@
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    image: auctra-postgres:17-cron
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_cron"
+      - "-c"
+      - "cron.database_name=${POSTGRES_DB}"
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    env_file: .env
+    environment: &api-environment
+      # Inside Compose, use service DNS names (not localhost)
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      S3_ENDPOINT: ${S3_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:4566}
+      AWS_SQS_ENDPOINT: ${AWS_SQS_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+      AWS_SES_ENDPOINT: ${AWS_SES_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+      AWS_SNS_ENDPOINT: ${AWS_SNS_ENDPOINT_DOCKER:-http://host.docker.internal:4566}
+      NEWSLETTER_PROCESSING_QUEUE: newsletter-processing-queue
+      NEWSLETTER_EMAIL_QUEUE: newsletter-email-queue
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - .:/app
+      - api_node_modules:/app/node_modules
+      - api_logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    command: sh -c "npm ci && npx prisma generate && npx prisma migrate deploy && npm run dev"
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/healthz > /dev/null || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
+
+  # Ships rotated API log files to S3 and the auctra-logs index (the API no longer does it in-process).
+  log-shipper:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    env_file: .env
+    environment: *api-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - .:/app
+      - api_node_modules:/app/node_modules
+      - api_logs:/app/logs
+    depends_on:
+      api:
+        condition: service_healthy
+    command: npm run worker:log-shipper
+    init: true
+    restart: unless-stopped
+
+  newsletter-processing-worker:
+    profiles: ['newsletter']
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    env_file: .env
+    environment: *api-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - .:/app
+      - api_node_modules:/app/node_modules
+      - api_logs:/app/logs
+    depends_on:
+      api:
+        condition: service_healthy
+    command: npm run worker:newsletter-processing
+    init: true
+    restart: unless-stopped
+
+  newsletter-email-worker:
+    profiles: ['newsletter']
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    env_file: .env
+    environment: *api-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - .:/app
+      - api_node_modules:/app/node_modules
+      - api_logs:/app/logs
+    depends_on:
+      api:
+        condition: service_healthy
+    command: npm run worker:newsletter-email
+    init: true
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  elasticsearch_data:
+  api_node_modules:
+  api_logs:

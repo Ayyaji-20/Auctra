@@ -1,0 +1,34 @@
+{
+  "recordKey": "BAANKNET:BN123",
+  "sourceRecordId": "BN123",
+  "sourcePropertyId": null,
+  "sourceUrl": "https://example.invalid/listing/BN123",
+  "observedAt": "2026-08-15T08:31:00Z",
+  "identity": {
+    "strategy": "SOURCE_ID",
+    "fallbackFingerprint": null,
+    "fingerprintVersion": null
+  },
+  "hashes": {
+    "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hashVersion": "1"
+  },
+  "property": {
+    "propertyType": "OTHER",
+    "address": {
+      "line1": "source address",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "country": "IN"
+    },
+    "area": null
+  },
+  "auction": {
+    "bankName": "Union Bank",
+    "reservePrice": { "amount": "5500000.00", "currency": "INR" },
+    "auctionStartsAt": "2026-09-10T05:30:00Z",
+    "status": "SCHEDULED"
+  },
+  "documents": []
+}

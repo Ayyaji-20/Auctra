@@ -1,0 +1,79 @@
+{
+  "recordKey": "BAANKNET:BN123",
+  "sourceRecordId": "BN123",
+  "sourcePropertyId": null,
+  "sourceUrl": "https://example.invalid/listing/BN123",
+  "observedAt": "2026-08-15T08:31:00Z",
+  "identity": {
+    "strategy": "SOURCE_ID",
+    "fallbackFingerprint": null,
+    "fingerprintVersion": null
+  },
+  "hashes": {
+    "listingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "auctionHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "hashVersion": "1"
+  },
+  "property": {
+    "propertyType": "OTHER",
+    "title": null,
+    "description": null,
+    "address": {
+      "line1": "source address",
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "postalCode": null,
+      "country": "IN"
+    },
+    "area": {
+      "value": "1200.00",
+      "unit": "SQ_FT"
+    },
+    "isLoanAvailable": false
+  },
+  "auction": {
+    "bankName": "Union Bank",
+    "bankBranch": null,
+    "reservePrice": {
+      "amount": "5500000.00",
+      "currency": "INR"
+    },
+    "emdAmount": null,
+    "auctionStartsAt": "2026-09-10T05:30:00Z",
+    "auctionEndsAt": null,
+    "status": "SCHEDULED",
+    "sourceAuctionId": "368955",
+    "generalOfficerName": "General officer example",
+    "generalOfficerDesignation": "Manager",
+    "incrementPrice": {
+      "amount": "10000.00",
+      "currency": "INR"
+    },
+    "incrementPriceDuringExtension": {
+      "amount": "10000.00",
+      "currency": "INR"
+    },
+    "extensionTriggerWindowMinutes": 10,
+    "extensionDurationMinutes": 10
+  },
+  "documents": [
+    {
+      "documentType": "NOTICE",
+      "sourceUrl": "https://example.invalid/notice.pdf",
+      "originalFilename": "sale-notice.pdf",
+      "mimeType": "application/pdf",
+      "checksumSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "storageBucket": "example-ingestion",
+      "storageKey": "example/notice.pdf",
+      "byteSize": 123,
+      "sourceReferences": [
+        {
+          "subjectScope": "AUCTION",
+          "sourceAuctionId": "368955",
+          "sourceDocumentId": "368955:notice",
+          "sourceUrl": "https://example.invalid/notice.pdf"
+        }
+      ]
+    }
+  ]
+}

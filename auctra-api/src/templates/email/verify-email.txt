@@ -1,0 +1,11 @@
+Hello {{displayName}},
+
+Thank you for creating an account with Auctra ({{email}}).
+
+Please verify your email address by opening the link below. This link expires in 7 days.
+
+{{verificationUrl}}
+
+If you did not sign up for an Auctra account, you can safely ignore this email.
+
+— Auctra

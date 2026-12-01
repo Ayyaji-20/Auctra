@@ -1,0 +1,42 @@
+<a href="/properties/{{publicId}}" class="property-card-link">
+  <article class="property-card">
+    <div class="property-card-media">
+      {{#if thumbnailUrl}}
+        <img 
+          src="{{thumbnailUrl}}" 
+          alt="{{title}}" 
+          loading="lazy" 
+          onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=600&auto=format&fit=crop&q=80';"
+        >
+      {{else}}
+        <img 
+          src="https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=600&auto=format&fit=crop&q=80" 
+          alt="{{title}}" 
+          loading="lazy"
+        >
+      {{/if}}
+      
+      <!-- Watchlist Button -->
+      <button type="button" class="card-heart-button" aria-label="Save to Watchlist" onclick="event.preventDefault()" >
+      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+       <path d="M0 22C0 9.84974 9.84974 0 22 0V0C34.1503 0 44 9.84974 44 22V22C44 34.1503 34.1503 44 22 44V44C9.84974 44 0 34.1503 0 22V22Z" fill="#0A0B0F"/>
+       <path d="M22 28.6668C22 28.6668 15.3333 24.6251 15.3333 19.7085C15.3296 18.9314 15.5673 18.1725 16.0136 17.5364C16.4599 16.9004 17.0928 16.4187 17.8248 16.1579C18.5568 15.8971 19.3516 15.8702 20.0996 16.0808C20.8475 16.2914 21.5116 16.7291 22 17.3335C22.4883 16.7291 23.1524 16.2914 23.9003 16.0808C24.6483 15.8702 25.4432 15.8971 26.1751 16.1579C26.9071 16.4187 27.54 16.9004 27.9863 17.5364C28.4326 18.1725 28.6704 18.9314 28.6666 19.7085C28.6666 24.6251 22 28.6668 22 28.6668Z" stroke-width="2.08333" stroke-linecap="round" stroke-linejoin="round" stroke="#F4F4F7"/>
+      </svg>
+
+    </button>
+      
+    </div>
+
+
+
+    <div class="property-card-body">
+      <h3 class="property-card-title">{{title}}</h3>
+      <div class="property-card-location">
+        {{#if address.locality}}{{address.locality}}, {{/if}}{{address.city}}
+      </div>
+      <div class="property-card-price">
+        <span class="price-value" data-currency="{{currency}}" data-price="{{reservePrice}}">{{currency}} {{reservePrice}}</span>
+      </div>
+    </div>
+  </article>
+</a>

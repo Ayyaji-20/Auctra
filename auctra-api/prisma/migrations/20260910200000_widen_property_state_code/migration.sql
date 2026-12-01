@@ -1,0 +1,1 @@
+ALTER TABLE "properties" ALTER COLUMN "state_code" SET DATA TYPE VARCHAR(80);

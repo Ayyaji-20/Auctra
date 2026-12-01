@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bank Auctions in {{location.name}}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    {{> styles}}
+</head>
+<body>
+    {{> header}}
+
+    <main>
+        <!-- Hero Section -->
+        <section class="hero-section">
+            <h1 class="hero-title">Bank Auctions · <span class="hero-accent">{{location.name}}</span></h1>
+        </section>
+
+        <!-- Search & Filter Bar -->
+        {{> search-bar}}
+
+        <!-- Highlights / Ways In -->
+        <div id="ways-in-section">
+        <h2 class="section-title ways-in-title">ways <em>in</em></h2>
+        <section class="ways-in-grid">
+            <div class="way-card way-card-blue">
+                <div class="way-card-icon">
+                    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M7.9875 2.475C8.26402 2.22202 8.62522 2.08173 9 2.08173C9.37478 2.08173 9.73598 2.22202 10.0125 2.475L15.2625 7.125C15.5775 7.41 15.75 7.8 15.75 8.2275V14.25C15.75 14.6478 15.592 15.0294 15.3107 15.3107C15.0294 15.592 14.6478 15.75 14.25 15.75H3.75C3.35218 15.75 2.97064 15.592 2.68934 15.3107C2.40804 15.0294 2.25 14.6478 2.25 14.25V8.2275C2.25 7.8 2.4225 7.4025 2.7375 7.125L7.9875 2.475ZM8.25 8.0625V9.9375H6.375V11.625H8.25V13.5H9.9375V11.625H11.8125V9.9375H9.9375V8.0625H8.25Z" fill-rule="evenodd" clip-rule="evenodd" fill="#B4C6FF"/>
+                    </svg>
+                </div>
+                <span class="way-card-label">New in market</span>
+                <span class="way-card-number">{{highlights.newInMarket.count}}</span>
+                <span class="way-card-sub">in the last {{highlights.newInMarket.periodDays}} days</span>
+            </div>
+        </section>
+    </div>
+
+        <!-- Featured Auctions Section -->
+        <section class="featured-auctions-section">
+            <div class="section-header">
+                <div>
+                <h2 class="section-title" id="auctions-heading">all auctions</h2>
+                <p class="section-sub" id="auctions-count">{{auctions.total}} auctions across India</p>
+                </div>
+            </div>
+
+            {{> sort-controls}}
+                 
+         <div class="search-status-banner" id="search-status-banner" aria-live="polite" hidden></div>
+
+
+            <div class="property-list" id="property-list" data-location="{{location.slug}}">
+                {{#each auctions.items}}
+                {{> property-card}}
+                {{else}}
+                <p class="empty-state">No auctions available right now.</p>
+                {{/each}}
+            </div>
+        
+            <div class="view-all-wrapper" id="view-all-wrapper">
+                <a href="/properties" class="view-all-btn">View all {{auctions.total}} auctions &rarr;</a>
+            </div>
+           <template id="property-card-template">
+              {{> property-card}}
+          </template>
+        </section>
+    </main>
+
+    {{> footer}}
+    {{> bottom-nav}}
+    {{> scripts}}
+</body>
+</html>

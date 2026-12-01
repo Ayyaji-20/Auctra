@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{title}} - Auctra</title>
+  {{> styles}}
+</head>
+<body>
+  {{> header}}
+
+  <main>
+    <a href="/" class="back-link" onclick="if(history.length>1) {history.back();return false;}">&larr; Back to all auctions</a>
+
+    <!-- Property Header -->
+    <section style="margin-bottom: 24px;">
+      {{#if highlights}}
+        <span class="detail-badge">{{highlights}}</span>
+      {{/if}}
+      <h1 class="page-title" style="margin-top: 8px;">{{title}}</h1>
+      <p class="page-sub" style="margin-bottom: 0;">
+        {{#if address.locality}}{{address.locality}}, {{/if}}{{address.city}}, {{address.stateCode}}
+        {{#if location.district}} &bull; {{location.district}} District{{/if}}
+      </p>
+    </section>
+
+    <!-- Photos Gallery -->
+    {{#if photos.length}}
+      <section class="detail-card">
+        <h2>Photos ({{photos.length}})</h2>
+        <div style="display: flex; gap: 16px; overflow-x: auto; padding-bottom: 8px;">
+          {{#each photos}}
+            <img 
+              src="{{url}}" 
+              alt="Property Photo" 
+              style="border-radius: 12px; height: 220px; min-width: 280px; object-fit: cover;"
+              loading="lazy"
+            >
+          {{/each}}
+        </div>
+      </section>
+    {{/if}}
+
+    <!-- About / Description -->
+    {{#if description}}
+      <section class="detail-card">
+        <h2>About This Property</h2>
+        <p style="color: #d4d4d8; line-height: 1.6; margin: 0;">{{description}}</p>
+      </section>
+    {{/if}}
+
+    <div class="detail-grid">
+      <!-- Left Column -->
+      <div>
+        <!-- Auction Pricing & Timeline -->
+        <section class="detail-card">
+          <h2>Auction Details</h2>
+          <ul class="detail-list">
+            <li><strong>Reserve Price</strong> <span style="font-size: 1.1rem; font-weight: 700; color: #ffffff;">{{auction.currency}} {{auction.reservePrice}}</span></li>
+            {{#if auction.emdAmount}}
+              <li><strong>EMD Amount</strong> <span>{{auction.currency}} {{auction.emdAmount}}</span></li>
+            {{/if}}
+            {{#if auction.incrementPrice}}
+              <li><strong>Bid Increment</strong> <span>{{auction.currency}} {{auction.incrementPrice}}</span></li>
+            {{/if}}
+            {{#if auction.status}}
+              <li><strong>Status</strong> <span style="text-transform: uppercase; font-weight: 600; color: #8be5b6;">{{auction.status}}</span></li>
+            {{/if}}
+            {{#if auction.startsAt}}
+              <li><strong>Auction Starts</strong> <span>{{auction.startsAt}}</span></li>
+            {{/if}}
+            {{#if auction.endsAt}}
+              <li><strong>Auction Ends</strong> <span>{{auction.endsAt}}</span></li>
+            {{/if}}
+            {{#if auction.emdStartsAt}}
+              <li><strong>EMD Submissions Open</strong> <span>{{auction.emdStartsAt}}</span></li>
+            {{/if}}
+            {{#if auction.emdDeadlineAt}}
+              <li><strong>EMD Last Date</strong> <span>{{auction.emdDeadlineAt}}</span></li>
+            {{/if}}
+            {{#if auction.inspectionAt}}
+              <li><strong>Inspection Date</strong> <span>{{auction.inspectionAt}}</span></li>
+            {{/if}}
+            {{#if auction.inspectionEndsAt}}
+              <li><strong>Inspection Ends</strong> <span>{{auction.inspectionEndsAt}}</span></li>
+            {{/if}}
+            {{#if auction.noticeDate}}
+              <li><strong>Notice Date</strong> <span>{{auction.noticeDate}}</span></li>
+            {{/if}}
+            {{#if auction.extensionDurationMinutes}}
+              <li><strong>Auto-Extension</strong> <span>{{auction.extensionDurationMinutes}} mins (within last {{auction.extensionTriggerWindowMinutes}}m)</span></li>
+            {{/if}}
+          </ul>
+        </section>
+
+        <!-- Bank & Authorised Officer Details -->
+        <section class="detail-card">
+          <h2>Bank & Officer Information</h2>
+          <ul class="detail-list">
+            {{#if auction.bankName}}
+              <li><strong>Bank Name</strong> <span>{{auction.bankName}}</span></li>
+            {{/if}}
+            {{#if auction.bankBranch}}
+              <li><strong>Branch</strong> <span>{{auction.bankBranch}}</span></li>
+            {{/if}}
+            {{#if auction.branchIfsc}}
+              <li><strong>IFSC Code</strong> <span>{{auction.branchIfsc}}</span></li>
+            {{/if}}
+            {{#if auction.bankAddress}}
+              <li><strong>Bank Address</strong> <span>{{auction.bankAddress}}</span></li>
+            {{/if}}
+            {{#if auction.generalOfficerName}}
+              <li><strong>Authorised Officer</strong> <span>{{auction.generalOfficerName}}</span></li>
+            {{/if}}
+            {{#if auction.generalOfficerDesignation}}
+              <li><strong>Designation</strong> <span>{{auction.generalOfficerDesignation}}</span></li>
+            {{/if}}
+          </ul>
+        </section>
+
+        <!-- Possession & Legal Status -->
+        <section class="detail-card">
+          <h2>Possession & Legal</h2>
+          <ul class="detail-list">
+            {{#if possessionStatus}}
+              <li><strong>Possession Status</strong> <span>{{possessionStatus}}</span></li>
+            {{/if}}
+            {{#if auction.legalAction}}
+              <li><strong>Legal Action</strong> <span>{{auction.legalAction}}</span></li>
+            {{/if}}
+            {{#if ownershipType}}
+              <li><strong>Ownership Type</strong> <span>{{ownershipType}}</span></li>
+            {{/if}}
+            {{#if titleDeedType}}
+              <li><strong>Title Deed Type</strong> <span>{{titleDeedType}}</span></li>
+            {{/if}}
+            {{#if symbolicPossessionOn}}
+              <li><strong>Symbolic Possession Date</strong> <span>{{symbolicPossessionOn}}</span></li>
+            {{/if}}
+            {{#if physicalPossessionOn}}
+              <li><strong>Physical Possession Date</strong> <span>{{physicalPossessionOn}}</span></li>
+            {{/if}}
+          </ul>
+        </section>
+      </div>
+
+      <!-- Right Column -->
+      <div>
+        <!-- Property Specifications -->
+        <section class="detail-card">
+          <h2>Property Specifications</h2>
+          <ul class="detail-list">
+            {{#if propertyType}}
+              <li><strong>Property Type</strong> <span>{{propertyType}}</span></li>
+            {{/if}}
+            {{#if subType}}
+              <li><strong>Sub-Type</strong> <span>{{subType}}</span></li>
+            {{/if}}
+            {{#if assetClass}}
+              <li><strong>Asset Class</strong> <span>{{assetClass}}</span></li>
+            {{/if}}
+            {{#if specs.builtUpArea}}
+              <li><strong>Built-up Area</strong> <span>{{specs.builtUpArea.value}} {{specs.builtUpArea.unit}}</span></li>
+            {{/if}}
+            {{#if specs.carpetArea}}
+              <li><strong>Carpet Area</strong> <span>{{specs.carpetArea.value}} {{specs.carpetArea.unit}}</span></li>
+            {{/if}}
+            {{#if area}}
+              <li><strong>Total Area</strong> <span>{{area.value}} {{area.unit}}</span></li>
+            {{/if}}
+            {{#if specs.rooms}}
+              <li><strong>Rooms / BHK</strong> <span>{{specs.rooms}}</span></li>
+            {{/if}}
+            {{#if specs.bathrooms}}
+              <li><strong>Bathrooms</strong> <span>{{specs.bathrooms}}</span></li>
+            {{/if}}
+            {{#if specs.carParking}}
+              <li><strong>Car Parking</strong> <span>{{specs.carParking}} slot(s)</span></li>
+            {{/if}}
+            {{#if specs.floor}}
+              <li><strong>Floor</strong> <span>{{specs.floor}}{{#if specs.totalFloors}} of {{specs.totalFloors}}{{/if}}</span></li>
+            {{/if}}
+            {{#if specs.facing}}
+              <li><strong>Facing</strong> <span>{{specs.facing}}</span></li>
+            {{/if}}
+            {{#if specs.furnishing}}
+              <li><strong>Furnishing</strong> <span>{{specs.furnishing}}</span></li>
+            {{/if}}
+            {{#if specs.projectName}}
+              <li><strong>Project</strong> <span>{{specs.projectName}}</span></li>
+            {{/if}}
+            {{#if specs.developerName}}
+              <li><strong>Developer</strong> <span>{{specs.developerName}}</span></li>
+            {{/if}}
+            {{#if specs.ageOfConstruction}}
+              <li><strong>Age of Construction</strong> <span>{{specs.ageOfConstruction}}</span></li>
+            {{/if}}
+            {{#if specs.waterAvailability}}
+              <li><strong>Water Availability</strong> <span>{{specs.waterAvailability}}</span></li>
+            {{/if}}
+            {{#if specs.electricityStatus}}
+              <li><strong>Electricity Status</strong> <span>{{specs.electricityStatus}}</span></li>
+            {{/if}}
+            {{#if location.nearestLandmark}}
+              <li><strong>Nearest Landmark</strong> <span>{{location.nearestLandmark}}</span></li>
+            {{/if}}
+            {{#if location.surveyNumber}}
+              <li><strong>Survey / Plot No.</strong> <span>{{location.surveyNumber}}</span></li>
+            {{/if}}
+            {{#if location.unitNumber}}
+              <li><strong>Unit Number</strong> <span>{{location.unitNumber}}</span></li>
+            {{/if}}
+          </ul>
+
+          <!-- Amenities (if available) -->
+          {{#if specs.amenities.length}}
+            <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #1f2024;">
+              <strong style="color: #a1a1aa; font-size: 0.9rem; display: block; margin-bottom: 8px;">Amenities:</strong>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                {{#each specs.amenities}}
+                  <span class="amenity-pill">{{this}}</span>
+                {{/each}}
+              </div>
+            </div>
+          {{/if}}
+        </section>
+
+        <!-- Documents & Attachments -->
+        {{#if documents.length}}
+          <section class="detail-card">
+            <h2>Documents & Sale Notice ({{documents.length}})</h2>
+            <ul class="detail-list">
+              {{#each documents}}
+                <li>
+                  <a href="{{url}}" target="_blank" style="color: #60a5fa; text-decoration: underline; word-break: break-all;">
+                    {{filename}} &nearr;
+                  </a>
+                </li>
+              {{/each}}
+            </ul>
+          </section>
+        {{/if}}
+      </div>
+    </div>
+  </main>
+
+  {{> footer}}
+</body>
+</html>

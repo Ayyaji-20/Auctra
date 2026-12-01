@@ -1,0 +1,1314 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum IdentityStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("identity_status")
+}
+
+enum UserType {
+  CUSTOMER
+  ADMIN
+
+  @@map("user_type")
+}
+
+model User {
+  id              String         @id @default(uuid()) @db.Uuid
+  email           String?         @unique @db.VarChar(255)
+  phone           String?         @unique @map("phone") @db.VarChar(20)
+  passwordHash    String?        @map("password_hash")
+  displayName     String?         @map("display_name") @db.VarChar(200)
+  userType        UserType       @default(CUSTOMER) @map("user_type")
+  isEmailVerified Boolean        @default(false) @map("is_email_verified")
+  isPhoneVerified Boolean        @default(false) @map("is_phone_verified")
+  emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz(3)
+  phoneVerifiedAt DateTime?      @map("phone_verified_at") @db.Timestamptz(3)
+  status          IdentityStatus @default(ACTIVE)
+  lastLoginAt     DateTime?      @map("last_login_at") @db.Timestamptz(3)
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  groupMemberships          UserGroupMember[]     @relation("UserGroupMemberUser")
+  groupAssignmentsMade      UserGroupMember[]     @relation("UserGroupMemberAssignedBy")
+  permissionAssignmentsMade UserGroupPermission[] @relation("UserGroupPermissionAssignedBy")
+  sourcesCreated            Source[]              @relation("SourceCreatedBy")
+  sourcesUpdated            Source[]              @relation("SourceUpdatedBy")
+  scrapersCreated           Scraper[]             @relation("ScraperCreatedBy")
+  scrapersUpdated           Scraper[]             @relation("ScraperUpdatedBy")
+  credentialsCreated        ScraperCredential[]   @relation("ScraperCredentialCreatedBy")
+  humanSessions             HumanSession[]
+  passwordResetTokens       PasswordResetToken[]
+  emailVerificationTokens   EmailVerificationToken[]
+  newsletterSubscription    NewsletterSubscription?
+  authIdentities AuthIdentity[]
+  propertiesCreated         Property[]            @relation("PropertyCreatedBy")
+  propertiesUpdated         Property[]            @relation("PropertyUpdatedBy")
+  propertiesArchived        Property[]            @relation("PropertyArchivedBy")
+  propertiesPublished       Property[]            @relation("PropertyPublishedBy")
+  propertiesUnpublished     Property[]            @relation("PropertyUnpublishedBy")
+  sourceListingsCreated     SourceListing[]       @relation("SourceListingCreatedBy")
+  sourceListingsUpdated     SourceListing[]       @relation("SourceListingUpdatedBy")
+  sourceListingsArchived    SourceListing[]       @relation("SourceListingArchivedBy")
+  auctionsCancelled         Auction[]             @relation("AuctionCancelledBy")
+  propertyDocumentsCreated  PropertyDocument[]    @relation("PropertyDocumentCreatedBy")
+  propertyDocumentsUpdated  PropertyDocument[]    @relation("PropertyDocumentUpdatedBy")
+  propertyDocumentsRejected PropertyDocument[]    @relation("PropertyDocumentRejectedBy")
+  auditEventsAsActor        AuditEvent[]          @relation("AuditEventActorUser")
+  approvalStepsDecided      ReviewCaseApprovalStep[] @relation("ReviewCaseApprovalStepDecidedBy")
+  propertySelections UserPropertySelection[]
+  
+
+  @@map("users")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Text
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
+}
+
+model UserGroup {
+  id          String         @id @default(uuid()) @db.Uuid
+  code        String         @unique @db.VarChar(80)
+  name        String         @db.VarChar(120)
+  description String?
+  status      IdentityStatus @default(ACTIVE)
+  version     Int            @default(1)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members                 UserGroupMember[]
+  permissions             UserGroupPermission[]
+  approverGroups          ApproverGroup[]
+  reviewCaseApprovalSteps ReviewCaseApprovalStep[]
+
+  @@map("user_groups")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(100)
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  groups UserGroupPermission[]
+
+  @@map("permissions")
+}
+
+model UserGroupMember {
+  userId     String   @map("user_id") @db.Uuid
+  groupId    String   @map("group_id") @db.Uuid
+  assignedBy String?  @map("assigned_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user           User      @relation("UserGroupMemberUser", fields: [userId], references: [id])
+  group          UserGroup @relation(fields: [groupId], references: [id])
+  assignedByUser User?     @relation("UserGroupMemberAssignedBy", fields: [assignedBy], references: [id])
+
+  @@id([userId, groupId])
+  @@map("user_group_members")
+}
+
+model UserGroupPermission {
+  groupId      String   @map("group_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  assignedBy   String?  @map("assigned_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  group          UserGroup  @relation(fields: [groupId], references: [id])
+  permission     Permission @relation(fields: [permissionId], references: [id])
+  assignedByUser User?      @relation("UserGroupPermissionAssignedBy", fields: [assignedBy], references: [id])
+
+  @@id([groupId, permissionId])
+  @@map("user_group_permissions")
+}
+
+enum SourceStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("source_status")
+}
+
+enum ScraperStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("scraper_status")
+}
+
+enum CredentialStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+
+  @@map("credential_status")
+}
+
+enum PrincipalType {
+  HUMAN
+  SCRAPER
+  PUBLIC
+
+  @@map("principal_type")
+}
+
+enum IdempotencyState {
+  IN_PROGRESS
+  COMPLETED
+
+  @@map("idempotency_state")
+}
+
+enum CrawlRunMode {
+  INVENTORY
+  TARGETED
+  DEVELOPMENT
+
+  @@map("crawl_run_mode")
+}
+
+enum CrawlRunStatus {
+  STARTED
+  RECEIVING
+  COMPLETED
+  FAILED
+
+  @@map("crawl_run_status")
+}
+
+enum IngestionAssetKind {
+  DOCUMENT
+  PHOTO
+  SOURCE_SNAPSHOT
+
+  @@map("ingestion_asset_kind")
+}
+
+enum IngestionAssetUploadStatus {
+  PENDING
+  COMPLETED
+
+  @@map("ingestion_asset_upload_status")
+}
+
+enum IngestionAssetSourceOrigin {
+  SCRAPED
+  ADMIN
+
+  @@map("ingestion_asset_source_origin")
+}
+
+enum CandidateStatus {
+  VALID
+  INVALID
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  DUPLICATE
+
+  @@map("candidate_status")
+}
+
+enum AssetClass {
+  PROPERTY
+  VEHICLE
+  MACHINERY
+
+  @@map("asset_class")
+}
+
+enum ObservationResolution {
+  NEW_UNLINKED
+  NEW_BOOTSTRAPPED
+  EXISTING_UNCHANGED
+  EXISTING_CHANGED
+  REACTIVATED
+
+  @@map("observation_resolution")
+}
+
+enum ReviewCaseType {
+  CREATE
+  UPDATE
+  REACTIVATION
+  CROSS_SOURCE_ENRICHMENT
+
+  @@map("review_case_type")
+}
+
+enum ReviewCaseStatus {
+  OPEN
+  APPROVED
+  REJECTED
+  SUPERSEDED
+
+  @@map("review_case_status")
+}
+
+enum CandidateQueueDisposition {
+  QUEUE
+  HIDDEN_DUPLICATE
+  RESOLVED
+
+  @@map("candidate_queue_disposition")
+}
+
+enum CatalogueActionIntent {
+  CREATE
+  UPDATE
+  NO_CHANGE
+
+  @@map("catalogue_action_intent")
+}
+
+enum ApprovalStepStatus {
+  BLOCKED
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+
+  @@map("approval_step_status")
+}
+
+enum ApprovalSignoffKind {
+  APPROVED
+  CARRIED_FORWARD
+
+  @@map("approval_signoff_kind")
+}
+
+enum ReviewSubjectKind {
+  PROPERTY
+  AUCTION
+
+  @@map("review_subject_kind")
+}
+
+
+
+enum SessionStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+
+  @@map("session_status")
+}
+
+model Source {
+  id          String       @id @default(uuid()) @db.Uuid
+  code        String       @unique @db.VarChar(50)
+  name        String       @db.VarChar(150)
+  baseUrl     String       @map("base_url")
+  description String?
+  status      SourceStatus @default(ACTIVE)
+  version     Int          @default(1)
+  createdById String?      @map("created_by") @db.Uuid
+  updatedById String?      @map("updated_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy      User?           @relation("SourceCreatedBy", fields: [createdById], references: [id])
+  updatedBy      User?           @relation("SourceUpdatedBy", fields: [updatedById], references: [id])
+  scrapers       Scraper[]
+  crawlRuns      CrawlRun[]
+  sourceListings SourceListing[]
+
+  @@map("sources")
+}
+
+model Scraper {
+  id                      String        @id @default(uuid()) @db.Uuid
+  sourceId                String        @map("source_id") @db.Uuid
+  code                    String        @db.VarChar(80)
+  name                    String        @db.VarChar(150)
+  description             String?
+  contractVersion         String        @default("1.0") @map("contract_version") @db.VarChar(20)
+  status                  ScraperStatus @default(ACTIVE)
+  version                 Int           @default(1)
+  nextRunAt               DateTime?     @map("next_run_at") @db.Timestamptz(3)
+  scheduleIntervalSeconds Int           @default(86400) @map("schedule_interval_seconds")
+  createdById             String        @map("created_by") @db.Uuid
+  updatedById             String        @map("updated_by") @db.Uuid
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  source                Source                 @relation(fields: [sourceId], references: [id])
+  createdBy             User                   @relation("ScraperCreatedBy", fields: [createdById], references: [id])
+  updatedBy             User                   @relation("ScraperUpdatedBy", fields: [updatedById], references: [id])
+  credentials           ScraperCredential[]
+  crawlRuns             CrawlRun[]
+  idempotencyRecords    IdempotencyRecord[]
+  ingestionAssetUploads IngestionAssetUpload[]
+  auditEventsAsActor    AuditEvent[]           @relation("AuditEventActorScraper")
+
+  @@unique([sourceId, code])
+  @@index([sourceId, status])
+  @@map("scrapers")
+}
+
+model ScraperCredential {
+  id          String           @id @default(uuid()) @db.Uuid
+  scraperId   String           @map("scraper_id") @db.Uuid
+  keyId       String           @unique @map("key_id") @db.VarChar(100)
+  secretHash  String           @map("secret_hash")
+  status      CredentialStatus @default(ACTIVE)
+  issuedAt    DateTime         @default(now()) @map("issued_at") @db.Timestamptz(3)
+  expiresAt   DateTime?        @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt  DateTime?        @map("last_used_at") @db.Timestamptz(3)
+  revokedAt   DateTime?        @map("revoked_at") @db.Timestamptz(3)
+  createdById String           @map("created_by") @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  scraper   Scraper @relation(fields: [scraperId], references: [id])
+  createdBy User    @relation("ScraperCredentialCreatedBy", fields: [createdById], references: [id])
+
+  @@index([scraperId, status])
+  @@map("scraper_credentials")
+}
+
+model CrawlRun {
+  id                   String         @id @default(uuid()) @db.Uuid
+  scraperId            String         @map("scraper_id") @db.Uuid
+  sourceId             String         @map("source_id") @db.Uuid
+  clientRunId          String         @map("client_run_id") @db.VarChar(120)
+  contractVersion      String         @map("contract_version") @db.VarChar(20)
+  scraperVersion       String?        @map("scraper_version") @db.VarChar(120)
+  runMode              CrawlRunMode   @map("run_mode")
+  scope                Json           @db.JsonB
+  status               CrawlRunStatus @default(STARTED)
+  isComplete           Boolean        @default(false) @map("is_complete")
+  lastSequence         Int            @default(0) @map("last_sequence")
+  receivedCount        Int            @default(0) @map("received_count")
+  validCount           Int            @default(0) @map("valid_count")
+  invalidCount         Int            @default(0) @map("invalid_count")
+  discoveredCount      Int?           @map("discovered_count")
+  locallyRejectedCount Int?           @map("locally_rejected_count")
+  startedAt            DateTime       @map("started_at") @db.Timestamptz(3)
+  endedAt              DateTime?      @map("ended_at") @db.Timestamptz(3)
+  lastBatchAt          DateTime?      @map("last_batch_at") @db.Timestamptz(3)
+  failureCode          String?        @map("failure_code") @db.VarChar(100)
+  failureSummary       String?        @map("failure_summary")
+  version              Int            @default(1)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  scraper               Scraper                @relation(fields: [scraperId], references: [id])
+  source                Source                 @relation(fields: [sourceId], references: [id])
+  batches               IngestionBatch[]
+  ingestionAssetUploads IngestionAssetUpload[]
+  staleListings         SourceListing[]        @relation("SourceListingStaleSinceRun")
+
+  @@unique([scraperId, clientRunId])
+  @@index([scraperId, startedAt(sort: Desc)])
+  @@index([sourceId, status, startedAt(sort: Desc)])
+  @@map("crawl_runs")
+}
+
+model IdempotencyRecord {
+  id              String           @id @default(uuid()) @db.Uuid
+  principalType   PrincipalType    @map("principal_type")
+  userId          String?          @map("user_id") @db.Uuid
+  scraperId       String?          @map("scraper_id") @db.Uuid
+  publicScopeHash String?          @map("public_scope_hash") @db.Char(64)
+  endpointKey     String           @map("endpoint_key") @db.VarChar(160)
+  idempotencyKey  String           @map("idempotency_key") @db.VarChar(255)
+  requestHash     String           @map("request_hash") @db.Char(64)
+  state           IdempotencyState @default(IN_PROGRESS)
+  responseStatus  Int?             @map("response_status")
+  responseBody    Json?            @map("response_body") @db.JsonB
+  lockedUntil     DateTime?        @map("locked_until") @db.Timestamptz(3)
+  expiresAt       DateTime         @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  scraper Scraper? @relation(fields: [scraperId], references: [id], onDelete: Restrict)
+
+  @@unique([scraperId, endpointKey, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model IngestionBatch {
+  id              String   @id @default(uuid()) @db.Uuid
+  crawlRunId      String   @map("crawl_run_id") @db.Uuid
+  batchId         String   @map("batch_id") @db.VarChar(120)
+  sequence        Int
+  contractVersion String   @map("contract_version") @db.VarChar(20)
+  requestHash     String   @map("request_hash") @db.Char(64)
+  recordCount     Int      @map("record_count")
+  validCount      Int      @map("valid_count")
+  invalidCount    Int      @map("invalid_count")
+  responseBody    Json     @map("response_body") @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  crawlRun   CrawlRun             @relation(fields: [crawlRunId], references: [id], onDelete: Restrict)
+  candidates IngestionCandidate[]
+
+  @@unique([crawlRunId, batchId])
+  @@unique([crawlRunId, sequence])
+  @@index([crawlRunId, createdAt(sort: Desc)])
+  @@map("ingestion_batches")
+}
+
+model IngestionAssetUpload {
+  id               String                     @id @default(uuid()) @db.Uuid
+  crawlRunId       String                     @map("crawl_run_id") @db.Uuid
+  scraperId        String                     @map("scraper_id") @db.Uuid
+  recordKey        String                     @map("record_key") @db.VarChar(160)
+  assetKind        IngestionAssetKind         @map("asset_kind")
+  storageBucket    String                     @map("storage_bucket") @db.VarChar(120)
+  storageKey       String                     @map("storage_key") @db.VarChar(500)
+  checksumSha256   String                     @map("checksum_sha256") @db.Char(64)
+  byteSize         BigInt                     @map("byte_size")
+  mimeType         String                     @map("mime_type") @db.VarChar(120)
+  originalFilename String                     @map("original_filename") @db.VarChar(500)
+  etag             String?                    @map("etag") @db.VarChar(128)
+  sourceUrl          String?                      @map("source_url") @db.Text
+  sourceOrigin       IngestionAssetSourceOrigin   @default(SCRAPED) @map("source_origin")
+  uploadedByUserId   String?                      @map("uploaded_by_user_id") @db.Uuid
+  status             IngestionAssetUploadStatus   @default(PENDING)
+  isDeleted          Boolean                      @default(false) @map("is_deleted")
+  expiresAt        DateTime                   @map("expires_at") @db.Timestamptz(3)
+  completedAt      DateTime?                  @map("completed_at") @db.Timestamptz(3)
+  createdAt        DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  crawlRun CrawlRun @relation(fields: [crawlRunId], references: [id], onDelete: Restrict)
+  scraper  Scraper  @relation(fields: [scraperId], references: [id], onDelete: Restrict)
+
+  @@unique([storageBucket, storageKey])
+  @@index([crawlRunId, recordKey])
+  @@index([scraperId, status])
+  @@index([checksumSha256, isDeleted])
+  @@map("ingestion_asset_uploads")
+}
+
+model IngestionCandidate {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  batchId               String                    @map("batch_id") @db.Uuid
+  recordKey             String                    @map("record_key") @db.VarChar(160)
+  sourceRecordId        String?                   @map("source_record_id") @db.VarChar(255)
+  sourceUrl             String                    @map("source_url") @db.Text
+  observedAt            DateTime                  @map("observed_at") @db.Timestamptz(3)
+  assetClass            AssetClass                @default(PROPERTY) @map("asset_class")
+  status                CandidateStatus           @default(VALID)
+  rawData               Json?                     @map("raw_data") @db.JsonB
+  normalizedData        Json                      @map("normalized_data") @db.JsonB
+  correctedData         Json?                     @map("corrected_data") @db.JsonB
+  identityHash          String?                   @map("identity_hash") @db.Char(64)
+  fallbackIdentityHash  String?                   @map("fallback_identity_hash") @db.Char(64)
+  contentHash           String?                   @map("content_hash") @db.Char(64)
+  linkedPropertyId      String?                   @map("linked_property_id") @db.Uuid
+  linkedSourceListingId String?                   @map("linked_source_listing_id") @db.Uuid
+  observationResolution ObservationResolution?    @map("observation_resolution")
+  reviewCaseId          String?                   @map("review_case_id") @db.Uuid
+  queueDisposition      CandidateQueueDisposition @default(QUEUE) @map("queue_disposition")
+  version               Int                       @default(1)
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  batch               IngestionBatch             @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  reviewCase          ReviewCase?                @relation(fields: [reviewCaseId], references: [id], onDelete: SetNull)
+  validationErrors    CandidateValidationError[]
+  linkedProperty      Property?                  @relation("IngestionCandidateLinkedProperty", fields: [linkedPropertyId], references: [id], onDelete: SetNull)
+  linkedSourceListing SourceListing?             @relation("IngestionCandidateLinkedSourceListing", fields: [linkedSourceListingId], references: [id], onDelete: SetNull)
+
+  @@unique([batchId, recordKey])
+  @@index([status, createdAt])
+  @@index([observationResolution, observedAt(sort: Desc)])
+  @@index([sourceRecordId])
+  @@index([fallbackIdentityHash])
+  @@index([reviewCaseId])
+  @@index([reviewCaseId, identityHash, contentHash])
+  @@index([batchId])
+  @@index([assetClass])
+  @@map("ingestion_candidates")
+}
+
+model ReviewCase {
+  id                    String                @id @default(uuid()) @db.Uuid
+  referenceNumber       BigInt                @unique @default(autoincrement()) @map("reference_number")
+  reviewSubjectKey      String                @map("review_subject_key") @db.VarChar(128)
+  caseType              ReviewCaseType        @map("case_type")
+  status                ReviewCaseStatus      @default(OPEN)
+  catalogueActionIntent CatalogueActionIntent @map("catalogue_action_intent")
+  canonicalPropertyId   String?               @map("canonical_property_id") @db.Uuid
+  propertyFingerprint   String?               @map("property_fingerprint") @db.Char(64)
+  hasPossibleDuplicate  Boolean               @default(false) @map("has_possible_duplicate")
+  recrawlReset          Boolean               @default(false) @map("recrawl_reset")
+  approvalState         Json?                 @map("approval_state") @db.JsonB
+  draftData             Json?                 @map("draft_data") @db.JsonB
+  fieldSelections       Json?                 @map("field_selections") @db.JsonB
+  approvalCycle         Int                   @default(0) @map("approval_cycle")
+  /// Set when a cycle is submitted through the paired property + auction workflow.
+  pairedCycle           Int?                  @map("paired_cycle")
+  /// What the final approval wrote to the catalogue; publication is checked against it.
+  approvalRecord        Json?                 @map("approval_record") @db.JsonB
+  submittedForApprovalAt DateTime?            @map("submitted_for_approval_at") @db.Timestamptz(3)
+  awaitingPublishAt     DateTime?             @map("awaiting_publish_at") @db.Timestamptz(3)
+  version               Int                   @default(1)
+  openedAt              DateTime              @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt              DateTime?             @map("closed_at") @db.Timestamptz(3)
+  createdAt             DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  canonicalProperty Property?            @relation(fields: [canonicalPropertyId], references: [id], onDelete: SetNull)
+  candidates        IngestionCandidate[]
+  approvalSteps     ReviewCaseApprovalStep[]
+  approvalSignoffs  ApprovalSignoff[]
+  retainedApprovals RetainedApproval[]
+
+  // One OPEN case per subject: partial unique index review_cases_open_subject_key_idx
+  @@index([status, openedAt(sort: Desc)])
+  @@index([canonicalPropertyId])
+  @@index([propertyFingerprint])
+  @@index([reviewSubjectKey])
+  @@map("review_cases")
+}
+
+
+model ApproverGroup {
+  id        String   @id @default(uuid()) @db.Uuid
+  level     Int
+  groupId   String   @unique @map("group_id") @db.Uuid
+  required  Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  group UserGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@index([level])
+  @@map("approver_groups")
+}
+
+model ReviewCaseApprovalStep {
+  id          String             @id @default(uuid()) @db.Uuid
+  reviewCaseId String            @map("review_case_id") @db.Uuid
+  cycle       Int
+  level       Int
+  groupId     String             @map("group_id") @db.Uuid
+  status      ApprovalStepStatus
+  decidedById String?            @map("decided_by") @db.Uuid
+  decidedAt   DateTime?          @map("decided_at") @db.Timestamptz(3)
+  reasonCode  String?            @map("reason_code") @db.VarChar(80)
+  reasonNote  String?            @map("reason_note") @db.Text
+  version     Int                @default(1)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reviewCase ReviewCase @relation(fields: [reviewCaseId], references: [id], onDelete: Cascade)
+  group      UserGroup  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  decidedBy  User?      @relation("ReviewCaseApprovalStepDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  signoffs   ApprovalSignoff[]
+
+  @@unique([reviewCaseId, cycle, groupId])
+  @@index([groupId, status])
+  @@index([reviewCaseId, cycle])
+  @@map("review_case_approval_steps")
+}
+
+/// The property and auction an approval step signed off, at that step version.
+model ApprovalSignoff {
+  id                  String              @id @default(uuid()) @db.Uuid
+  reviewCaseId        String              @map("review_case_id") @db.Uuid
+  stepId              String              @map("step_id") @db.Uuid
+  cycle               Int
+  stepVersion         Int                 @map("step_version")
+  kind                ApprovalSignoffKind
+  approvesProperty    Boolean             @map("approves_property")
+  approvesAuction     Boolean             @map("approves_auction")
+  propertySubjectId   String              @map("property_subject_id") @db.Uuid
+  propertyRevision    Int                 @map("property_revision")
+  propertyContentHash String              @map("property_content_hash") @db.Char(64)
+  auctionSubjectId    String              @map("auction_subject_id") @db.Uuid
+  auctionRevision     Int                 @map("auction_revision")
+  auctionContentHash  String              @map("auction_content_hash") @db.Char(64)
+  actorUserId         String?             @map("actor_user_id") @db.Uuid
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reviewCase ReviewCase             @relation(fields: [reviewCaseId], references: [id], onDelete: Cascade)
+  step       ReviewCaseApprovalStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, cycle, stepVersion])
+  @@index([reviewCaseId, cycle])
+  @@map("approval_signoffs")
+}
+
+/// A subject approval reused from an earlier case whose content matched exactly.
+model RetainedApproval {
+  id                    String            @id @default(uuid()) @db.Uuid
+  reviewCaseId          String            @map("review_case_id") @db.Uuid
+  cycle                 Int
+  subjectKind           ReviewSubjectKind @map("subject_kind")
+  subjectId             String            @map("subject_id") @db.Uuid
+  subjectRevision       Int               @map("subject_revision")
+  contentHash           String            @map("content_hash") @db.Char(64)
+  sourceReviewCaseId    String            @map("source_review_case_id") @db.Uuid
+  sourceCycle           Int               @map("source_cycle")
+  sourceSubjectId       String            @map("source_subject_id") @db.Uuid
+  sourceSubjectRevision Int               @map("source_subject_revision")
+  /// [{ groupId, level, actorUserId, decidedAt, sourceStepId }] copied from the source sign-offs.
+  reviewers             Json              @db.JsonB
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reviewCase ReviewCase @relation(fields: [reviewCaseId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewCaseId, cycle, subjectKind])
+  @@map("retained_approvals")
+}
+
+model HumanSession {
+  id               String        @id @default(uuid()) @db.Uuid
+  userId           String        @map("user_id") @db.Uuid
+  refreshTokenHash String        @unique @map("refresh_token_hash") @db.Text
+  status           SessionStatus @default(ACTIVE)
+  expiresAt        DateTime      @map("expires_at") @db.Timestamptz(3)
+  rotatedFromId    String?       @map("rotated_from_id") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime?     @map("last_used_at") @db.Timestamptz(3)
+  revokedAt        DateTime?     @map("revoked_at") @db.Timestamptz(3)
+
+  user        User           @relation(fields: [userId], references: [id])
+  rotatedFrom HumanSession?  @relation("SessionRotation", fields: [rotatedFromId], references: [id])
+  rotations   HumanSession[] @relation("SessionRotation")
+
+  @@index([userId, status])
+  @@index([expiresAt])
+  @@map("human_sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Text
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model AuthRateLimitBucket {
+  key             String   @id @db.VarChar(255)
+  count           Int      @default(0)
+  windowStartedAt DateTime @map("window_started_at") @db.Timestamptz(3)
+  windowEndsAt    DateTime @map("window_ends_at") @db.Timestamptz(3)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("auth_rate_limit_buckets")
+}
+
+model CandidateValidationError {
+  id          String   @id @default(uuid()) @db.Uuid
+  candidateId String   @map("candidate_id") @db.Uuid
+  fieldPath   String   @map("field_path") @db.VarChar(255)
+  code        String   @db.VarChar(100)
+  message     String   @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  candidate IngestionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([candidateId])
+  @@map("candidate_validation_errors")
+}
+
+enum AuditActorType {
+  HUMAN
+  SCRAPER
+  SYSTEM
+
+  @@map("audit_actor_type")
+}
+
+model AuditEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  actorType      AuditActorType @map("actor_type")
+  actorUserId    String?        @map("actor_user_id") @db.Uuid
+  actorScraperId String?        @map("actor_scraper_id") @db.Uuid
+  action         String         @db.VarChar(120)
+  targetType     String         @map("target_type") @db.VarChar(80)
+  targetId       String         @map("target_id") @db.Uuid
+  requestId      String         @map("request_id") @db.VarChar(120)
+  beforeData     Json?          @map("before_data") @db.JsonB
+  afterData      Json?          @map("after_data") @db.JsonB
+  reasonCode     String?        @map("reason_code") @db.VarChar(80)
+  reasonNote     String?        @map("reason_note") @db.Text
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actorUser    User?    @relation("AuditEventActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorScraper Scraper? @relation("AuditEventActorScraper", fields: [actorScraperId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([requestId])
+  @@map("audit_events")
+}
+
+/// Catalogue visibility: DRAFT (internal), ACTIVE (live), ARCHIVED (retired).
+/// Do not add a fourth publication status; the public switch is this field.
+enum PropertyStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+
+  @@map("property_status")
+}
+
+enum PropertyAreaUnit {
+  SQ_FT
+  SQ_M
+  SQ_YARD
+  ACRE
+  HECTARE
+  CENT
+  DECIMAL
+  GUNTHA
+  KANAL
+  MARLA
+  BIGHA
+
+  @@map("property_area_unit")
+}
+
+enum SourceListingStatus {
+  ACTIVE
+  STALE_CANDIDATE
+  ARCHIVED
+
+  @@map("source_listing_status")
+}
+
+enum AuctionStatus {
+  DRAFT
+  SCHEDULED
+  OPEN
+  CLOSED
+  CANCELLED
+
+  @@map("auction_status")
+}
+
+enum DocumentReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("document_review_status")
+}
+
+// One row per address fingerprint; upserting it serializes intakes of that address.
+model PropertyFingerprintLock {
+  fingerprint String   @id @db.Char(64)
+  lockedAt    DateTime @map("locked_at") @db.Timestamptz(3)
+
+  @@map("property_fingerprint_locks")
+}
+
+model Property {
+  id               String            @id @default(uuid()) @db.Uuid
+  publicId         String            @unique @default(uuid()) @map("public_id") @db.Uuid
+  referenceNumber  BigInt            @unique @default(autoincrement()) @map("reference_number")
+  propertyTypeCode String            @map("property_type_code") @db.VarChar(50)
+  assetClass       AssetClass        @default(PROPERTY) @map("asset_class")
+  addressLine      String            @map("address_line") @db.Text
+  locality         String?           @db.VarChar(500)
+  city             String            @db.VarChar(500)
+  district         String?           @db.VarChar(500)
+  stateCode        String            @map("state_code") @db.VarChar(500)
+  postalCode       String?           @map("postal_code") @db.VarChar(20)
+  countryCode      String            @default("IN") @map("country_code") @db.VarChar(2)
+  propertyFingerprint String?         @map("property_fingerprint") @db.Char(64)
+  surveyNumber     String?           @map("survey_number") @db.VarChar(80)
+  unitNumber       String?           @map("unit_number") @db.VarChar(80)
+  latitude         Decimal?          @db.Decimal(9, 6)
+  longitude        Decimal?          @db.Decimal(10, 6)
+  areaValue               Decimal?          @map("area_value") @db.Decimal(18, 2)
+  areaUnit                PropertyAreaUnit? @map("area_unit")
+  possessionStatus        String?           @map("possession_status") @db.VarChar(500)
+  title                   String?           @db.Text
+  description             String?           @db.Text
+  subType                 String?           @map("sub_type") @db.VarChar(500)
+  ownershipType           String?           @map("ownership_type") @db.VarChar(500)
+  ownershipOfProperty     String?           @map("ownership_of_property") @db.VarChar(500)
+  titleDeedType           String?           @map("title_deed_type") @db.VarChar(500)
+  ownerName               String?           @map("owner_name") @db.VarChar(500)
+  borrowerName            String?           @map("borrower_name") @db.VarChar(500)
+  borrowerAddress         String?           @map("borrower_address") @db.Text
+  guarantorName           String?           @map("guarantor_name") @db.VarChar(500)
+  guarantorAddress        String?           @map("guarantor_address") @db.Text
+  builtUpAreaValue        Decimal?          @map("built_up_area_value") @db.Decimal(18, 2)
+  builtUpAreaUnit         PropertyAreaUnit? @map("built_up_area_unit")
+  carpetAreaValue         Decimal?          @map("carpet_area_value") @db.Decimal(18, 2)
+  carpetAreaUnit          PropertyAreaUnit? @map("carpet_area_unit")
+  pricePerSqFeet          Decimal?          @map("price_per_sq_feet") @db.Decimal(18, 2)
+  nearestLandmark         String?           @map("nearest_landmark") @db.VarChar(500)
+  isLoanAvailable Boolean? @map("is_loan_available")
+  isCorner                Boolean?          @map("is_corner")
+  facing                  String?           @db.VarChar(500)
+  furnishing              String?           @db.VarChar(500)
+  floor                   String?           @db.VarChar(500)
+  totalFloors             String?           @map("total_floors") @db.VarChar(500)
+  unitsOnFloor            Int?              @map("units_on_floor")
+  rooms                   Int?
+  bathrooms               Int?
+  carParking              Int?              @map("car_parking")
+  amenities               String[]          @default([])
+  projectName             String?           @map("project_name") @db.VarChar(500)
+  developerName           String?           @map("developer_name") @db.VarChar(500)
+  ageOfConstruction       String?           @map("age_of_construction") @db.VarChar(500)
+  waterAvailability       String?           @map("water_availability") @db.VarChar(500)
+  electricityStatus       String?           @map("electricity_status") @db.VarChar(500)
+  highlights              String?           @db.VarChar(2000)
+  symbolicPossessionOn    DateTime?         @map("symbolic_possession_on") @db.Date
+  physicalPossessionOn    DateTime?         @map("physical_possession_on") @db.Date
+  status                  PropertyStatus    @default(DRAFT)
+  publishedAt           DateTime?      @map("published_at") @db.Timestamptz(3)
+  publishedById         String?        @map("published_by") @db.Uuid
+  unpublishedAt         DateTime?      @map("unpublished_at") @db.Timestamptz(3)
+  unpublishedById       String?        @map("unpublished_by") @db.Uuid
+  unpublishReason       String?        @map("unpublish_reason") @db.Text
+  publicSnapshotVersion Int            @default(1) @map("public_snapshot_version")
+  archivedAt            DateTime?      @map("archived_at") @db.Timestamptz(3)
+  archivedById          String?        @map("archived_by") @db.Uuid
+  archiveReason         String?        @map("archive_reason") @db.Text
+  version               Int            @default(1)
+  createdById           String         @map("created_by") @db.Uuid
+  updatedById           String         @map("updated_by") @db.Uuid
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// Derived from the current auction by database trigger; do not write from application code.
+  currentAuctionId       String?   @map("current_auction_id") @db.Uuid
+  currentAuctionStartsAt DateTime? @map("current_auction_starts_at") @db.Timestamptz(3)
+  currentBankName        String?   @map("current_bank_name") @db.VarChar(500)
+  currentReservePrice    Decimal?  @map("current_reserve_price") @db.Decimal(18, 2)
+  /// Search words from title, address, locality, city, postal code and current bank, filled by the properties_search_text trigger.
+  searchText             Unsupported("tsvector")? @map("search_text")
+
+  createdBy     User  @relation("PropertyCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     User  @relation("PropertyUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  publishedBy   User? @relation("PropertyPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  unpublishedBy User? @relation("PropertyUnpublishedBy", fields: [unpublishedById], references: [id], onDelete: SetNull)
+  archivedBy    User? @relation("PropertyArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+
+  listings         SourceListing[]
+  auctions         Auction[]
+  documents        PropertyDocument[]
+  linkedCandidates IngestionCandidate[] @relation("IngestionCandidateLinkedProperty")
+  reviewCases      ReviewCase[]
+  userSelections UserPropertySelection[]
+
+  locationId    String?  @map("location_id") @db.Uuid
+  location      Location? @relation( fields: [locationId], references: [id], onDelete: SetNull)
+
+  @@index([propertyFingerprint])
+  @@index([city, propertyTypeCode])
+  @@index([postalCode])
+  @@index([status])
+  @@index([assetClass])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "properties_title_trgm_gin_idx")
+  @@index([city(ops: raw("gin_trgm_ops"))], type: Gin, map: "properties_city_trgm_gin_idx")
+  @@index([locality(ops: raw("gin_trgm_ops"))], type: Gin, map: "properties_locality_trgm_gin_idx")
+  @@index([amenities], type: Gin, map: "properties_amenities_gin_idx")
+  @@index([searchText], type: Gin, map: "properties_search_text_gin_idx")
+  @@index([locationId])
+  @@map("properties")
+}
+
+model SourceListing {
+  id                   String              @id @default(uuid()) @db.Uuid
+  sourceId             String              @map("source_id") @db.Uuid
+  propertyId           String              @map("property_id") @db.Uuid
+  sourceRecordId       String?             @map("source_record_id") @db.VarChar(255)
+  sourcePropertyId     String?             @map("source_property_id") @db.VarChar(255)
+  fallbackIdentityHash String?             @map("fallback_identity_hash") @db.Char(64)
+  sourceUrl            String              @map("source_url") @db.Text
+  identityHash         String?             @map("identity_hash") @db.Char(64)
+  contentHash          String?             @map("content_hash") @db.Char(64)
+  status               SourceListingStatus @default(ACTIVE)
+  firstSeenAt          DateTime            @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt           DateTime            @map("last_seen_at") @db.Timestamptz(3)
+  staleSinceRunId      String?             @map("stale_since_run_id") @db.Uuid
+  archivedAt           DateTime?           @map("archived_at") @db.Timestamptz(3)
+  archivedById         String?             @map("archived_by") @db.Uuid
+  archiveReason        String?             @map("archive_reason") @db.Text
+  version              Int                 @default(1)
+  createdById          String              @map("created_by") @db.Uuid
+  updatedById          String              @map("updated_by") @db.Uuid
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  source        Source    @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  property      Property  @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  staleSinceRun CrawlRun? @relation("SourceListingStaleSinceRun", fields: [staleSinceRunId], references: [id], onDelete: SetNull)
+  createdBy     User      @relation("SourceListingCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     User      @relation("SourceListingUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  archivedBy    User?     @relation("SourceListingArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+
+  auctions         Auction[]
+  documents        PropertyDocument[]
+  linkedCandidates IngestionCandidate[] @relation("IngestionCandidateLinkedSourceListing")
+
+  @@index([status])
+  @@index([sourceId, status])
+  @@index([propertyId])
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([status, staleSinceRunId])
+  @@map("source_listings")
+}
+
+model Auction {
+  id                 String        @id @default(uuid()) @db.Uuid
+  publicId           String        @unique @default(uuid()) @map("public_id") @db.Uuid
+  referenceNumber    BigInt        @unique @default(autoincrement()) @map("reference_number")
+  propertyId         String        @map("property_id") @db.Uuid
+  sourceListingId    String        @map("source_listing_id") @db.Uuid
+  sourceAuctionId    String?       @map("source_auction_id") @db.VarChar(255)
+  reservePrice          Decimal       @map("reserve_price") @db.Decimal(18, 2)
+  emdAmount             Decimal?      @map("emd_amount") @db.Decimal(18, 2)
+  indicativeMarketValue Decimal?      @map("indicative_market_value") @db.Decimal(18, 2)
+  currency              String        @default("INR") @db.Char(3)
+  auctionStartsAt    DateTime?     @map("auction_starts_at") @db.Timestamptz(3)
+  auctionEndsAt      DateTime?     @map("auction_ends_at") @db.Timestamptz(3)
+  emdStartsAt        DateTime?     @map("emd_starts_at") @db.Timestamptz(3)
+  emdDeadlineAt      DateTime?     @map("emd_deadline_at") @db.Timestamptz(3)
+  inspectionAt       DateTime?     @map("inspection_at") @db.Timestamptz(3)
+  inspectionEndsAt   DateTime?     @map("inspection_ends_at") @db.Timestamptz(3)
+  noticeDate         DateTime?     @map("notice_date") @db.Date
+  bankName           String?       @map("bank_name") @db.VarChar(500)
+  bankBranch         String?       @map("bank_branch") @db.VarChar(500)
+  bankAddress        String?       @map("bank_address") @db.VarChar(500)
+  branchIfsc         String?       @map("branch_ifsc") @db.VarChar(15)
+  legalAction        String?       @map("legal_action") @db.VarChar(500)
+  generalOfficerName String? @map("general_officer_name") @db.VarChar(500)
+  generalOfficerDesignation String? @map("general_officer_designation") @db.VarChar(500)
+  incrementPrice Decimal? @map("increment_price") @db.Decimal(18, 2)
+  incrementPriceDuringExtension Decimal? @map("increment_price_during_extension") @db.Decimal(18, 2)
+  extensionTriggerWindowMinutes Int? @map("extension_trigger_window_minutes")
+  extensionDurationMinutes Int? @map("extension_duration_minutes")
+  contactName        String?       @map("contact_name") @db.VarChar(500)
+  contactPhone       String?       @map("contact_phone") @db.VarChar(50)
+  status             AuctionStatus @default(DRAFT)
+  cancelledAt        DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById      String?       @map("cancelled_by") @db.Uuid
+  cancellationReason String?       @map("cancellation_reason") @db.Text
+  version            Int           @default(1)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  property      Property      @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  sourceListing SourceListing @relation(fields: [sourceListingId], references: [id], onDelete: Restrict)
+  cancelledBy   User?         @relation("AuctionCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([sourceListingId])
+  @@index([bankName])
+  @@map("auctions")
+}
+
+model PropertyDocument {
+  sourceReferences Json? @map("source_references")
+  id               String               @id @default(uuid()) @db.Uuid
+  publicId         String               @unique @default(uuid()) @map("public_id") @db.Uuid
+  propertyId       String               @map("property_id") @db.Uuid
+  sourceListingId  String?              @map("source_listing_id") @db.Uuid
+  documentType     String               @map("document_type") @db.VarChar(80)
+  originalFilename String               @map("original_filename") @db.VarChar(255)
+  mimeType         String               @map("mime_type") @db.VarChar(120)
+  byteSize         BigInt               @map("byte_size")
+  checksumSha256   String               @map("checksum_sha256") @db.Char(64)
+  storageBucket    String               @map("storage_bucket") @db.VarChar(120)
+  storageKey       String               @map("storage_key") @db.Text
+  reviewStatus     DocumentReviewStatus @default(PENDING) @map("review_status")
+  isPublic         Boolean              @default(false) @map("is_public")
+  isPrimary        Boolean?             @map("is_primary")
+  rejectedAt       DateTime?            @map("rejected_at") @db.Timestamptz(3)
+  rejectedById     String?              @map("rejected_by") @db.Uuid
+  rejectionReason  String?              @map("rejection_reason") @db.Text
+  version          Int                  @default(1)
+  createdById      String               @map("created_by") @db.Uuid
+  updatedById      String               @map("updated_by") @db.Uuid
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  property      Property       @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  sourceListing SourceListing? @relation(fields: [sourceListingId], references: [id], onDelete: SetNull)
+  createdBy     User           @relation("PropertyDocumentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     User           @relation("PropertyDocumentUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  rejectedBy    User?          @relation("PropertyDocumentRejectedBy", fields: [rejectedById], references: [id], onDelete: SetNull)
+
+  @@unique([storageBucket, storageKey])
+  @@map("property_documents")
+}
+
+enum NewsletterSubscriptionStatus {
+  ACTIVE
+  PAUSED
+  UNSUBSCRIBED
+
+  @@map("newsletter_subscription_status")
+}
+
+enum NewsletterCriterionStatus {
+  ENABLED
+  DISABLED
+
+  @@map("newsletter_criterion_status")
+}
+
+enum NewsletterRunStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("newsletter_run_status")
+}
+
+enum NewsletterEmailJobStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  SKIPPED
+  FAILED
+
+  @@map("newsletter_email_job_status")
+}
+
+model NewsletterSubscription {
+  id                      String                       @id @default(uuid()) @db.Uuid
+  userId                  String                       @unique @map("user_id") @db.Uuid
+  status                  NewsletterSubscriptionStatus @default(ACTIVE)
+  intervalDays            Int                          @default(7) @map("interval_days")
+  timezone                String                       @default("Asia/Kolkata") @db.VarChar(64)
+  consentedAt             DateTime                     @map("consented_at") @db.Timestamptz(3)
+  consentTextVersion      String                       @default("v1.0") @map("consent_text_version") @db.VarChar(32)
+  consentSource           String                       @default("web_subscription") @map("consent_source") @db.VarChar(64)
+  consentIpAddress        String?                      @map("consent_ip_address") @db.VarChar(45)
+  nextRunAt               DateTime?                    @map("next_run_at") @db.Timestamptz(3)
+  lastRunAt               DateTime?                    @map("last_run_at") @db.Timestamptz(3)
+  leaseUntilAt            DateTime?                    @map("lease_until_at") @db.Timestamptz(3)
+  unsubscribeTokenVersion Int                          @default(1) @map("unsubscribe_token_version")
+  version                 Int                          @default(1)
+  createdAt               DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                    User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  criteria                NewsletterCriterion[]
+  runs                    NewsletterRun[]
+  emailJobs               NewsletterEmailJob[]
+  deliveries              NewsletterDelivery[]
+
+  @@index([status, nextRunAt])
+  @@index([leaseUntilAt])
+  @@map("newsletter_subscriptions")
+}
+
+model NewsletterCriterion {
+  id             String                    @id @default(uuid()) @db.Uuid
+  subscriptionId String                    @map("subscription_id") @db.Uuid
+  filters        Json                      @db.JsonB
+  status         NewsletterCriterionStatus @default(ENABLED)
+  version        Int                       @default(1)
+  createdAt      DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subscription   NewsletterSubscription    @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, status])
+  @@map("newsletter_criteria")
+}
+
+model NewsletterRun {
+  id             String              @id @default(uuid()) @db.Uuid
+  subscriptionId String              @map("subscription_id") @db.Uuid
+  periodStart    DateTime            @map("period_start") @db.Timestamptz(3)
+  status         NewsletterRunStatus @default(PROCESSING)
+  matchedCount   Int                 @default(0) @map("matched_count")
+  selectedCount  Int                 @default(0) @map("selected_count")
+  startedAt      DateTime            @default(now()) @map("started_at") @db.Timestamptz(3)
+  completedAt    DateTime?           @map("completed_at") @db.Timestamptz(3)
+  error          String?             @db.Text
+
+  subscription   NewsletterSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  deliveries     NewsletterDelivery[]
+  emailJob       NewsletterEmailJob?
+
+  @@unique([subscriptionId, periodStart])
+  @@index([status, startedAt])
+  @@map("newsletter_runs")
+}
+
+model NewsletterEmailJob {
+  id                String                   @id @default(uuid()) @db.Uuid
+  runId             String                   @unique @map("run_id") @db.Uuid
+  subscriptionId    String                   @map("subscription_id") @db.Uuid
+  status            NewsletterEmailJobStatus @default(QUEUED)
+  attemptCount      Int                      @default(0) @map("attempt_count")
+  providerMessageId String?                  @map("provider_message_id") @db.Text
+  errorMessage      String?                  @map("error_message") @db.Text
+  payload           Json?                    @db.JsonB
+  processedAt       DateTime?                @map("processed_at") @db.Timestamptz(3)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  run               NewsletterRun            @relation(fields: [runId], references: [id], onDelete: Cascade)
+  subscription      NewsletterSubscription   @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("newsletter_email_jobs")
+}
+
+model NewsletterDelivery {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  runId              String                 @map("run_id") @db.Uuid
+  subscriptionId     String                 @map("subscription_id") @db.Uuid
+  propertyId         String                 @map("property_id") @db.VarChar(36)
+  propertyVersion    Int                    @default(1) @map("property_version")
+  reservePrice       Decimal?               @map("reserve_price") @db.Decimal(18, 2)
+  auctionStartsAt    DateTime?              @map("auction_starts_at") @db.Timestamptz(3)
+  contentFingerprint String                 @map("content_fingerprint") @db.VarChar(64)
+  sentAt             DateTime               @default(now()) @map("sent_at") @db.Timestamptz(3)
+  providerMessageId  String?                @map("provider_message_id") @db.Text
+
+  run                NewsletterRun          @relation(fields: [runId], references: [id], onDelete: Cascade)
+  subscription       NewsletterSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([subscriptionId, propertyId, sentAt])
+  @@map("newsletter_deliveries")
+}
+
+
+enum OtpRequestStatus{
+  PENDING_SEND
+  ACTIVE
+  EXHAUSTED
+
+  @@map("otp_request_status")
+}
+
+
+model OtpRequest{
+  id String @id @default(uuid()) @db.Uuid
+  channel String @db.VarChar(10)
+  destination String @db.VarChar(320)
+  codeDigest String @map("code_digest") @db.Text
+  status OtpRequestStatus @default(PENDING_SEND)
+  attemptCount Int @default(0) @map("attempt_count")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([destination,channel])
+  @@index([expiresAt])
+  @@map("otp_requests")
+}
+
+enum AuthProvider {
+  PHONE
+  EMAIL
+  GOOGLE
+
+  @@map("auth_provider")
+}
+
+model AuthIdentity{
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  provider AuthProvider
+  providerIdentifier String @map("provider_identifier") @db.VarChar(320)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete:Cascade) 
+
+  @@unique([provider,providerIdentifier])
+  @@index([userId])
+  @@map("auth_identities")
+  }
+
+  enum UserPropertySelectionType{
+    WATCHLIST
+
+    @@map("user_property_selection_type")
+  }
+
+  model UserPropertySelection{
+    id String @id @default(uuid()) @db.Uuid
+    userId String @map("user_id") @db.Uuid
+    propertyId String @map("property_id") @db.Uuid
+    selectionType UserPropertySelectionType @map("selection_type")
+    addedAt DateTime @default(now()) @map("added_at") @db.Timestamptz(3)
+
+    user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+    property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  
+     @@unique([userId, selectionType, propertyId])
+     @@index([userId, selectionType, addedAt(sort: Desc)])
+     @@index([propertyId])
+     @@map("user_property_selections")
+
+
+  }
+
+enum LocationType {
+  STATE
+  CITY
+
+  @@map("location_type")
+}
+
+model Location {
+  id            String       @id @default(uuid()) @db.Uuid
+  slug          String       @unique @db.VarChar(100)
+  name          String       @db.VarChar(100)
+  type          LocationType
+  parentId      String?      @map("parent_id") @db.Uuid
+  stateCode     String?      @map("state_code") @db.VarChar(2)
+  aliases       String[]     @default([])
+  isActive      Boolean      @default(true) @map("is_active")
+  isPopular Boolean @default(false) @map("is_popular")
+  sortOrder Int     @default(0) @map("sort_order")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  parent     Location?  @relation("LocationHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children   Location[] @relation("LocationHierarchy")
+  properties Property[]
+
+  @@index([type, isActive])
+  @@index([parentId])
+  @@map("locations")
+}
+
+

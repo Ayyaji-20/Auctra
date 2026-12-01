@@ -1,0 +1,198 @@
+{
+  "contractVersion": "1.0",
+  "limits": {
+    "maxBatchRecords": 100,
+    "maxBodyBytes": 1048576,
+    "ingestionAsset": {
+      "documentMaxBytes": 26214400,
+      "photoMaxBytes": 10485760,
+      "sourceSnapshotMaxBytes": 2097152
+    }
+  },
+  "schemas": {
+    "record": "schemas/record.json",
+    "runStart.request": "schemas/run-start.request.json",
+    "runStart.response": "schemas/run-start.response.json",
+    "batch.request": "schemas/batch.request.json",
+    "batch.response": "schemas/batch.response.json",
+    "complete.request": "schemas/complete.request.json",
+    "fail.request": "schemas/fail.request.json",
+    "assetUploadUrl.request": "schemas/asset-upload-url.request.json",
+    "assetUploadUrl.response": "schemas/asset-upload-url.response.json",
+    "assetComplete.request": "schemas/asset-complete.request.json",
+    "assetComplete.response": "schemas/asset-complete.response.json",
+    "assetLookup.request": "schemas/asset-lookup.request.json",
+    "assetLookup.response": "schemas/asset-lookup.response.json"
+  },
+  "fixtures": [
+    {
+      "id": "record.valid-baanknet-stable-id",
+      "path": "fixtures/record.valid-baanknet-stable-id.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "d14f3d8503a5c19fcbbcd3dddb3e8460d8011838ffa608fecc722e70b5daddca"
+    },
+    {
+      "id": "record.valid-asset-class-vehicle",
+      "path": "fixtures/record.valid-asset-class-vehicle.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "03358f9a46e34ca14764492dc541913d0f2fb6f8343db9ac9d3afc265a2db5c4"
+    },
+    {
+      "id": "record.valid-enriched-fields",
+      "path": "fixtures/record.valid-enriched-fields.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "10141021619206f5a33a7b27689d021747caaa2ae629e3781cea62aeac997a64"
+    },
+    {
+      "id": "record.replay-exact",
+      "path": "fixtures/record.replay-exact.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "d14f3d8503a5c19fcbbcd3dddb3e8460d8011838ffa608fecc722e70b5daddca"
+    },
+    {
+      "id": "record.valid-sparse-fields",
+      "path": "fixtures/record.valid-sparse-fields.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "5cdff9cdea59a9b7c076f36b548d114a37bf674b26ba2d4054be87a72953bd47"
+    },
+    {
+      "id": "record.missing-optional-fields",
+      "path": "fixtures/record.missing-optional-fields.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "fd1c2b338e0305e8a821defbe90a1698a29a2b991f5244ea3b701b0687c88c88"
+    },
+    {
+      "id": "record.missing-required-field",
+      "path": "fixtures/record.missing-required-field.json",
+      "kind": "record",
+      "expect": "invalid",
+      "sha256": "773a8267b3b3ae5d1dedd5d37bfe717c054644a86cf4b56f7c1dd6bf8f49a378"
+    },
+    {
+      "id": "record.invalid-money-type",
+      "path": "fixtures/record.invalid-money-type.json",
+      "kind": "record",
+      "expect": "invalid",
+      "sha256": "f5553bbac80112a18d5aba932e6d2150f162724c52b7d3279845d844933005c4"
+    },
+    {
+      "id": "record.invalid-timestamp",
+      "path": "fixtures/record.invalid-timestamp.json",
+      "kind": "record",
+      "expect": "invalid",
+      "sha256": "dedd1bb7f1f80f49e7e258874acb26b9b1a4480182979fe4c1e5167328b60474"
+    },
+    {
+      "id": "record.changed-auction-fields",
+      "path": "fixtures/record.changed-auction-fields.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "fdbeabf2c983a2bb01ac2e0df7314e5f365ecfa2922964f984aff1fd866db780"
+    },
+    {
+      "id": "record.fingerprint-identity",
+      "path": "fixtures/record.fingerprint-identity.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "70128bb3ce710480efd665686fe5f81c840fbcccaf662a6c624d58f5254fbb3a"
+    },
+    {
+      "id": "batch.valid-single-record",
+      "path": "fixtures/batch.valid-single-record.json",
+      "kind": "batch",
+      "expect": "valid",
+      "sha256": "24e8a97d1a032b9e3ceb2b3d9f1b2a44ac05aa6a4c1597827a13f8ebbbd306ae"
+    },
+    {
+      "id": "batch.valid-mixed-records",
+      "path": "fixtures/batch.valid-mixed-records.json",
+      "kind": "batch",
+      "expect": "valid",
+      "sha256": "a068e2efcdf9eac2b4df7dc7c0b26ad5918cbf41890563e5f66ea36767f453c1"
+    },
+    {
+      "id": "batch.all-invalid-records",
+      "path": "fixtures/batch.all-invalid-records.json",
+      "kind": "batch",
+      "expect": "valid",
+      "sha256": "01fafbcbaf9e6d107fb92d631f7f7f3db1d1fedb3b77c018d6944e6b1fe42afe"
+    },
+    {
+      "id": "batch.duplicate-record-key",
+      "path": "fixtures/batch.duplicate-record-key.json",
+      "kind": "batch",
+      "expect": "envelope:DUPLICATE_RECORD_KEY",
+      "sha256": "2d17a46b49e92ff4d86908dd0fa9e93322877f5cb72ff7d5d94bcbfc802a1ba3"
+    },
+    {
+      "id": "batch.replay-exact",
+      "path": "fixtures/batch.replay-exact.json",
+      "kind": "batch",
+      "expect": "valid",
+      "sha256": "24e8a97d1a032b9e3ceb2b3d9f1b2a44ac05aa6a4c1597827a13f8ebbbd306ae"
+    },
+    {
+      "id": "run-start.valid-targeted",
+      "path": "fixtures/run-start.valid-targeted.json",
+      "kind": "runStart",
+      "expect": "valid",
+      "sha256": "4ec35c7bd9e58983ceb27b125de39d0067cc4ccde47f1b83c6e0fbb677cf35eb"
+    },
+    {
+      "id": "run-start.replay-exact",
+      "path": "fixtures/run-start.replay-exact.json",
+      "kind": "runStart",
+      "expect": "valid",
+      "sha256": "4ec35c7bd9e58983ceb27b125de39d0067cc4ccde47f1b83c6e0fbb677cf35eb"
+    },
+    {
+      "id": "run-start.unsupported-version",
+      "path": "fixtures/run-start.unsupported-version.json",
+      "kind": "runStart",
+      "expect": "envelope:UNSUPPORTED_CONTRACT_VERSION",
+      "sha256": "5b9069ce7e6a82b93494e8610133f5f0e8931bebfd864d1e9d632679c7d9f786"
+    },
+    {
+      "id": "run-start.malformed-envelope",
+      "path": "fixtures/run-start.malformed-envelope.json",
+      "kind": "runStart",
+      "expect": "envelope:MALFORMED_ENVELOPE",
+      "sha256": "4302b67d4e5f4cf52751eb4eb5ddec1ec6e91d5b2386c85d0c7c31a090d94b99"
+    },
+    {
+      "id": "complete.partial-inventory",
+      "path": "fixtures/complete.partial-inventory.json",
+      "kind": "complete",
+      "expect": "valid",
+      "sha256": "ba6d1f5bbcaa5d9ebbbc741af3cbf23b8c8d7386b926551a3a1a59a784b43bb4"
+    },
+    {
+      "id": "complete.inventory-complete",
+      "path": "fixtures/complete.inventory-complete.json",
+      "kind": "complete",
+      "expect": "valid",
+      "sha256": "ef628d533999add77e0a4ce678594e6636ced38250c2e71b461d1b6db60ec9bd"
+    },
+    {
+      "id": "fail.source-retry-exhausted",
+      "path": "fixtures/fail.source-retry-exhausted.json",
+      "kind": "fail",
+      "expect": "valid",
+      "sha256": "5b22f4983c825dbc38cf6ae714c5d6f01bba7a5c70f75ee4b4b97664c010303f"
+    },
+    {
+      "id": "record.valid-auction-enrichment",
+      "path": "fixtures/record.valid-auction-enrichment.json",
+      "kind": "record",
+      "expect": "valid",
+      "sha256": "86462eb846dd3205cf4a10271f269779dab08d0e5d2f2c84c60618683e9fe220"
+    }
+  ],
+  "checksum": "dafc6986026437f6e26ea380d90d181b4da417471f2bec36bc82fd7b347f913c"
+}

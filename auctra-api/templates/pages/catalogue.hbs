@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auctra - All Auctions</title>
+    {{> styles}}
+</head>
+<body>
+    {{> header}}
+
+    <main>
+        <div class="section-header">
+            <div>
+                <h1 class="page-title">All Auctions</h1>
+                <p class="page-sub">Showing {{items.length}} of {{total}} properties</p>
+            </div>
+        </div>
+
+        <!-- The List of Properties -->
+        <section class="property-list">
+            {{#each items}}
+            {{> property-card}}
+            {{else}}
+            <p class="empty-state">No auctions found.</p>
+            {{/each}}
+        </section>
+
+        <!-- Pagination -->
+        <section class="pagination">
+            {{#if nextCursor}}
+            <a href="/properties?cursor={{nextCursor}}" class="pagination-btn">Next Page &rarr;</a>
+            {{/if}}
+        </section>
+    </main>
+
+    {{> footer}}
+    {{> scripts}}
+</body>
+</html>

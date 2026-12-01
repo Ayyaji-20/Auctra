@@ -1,0 +1,23 @@
+{
+  "crawlRunId": "00000000-0000-4000-8000-000000000001",
+  "batchId": "client-stable-logical-batch-id",
+  "sequence": 1,
+  "status": "ACCEPTED",
+  "recordCount": 2,
+  "validCount": 1,
+  "invalidCount": 1,
+  "results": [
+    { "recordKey": "BAANKNET:BN123", "status": "VALID", "errors": [] },
+    {
+      "recordKey": "BAANKNET:BN124",
+      "status": "INVALID",
+      "errors": [
+        {
+          "code": "INVALID_ENUM_VALUE",
+          "path": "property.propertyType",
+          "message": "Field has an invalid enum value"
+        }
+      ]
+    }
+  ]
+}

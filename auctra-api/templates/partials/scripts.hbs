@@ -1,0 +1,419 @@
+<script>
+  (function () {
+    const CRORE = 10000000;
+    const LAKH = 100000;
+
+    function formatIndianPrice(rawValue, currency) {
+      const amount = Number(rawValue);
+      const symbol = currency === 'INR' ? '₹' : `${currency} `;
+      if (!Number.isFinite(amount) || amount <= 0) return null;
+
+      if (amount >= CRORE) {
+        return { text: `${symbol}${parseFloat((amount / CRORE).toFixed(2))}`, unit: 'Cr' };
+      }
+      if (amount >= LAKH) {
+        return { text: `${symbol}${parseFloat((amount / LAKH).toFixed(1))}`, unit: 'L' };
+      }
+      return { text: `${symbol}${amount.toLocaleString('en-IN')}`, unit: '' };
+    }
+
+ function formatPriceElement(el) {
+   const result = formatIndianPrice(el.dataset.price, el.dataset.currency || 'INR');
+   if (!result) return;
+
+   el.textContent = result.text;
+   if (result.unit) {
+     const unitEl = document.createElement('span');
+     unitEl.className = 'price-unit';
+     unitEl.textContent = result.unit;
+     el.appendChild(unitEl);
+   }
+ }
+
+ function applyPriceFormatting(root) {
+   (root || document).querySelectorAll('.price-value[data-price]').forEach(formatPriceElement);
+ }
+
+ applyPriceFormatting(document);
+
+  // ─── Sort Bottom Sheet ─────────────────────────────────────────────────
+ let activeSort = 'newest';
+ let onSortChange = null;
+
+ const sortBtn = document.getElementById('sort-trigger-btn');
+ const sortBackdrop = document.getElementById('sort-sheet-backdrop');
+ const sortClose = document.getElementById('sort-sheet-close');
+ const sortLabel = document.getElementById('sort-pill-label');
+ const sortIcon = document.getElementById('sort-pill-icon');
+
+ if (sortBtn && sortBackdrop) {
+   function setSortSheetOpen(open) {
+     sortBackdrop.hidden = !open;
+     sortBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+     document.body.style.overflow = open ? 'hidden' : '';
+   }
+
+   sortBtn.addEventListener('click', function () {
+     setSortSheetOpen(true);
+   });
+
+   if (sortClose) {
+     sortClose.addEventListener('click', function () {
+       setSortSheetOpen(false);
+     });
+   }
+
+   sortBackdrop.addEventListener('click', function (event) {
+     if (event.target === sortBackdrop) {
+       setSortSheetOpen(false);
+     }
+   });
+
+   document.addEventListener('keydown', function (event) {
+     if (event.key === 'Escape' && !sortBackdrop.hidden) {
+       setSortSheetOpen(false);
+     }
+   });
+
+   sortBackdrop.querySelectorAll('.sort-option-btn').forEach(function (optionBtn) {
+     optionBtn.addEventListener('click', function () {
+       sortBackdrop.querySelectorAll('.sort-option-btn').forEach(function (btn) {
+         btn.classList.remove('is-active');
+         btn.setAttribute('aria-checked', 'false');
+       });
+       optionBtn.classList.add('is-active');
+       optionBtn.setAttribute('aria-checked', 'true');
+       activeSort = optionBtn.dataset.sort || 'newest';
+
+       const textEl = optionBtn.querySelector('.sort-option-text');
+       const iconSvg = optionBtn.querySelector('.sort-option-icon svg');
+       if (sortLabel && textEl) {
+         sortLabel.textContent = textEl.textContent;
+       }
+       if (sortIcon && iconSvg) {
+         const cloned = iconSvg.cloneNode(true);
+         cloned.setAttribute('width', '16');
+         cloned.setAttribute('height', '16');
+         sortIcon.replaceChildren(cloned);
+       }
+
+       setSortSheetOpen(false);
+       if (typeof onSortChange === 'function') {
+         onSortChange(activeSort);
+       }
+     });
+   });
+ }
+
+     // ─── Live Search ───────────────────────────────────────────────────────
+    const MIN_TEXT_CHARS = 2;
+    const PIN_DIGITS = 6;
+    const DEBOUNCE_MS = 300;
+    const SEARCH_LIMIT = '12';
+    const FALLBACK_IMG =
+      'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=600&auto=format&fit=crop&q=80';
+
+    const searchForm = document.getElementById('search-form');
+    const searchInput = document.getElementById('search-input');
+    const clearBtn = document.getElementById('search-clear-btn');
+    const listEl = document.getElementById('property-list');
+    const cardTemplate = document.getElementById('property-card-template');
+
+    if (searchInput && listEl && cardTemplate) {
+      const waysInSection = document.getElementById('ways-in-section');
+      const headingEl = document.getElementById('auctions-heading');
+      const countEl = document.getElementById('auctions-count');
+      const statusBanner = document.getElementById('search-status-banner');
+      const viewAllWrapper = document.getElementById('view-all-wrapper');
+      const locationSlug = listEl.dataset.location || '';
+
+      const defaultHeadingText = headingEl ? headingEl.textContent : 'all auctions';
+      const defaultCountText = countEl ? countEl.textContent : '';
+      const defaultCardsNodes = Array.from(listEl.children).map(function (node) {
+        return node.cloneNode(true);
+      });
+
+      let debounceTimer = null;
+      let activeController = null;
+      let latestRequestId = 0;
+      let hasActiveSearch = false;
+      let hasCustomSort=false;
+
+      function normalizeQuery(raw) {
+        return raw.trim().replace(/\s+/g, ' ');
+      }
+
+      function isQueryEligible(normalized) {
+        if (!normalized) return false;
+        if (/^\d+$/.test(normalized)) {
+          return normalized.length === PIN_DIGITS;
+        }
+        return normalized.length >= MIN_TEXT_CHARS;
+      }
+
+      function showBanner(message, options) {
+        if (!statusBanner) return;
+        const opts = options || {};
+        statusBanner.classList.toggle('is-error', Boolean(opts.isError));
+        statusBanner.replaceChildren();
+
+        const textSpan = document.createElement('span');
+        textSpan.textContent = message;
+        statusBanner.appendChild(textSpan);
+
+        if (opts.showRetry) {
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'search-action-btn';
+          retryBtn.textContent = 'Retry';
+          retryBtn.addEventListener('click', function () {
+              const q = normalizeQuery(searchInput.value);
+              executeSearch(isQueryEligible(q) ? q : '');
+          });
+          statusBanner.appendChild(retryBtn);
+        }
+
+        statusBanner.hidden = false;
+      }
+
+      function hideBanner() {
+        if (!statusBanner) return;
+        statusBanner.hidden = true;
+        statusBanner.classList.remove('is-error');
+        statusBanner.replaceChildren();
+      }
+
+      function buildSearchCard(item) {
+        const fragment = cardTemplate.content.cloneNode(true);
+        const link = fragment.querySelector('.property-card-link');
+        const img = fragment.querySelector('.property-card-media img');
+        const titleEl = fragment.querySelector('.property-card-title');
+        const locationEl = fragment.querySelector('.property-card-location');
+        const priceEl = fragment.querySelector('.price-value');
+
+        if (link) link.href = `/properties/${encodeURIComponent(item.publicId)}`;
+
+        if (img) {
+          img.src = item.thumbnailUrl || FALLBACK_IMG;
+          img.alt = item.title || '';
+          img.onerror = function () {
+            this.onerror = null;
+            this.src = FALLBACK_IMG;
+          };
+        }
+
+        if (titleEl) titleEl.textContent = item.title || '';
+
+        if (locationEl) {
+          const parts = [];
+          if (item.address && item.address.locality) parts.push(item.address.locality);
+          if (item.address && item.address.city) parts.push(item.address.city);
+          locationEl.textContent = parts.join(', ');
+        }
+
+        if (priceEl) {
+          priceEl.dataset.currency = item.currency || 'INR';
+          priceEl.dataset.price = item.reservePrice || '';
+          priceEl.textContent = `${item.currency || 'INR'} ${item.reservePrice || ''}`;
+        }
+
+        applyPriceFormatting(fragment);
+        return fragment;
+      }
+
+      function renderEmptyResults(query) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'empty-state';
+
+        const msg = document.createElement('p');
+        msg.textContent = `No auctions found for "${query}".`;
+        msg.style.margin = '0 0 12px 0';
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'search-action-btn';
+        resetBtn.textContent = 'Clear search';
+        resetBtn.addEventListener('click', clearSearch);
+
+        emptyEl.appendChild(msg);
+        emptyEl.appendChild(resetBtn);
+        listEl.replaceChildren(emptyEl);
+      }
+
+      function restoreDefaultHome() {
+        hasActiveSearch = false;
+        hideBanner();
+        listEl.classList.remove('is-loading');
+        if (waysInSection) waysInSection.hidden = false;
+        if (viewAllWrapper) viewAllWrapper.hidden = false;
+        if (headingEl) headingEl.textContent = defaultHeadingText;
+        if (countEl) countEl.textContent = defaultCountText;
+        listEl.replaceChildren(
+          ...defaultCardsNodes.map(function (node) {
+            return node.cloneNode(true);
+          })
+        );
+      }
+
+      function clearSearch() {
+        searchInput.value = '';
+        if (clearBtn) clearBtn.hidden = true;
+        clearTimeout(debounceTimer);
+        if (activeController) {
+          activeController.abort();
+          activeController = null;
+        }
+        latestRequestId++;
+        if (hasCustomSort) {
+          executeSearch('');
+        } else {
+          restoreDefaultHome();
+        }
+        searchInput.focus();
+      }
+
+      async function executeSearch(query) {
+        const requestId = ++latestRequestId;
+        if (activeController) {
+          activeController.abort();
+        }
+        activeController = new AbortController();
+
+        listEl.classList.add('is-loading');
+        showBanner(query ? 'Searching...' : 'Sorting...');
+
+        try {
+         const params = new URLSearchParams({
+         limit: SEARCH_LIMIT,
+         sort: activeSort
+       });
+       if (query) {
+         params.set('q', query);
+       }
+
+          if (locationSlug) {
+            params.set('location', locationSlug);
+          }
+
+          const response = await fetch(`/api/v1/public/properties?${params.toString()}`, {
+            signal: activeController.signal
+          });
+
+          if (!response.ok) {
+            const err = new Error(`Search failed (${response.status})`);
+            err.status = response.status;
+            throw err;
+          }
+
+          const payload = await response.json();
+          if (requestId !== latestRequestId) return;
+
+          const items = (payload.data && payload.data.items) || [];
+          const total = (payload.data && payload.data.total) ?? items.length;
+          const totalCapped = Boolean(payload.data && payload.data.totalCapped);
+
+          const isSearching = Boolean(query);
+          hasActiveSearch = isSearching;
+          hideBanner();
+          listEl.classList.remove('is-loading');
+
+          if (waysInSection) waysInSection.hidden = isSearching;
+          if (viewAllWrapper) viewAllWrapper.hidden = isSearching;
+          if (headingEl) {
+            headingEl.textContent = isSearching ? 'search results' : defaultHeadingText;
+          }
+          if (countEl) {
+            if (isSearching) {
+              const totalLabel = totalCapped ? `${total}+` : `${total}`;
+              const noun = total === 1 ? 'auction' : 'auctions';
+              countEl.textContent = `${totalLabel} matching ${noun}`;
+            } else {
+              countEl.textContent = defaultCountText;
+            }
+          }
+
+          if (items.length === 0) {
+            renderEmptyResults(query);
+            return;
+          }
+
+          const batch = document.createDocumentFragment();
+          items.forEach(function (item) {
+            batch.appendChild(buildSearchCard(item));
+          });
+          listEl.replaceChildren(batch);
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          if (requestId !== latestRequestId) return;
+
+          listEl.classList.remove('is-loading');
+          const message =
+            err && err.status === 429
+              ? 'Too many searches right now. Please wait a moment.'
+              : 'Could not load search results. Please try again.';
+          showBanner(message, { isError: true, showRetry: true });
+        }
+      }
+
+      searchInput.addEventListener('input', function () {
+        if (clearBtn) {
+          clearBtn.hidden = searchInput.value.length === 0;
+        }
+
+        clearTimeout(debounceTimer);
+        if (activeController) {
+          activeController.abort();
+          activeController = null;
+        }
+        latestRequestId++;
+
+        const normalized = normalizeQuery(searchInput.value);
+        if (!isQueryEligible(normalized)) {
+          if (hasActiveSearch) {
+            if (hasCustomSort) {
+              executeSearch('');
+            } else {
+              restoreDefaultHome();
+            }
+          } else {
+            hideBanner();
+            listEl.classList.remove('is-loading');
+          }
+          return;
+        }
+
+        debounceTimer = setTimeout(function () {
+          executeSearch(normalized);
+        }, DEBOUNCE_MS);
+      });
+
+      if (searchForm) {
+        searchForm.addEventListener('submit', function (event) {
+          event.preventDefault();
+          clearTimeout(debounceTimer);
+          const normalized = normalizeQuery(searchInput.value);
+          if (!normalized) {
+            clearSearch();
+            return;
+          }
+          if (!isQueryEligible(normalized)) {
+            showBanner('Enter at least 2 characters or a 6-digit PIN code.');
+            return;
+          }
+          executeSearch(normalized);
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', clearSearch);
+      }
+
+      onSortChange = function () {
+        hasCustomSort = true;
+        const normalized = normalizeQuery(searchInput.value);
+        executeSearch(isQueryEligible(normalized) ? normalized : '');
+      };
+    }
+
+  })();
+</script>

@@ -1,0 +1,9 @@
+{
+  "contractVersion": "1.0",
+  "endedAt": "2026-08-15T09:30:00Z",
+  "lastSequence": 4,
+  "discoveredCount": 190,
+  "submittedRecordCount": 180,
+  "locallyRejectedCount": 10,
+  "isComplete": false
+}

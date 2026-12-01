@@ -1,0 +1,10 @@
+{
+  "contractVersion": "1.0",
+  "maxBatchRecords": 100,
+  "maxBodyBytes": 1048576,
+  "ingestionAsset": {
+    "documentMaxBytes": 26214400,
+    "photoMaxBytes": 10485760,
+    "sourceSnapshotMaxBytes": 2097152
+  }
+}

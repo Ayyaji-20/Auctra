@@ -1,0 +1,42 @@
+<section class="search-section">
+  <form class="search-bar-row" id="search-form" role="search">
+    <div class="search-input-pill">
+          <label for="search-input" class="search-icon-label" aria-hidden="true">
+      <svg class="search-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M9.16667 15.8333C12.8486 15.8333 15.8333 12.8486 15.8333 9.16667C15.8333 5.48477 12.8486 2.5 9.16667 2.5C5.48477 2.5 2.5 5.48477 2.5 9.16667C2.5 12.8486 5.48477 15.8333 9.16667 15.8333Z" stroke="#A4A6B1" stroke-width="1.66667" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M17.5 17.5L13.9167 13.9167" stroke="#A4A6B1" stroke-width="1.66667" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      </label>
+      <input
+        type="search"
+        name="q"
+        class="search-input"
+        placeholder="Search city, area, bank or PIN"
+        aria-label="Search properties"
+        id="search-input"
+        autocomplete="off"
+        enterkeyhint="search"
+      >
+      <button
+        type="button"
+        id="search-clear-btn"
+        class="search-clear-btn"
+        aria-label="Clear search"
+        hidden
+      >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <button type="button" class="filter-trigger-btn" aria-label="Filters">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M3 6.5H17" stroke="#F4F4F7" stroke-width="1.75" stroke-linecap="round"/>
+        <circle cx="7.5" cy="6.5" r="2.25" fill="#F4F4F7"/>
+        <path d="M3 13.5H17" stroke="#F4F4F7" stroke-width="1.75" stroke-linecap="round"/>
+        <circle cx="12.5" cy="13.5" r="2.25" fill="#F4F4F7"/>
+      </svg>
+    </button>
+  </form>
+</section>

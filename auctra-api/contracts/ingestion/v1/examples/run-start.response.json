@@ -1,0 +1,11 @@
+{
+  "crawlRunId": "00000000-0000-4000-8000-000000000001",
+  "clientRunId": "16f64af4-b6dc-4bd2-86d7-bb25e277f798",
+  "contractVersion": "1.0",
+  "status": "STARTED",
+  "lastAcceptedSequence": 0,
+  "limits": {
+    "maxBatchRecords": 100,
+    "maxBodyBytes": 1048576
+  }
+}

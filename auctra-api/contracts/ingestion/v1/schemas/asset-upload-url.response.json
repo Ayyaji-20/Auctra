@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "assetId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "storageBucket": {
+      "type": "string"
+    },
+    "storageKey": {
+      "type": "string"
+    },
+    "uploadRequired": {
+      "type": "boolean"
+    },
+    "uploadUrl": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uri"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "uploadMethod": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "PUT"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "uploadHeaders": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Content-Type": {
+              "type": "string"
+            }
+          },
+          "required": ["Content-Type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expiresAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["PENDING", "COMPLETED"]
+    }
+  },
+  "required": [
+    "assetId",
+    "storageBucket",
+    "storageKey",
+    "uploadRequired",
+    "uploadUrl",
+    "uploadMethod",
+    "uploadHeaders",
+    "expiresAt",
+    "status"
+  ],
+  "additionalProperties": false
+}
