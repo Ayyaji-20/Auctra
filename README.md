@@ -2,6 +2,44 @@
 
 Collection of scrapers for extracting auction data, pre-processing, and dispatching to the API.
 
+## Quick setup on a new machine
+
+Install first: Python 3.10+, Git, Docker Desktop (for LocalStack and the API). The commands below are for Windows PowerShell.
+
+```powershell
+git clone https://github.com/Ayyaji-20/Auctra.git
+cd Auctra
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+Copy-Item .env.local.example .env
+```
+
+Then open `.env` and fill in your own values. The real `.env` is not in this repo because it holds credentials; `.env` is listed in `.gitignore` on purpose. Add at least:
+
+```env
+INGESTION_SINK=http
+AUCTRA_API_BASE_URL=http://localhost:3000
+BANKAUCTIONS_IN_SCRAPER_CREDENTIAL=ak_<keyId>.<secret>
+INGESTION_RUN_MODE=DEVELOPMENT
+AWS_ENDPOINT_URL=http://localhost:4566
+AWS_ACCESS_KEY_ID=test
+AWS_SECRET_ACCESS_KEY=test
+AWS_REGION=ap-south-1
+```
+
+The scraper credential comes from the Auctra API database. Ask your team for it.
+
+Before running, start LocalStack on port 4566 and the Auctra API on port 3000 (see Step 3 and Step 4 below). The scraper does not start them.
+
+Run the bankauctions.in scraper:
+
+```powershell
+python -u run.py bankauctions_in
+```
+
+Crawl files go to `output/bankauctions_in/` (git-ignored). The API only accepts a crawl when the scraper is `ACTIVE` and its `nextRunAt` is in the past.
+
 ## Project structure
 
 ```
